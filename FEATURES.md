@@ -112,7 +112,7 @@ Legend:
 | Resource server `Authenticator` for JWT access tokens | ✅ | Checks `cnf.jkt` against the proof key |
 | `WWW-Authenticate` challenges | ✅ | `Challenge` with `algs` and error codes |
 | Opaque tokens (introspection, RFC 9449 §6.2) | ✅ | `Introspector` (RFC 7662, `client_secret_basic`) as the token verifier of `Authenticator`; the proof key must match `cnf.jkt` |
-| Authorization server side (issuing bound tokens) | ➖ | Same reason as the OAuth 2.0 authorization server below |
+| Authorization server side (issuing bound tokens) | ⬜ | Not included in the limited `oidcprovider` core |
 | Shared replay cache stores (Redis, SQL) | ✅ | `jwt/sqlreplay` for PostgreSQL and SQLite; `redisreplay` (SET NX with an expiry) in the separate `redis` module; both pass the `jwt/replaytest` conformance suite against real servers |
 
 ## rebac
@@ -203,4 +203,4 @@ Legend:
 | API keys / opaque tokens | ✅ | `apikey`: prefixed keys with a CRC-32 checksum, SHA-256 at rest, expiry and revocation |
 | Multi-factor authentication (TOTP, WebAuthn) | ✅ | See the `totp` and `webauthn` sections |
 | Recording several factors in a session (`amr`, step-up) | ✅ | `Session.Factors` with times; `Manager.StepUp` rotates the token; `AuthenticatedSince` checks required factors and their age |
-| OAuth 2.0 authorization server (issuing endpoints) | ➖ | A separate product; the `jwt` package covers token signing |
+| OAuth 2.0 authorization server (issuing endpoints) | ⬜ | `oidcprovider` now supplies a limited authorization-code core; the application still owns HTTP endpoints, user authentication, persistent stores, client registration and operational controls |

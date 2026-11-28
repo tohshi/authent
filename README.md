@@ -54,6 +54,7 @@ guides below.
 | `session` | Server-side sessions, expiry, rotation and CSRF tokens | [Sessions](docs/sessions.md) |
 | `apikey` | Hashed API keys with expiry and revocation | [API keys](docs/api-keys.md) |
 | `oidc` | OpenID Connect relying party with PKCE, PAR, JAR and logout | [OIDC](docs/oidc.md) |
+| `oidcprovider` | Authorization code and token primitives for a small OIDC Provider | [OIDC Provider](docs/oidc-provider.md) |
 | `dpop` | DPoP proofs, client transport and resource server verification | [DPoP](docs/dpop.md) |
 | `totp` | One-time passwords and replay protection | [TOTP](docs/totp.md) |
 | `webauthn` | Passkeys and security keys | [WebAuthn](docs/webauthn.md) |
