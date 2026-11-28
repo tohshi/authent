@@ -6,7 +6,7 @@ replace github.com/tohshi/authent => ../
 
 require (
 	github.com/redis/go-redis/v9 v9.24.0
-	github.com/tohshi/authent v0.0.1
+	github.com/tohshi/authent v0.0.2
 )
 
 require (
