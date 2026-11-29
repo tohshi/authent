@@ -20,6 +20,14 @@ func (s *Store) Schema() []string {
 	if s.users.managed {
 		out = append(out, s.createUsers()...)
 	}
+	out = append(out, s.createTable("tenants", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL PRIMARY KEY",
+		"domain " + s.pick("TEXT", "VARBINARY(253)", "TEXT") + " NULL",
+		"disabled BOOLEAN NOT NULL",
+		"settings " + s.pick("BYTEA", "LONGBLOB", "BLOB") + " NOT NULL",
+		"updated_at BIGINT NOT NULL",
+		"UNIQUE (domain)",
+	}, nil)...)
 	out = append(out, s.createTable("passwords",
 		[]string{
 			"tenant_id " + s.tenantType() + " NOT NULL",

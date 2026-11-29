@@ -43,7 +43,7 @@ decides when to release.
 | Hooks for creating users | ✅ | `InsertUser` and `UserCreated` run in the creating transaction |
 | Sign-up that does not reveal existing accounts | ✅ | With `Mailer` configured, existing and new accounts both return `verify_email` |
 | Password reset and email verification | ✅ | Single-use, 30-minute tokens; password reset revokes sessions |
-| TOTP and recovery codes | ✅ | Enrollment confirmation, single-use codes, MFA continuation |
+| TOTP and recovery codes | ✅ | Enrollment confirmation, single-use codes, MFA continuation; keys encrypted with `Config.Secrets` |
 | Passkeys | ✅ | WebAuthn registration, discoverable sign-in, and password second factor |
 | Step-up authentication | ✅ | Password, TOTP, recovery code, and passkey reauthentication rotate the session |
 | Rate limiting | ✅ | `authhttp.Options.Limiter` hook; application supplies its policy and counters |
@@ -88,7 +88,7 @@ decides when to release.
 | Bearer tokens | ✅ | `Header` carrier for clients that are not browsers |
 | Cross-site request protection | ✅ | `http.CrossOriginProtection` on state-changing requests with cookies; JSON bodies only |
 | Replaceable carrier, codec and error mapping | ✅ | Errors are `{"code"}`; server errors never reveal their cause |
-| Tenant resolution from the host or path | ⬜ | Stage 3 |
+| Tenant resolution from the host or path | ✅ | `authhttp.Host`, `authhttp.PathValue` or any function; a session cookie per tenant |
 | Other frameworks and gRPC | ➖ | They call `authent.Tenant` directly; adapters would add dependencies |
 
 ## Multi-tenancy
@@ -96,7 +96,12 @@ decides when to release.
 | Feature | Status | Notes |
 |---|---|---|
 | Tenant dimension in every store operation | ✅ | Tested for isolation in the core and ephemeral conformance suites |
-| Tenants as data, management API, per-tenant secrets and passkey RPs | ⬜ | Stage 3 |
+| Tenants as data | ✅ | ID, name, domain, issuer, origins, session policy and state in the `tenants` table; the default tenant is configured in code |
+| Management API | ✅ | `Auth.CreateTenant`, `Tenant.Settings`, `Tenant.UpdateSettings`; no admin UI or HTTP endpoints |
+| Disabling a tenant | ✅ | Its flows and sessions are rejected; its data is kept |
+| Per-tenant passkey relying parties and TOTP issuer | ✅ | From the tenant's origins, RP ID and name |
+| Encrypted secrets | ✅ | `Config.Secrets`: AES-256-GCM with key IDs and rotation, bound to the tenant, purpose and user |
+| Signing keys, social login providers and OAuth clients per tenant | ⬜ | Stages 4 and 6 |
 | Organizations inside a tenant | ➖ | Not in this redesign; a later candidate |
 
 ## Authorization (`rebac`)

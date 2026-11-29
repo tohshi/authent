@@ -32,8 +32,10 @@ t := a.Default()
 
 `authent.New` is called once. Every flow is a method of a `*Tenant`, a
 handle bound to one tenant, so a request cannot act on the wrong tenant by
-passing the wrong ID. This version has only the default tenant,
-`a.Default()`, whose ID is `authent.DefaultTenantID`.
+passing the wrong ID. A single-tenant application uses the default tenant,
+`a.Default()`, whose ID is `authent.DefaultTenantID` and whose settings
+are `Config.Tenant`. Applications with several tenants create them and get
+one per request; see [tenants](tenants.md).
 
 For tests and development, `authent.NewMemoryStore()` replaces the SQL
 store.
@@ -77,9 +79,9 @@ client:
 |---|---|
 | `ErrUnauthenticated` | `invalid_credentials`, `invalid_session`, `unauthenticated` |
 | `ErrInvalidInput` | `invalid_email`, `password_too_short`, `password_breached`, `method_disabled` |
-| `ErrConflict` | `account_exists` |
-| `ErrNotFound` | `user_not_found` |
-| `ErrForbidden` | `forbidden` |
+| `ErrConflict` | `account_exists`, `tenant_exists`, `domain_in_use` |
+| `ErrNotFound` | `user_not_found`, `tenant_not_found` |
+| `ErrForbidden` | `forbidden`, `tenant_disabled` |
 | `ErrRateLimited` | `rate_limited` from an `authhttp` limiter |
 
 ```go

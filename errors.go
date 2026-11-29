@@ -88,6 +88,24 @@ const (
 	// CodeInvalidPasswordHash is a password hash that ImportPasswordHash
 	// does not accept.
 	CodeInvalidPasswordHash Code = "invalid_password_hash"
+
+	// CodeTenantNotFound is a request for a tenant that does not exist.
+	CodeTenantNotFound Code = "tenant_not_found"
+	// CodeTenantDisabled is a flow of a disabled tenant.
+	CodeTenantDisabled Code = "tenant_disabled"
+	// CodeTenantExists is a CreateTenant with the ID of an existing
+	// tenant.
+	CodeTenantExists Code = "tenant_exists"
+	// CodeDomainInUse is a tenant domain that another tenant has.
+	CodeDomainInUse Code = "domain_in_use"
+	// CodeInvalidTenantID is a tenant ID that CreateTenant does not
+	// accept.
+	CodeInvalidTenantID Code = "invalid_tenant_id"
+	// CodeInvalidTenantSettings is a TenantSettings that is not valid.
+	CodeInvalidTenantSettings Code = "invalid_tenant_settings"
+	// CodeDefaultTenant is a change to the default tenant that only
+	// Config can make.
+	CodeDefaultTenant Code = "default_tenant"
 )
 
 // Codes that appear only in Events. Errors carry CodeInvalidCredentials

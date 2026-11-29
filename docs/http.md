@@ -52,6 +52,7 @@ Signing in while the request carries a session ends that session.
 | `Codec` | `JSON{}` | How bodies are decoded and encoded |
 | `ErrorMapper` | `DefaultErrorMapper` | How errors become responses; wrap it to log server errors |
 | `Limiter` | nil | Called before POST bodies are decoded; return false for 429, or an error for 500. Use shared atomic counters across server processes. |
+| `TenantResolver` | the default tenant | Which tenant a request is for; see [tenants](#tenants) |
 | `CrossOrigin` | `http.NewCrossOriginProtection()` | Cross-origin checks for cookie carriers |
 
 - `Cookie` sets a `__Host-` cookie that is `Secure`, `HttpOnly`,
@@ -64,6 +65,35 @@ Signing in while the request carries a session ends that session.
   browsers.
 - `JSON` accepts only `application/json` bodies of up to 64 KiB, and
   rejects duplicate members.
+
+## Tenants
+
+By default every request is for the default tenant. Set
+`Options.TenantResolver` to serve several tenants:
+
+```go
+// By host: the tenant whose TenantSettings.Domain is the request's host.
+h := authhttp.New(a, authhttp.Options{TenantResolver: authhttp.Host(a)})
+
+// By path: the tenant ID is a path value of the application's mux.
+h := authhttp.New(a, authhttp.Options{TenantResolver: authhttp.PathValue(a, "tenant")})
+mux.HandleFunc("/t/{tenant}/auth/", func(w http.ResponseWriter, r *http.Request) {
+	http.StripPrefix("/t/"+r.PathValue("tenant")+"/auth", h).ServeHTTP(w, r)
+})
+```
+
+Any `func(*http.Request) (*authent.Tenant, error)` can be a resolver. The
+Handler, `Require` and `Optional` resolve the tenant before anything else
+reads the request, and store it for `authhttp.TenantFrom`; a custom
+`Limiter` can use it to count per tenant. An unknown tenant is answered
+with 404 `tenant_not_found`, and a disabled one with 403
+`tenant_disabled`. Resolving reads the tenant from the store, once per
+request.
+
+The `Cookie` carrier names the cookie of a tenant other than the default
+one after its ID, as in `__Host-authent_session.acme`. Tenants on one host,
+as with `PathValue`, then keep separate sessions, and signing in to one
+does not sign the browser out of another.
 
 ## Cross-site requests
 

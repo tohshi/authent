@@ -58,9 +58,6 @@ const DefaultPrefix = "authent_"
 
 // Config configures a Store.
 type Config struct {
-	// CredentialKey encrypts TOTP secrets at rest. It must be 32 bytes
-	// when TOTP enrollment is used. Keep this key stable across restarts.
-	CredentialKey []byte
 	// Dialect is the SQL dialect of the database. It is required.
 	Dialect Dialect
 	// Users maps the users table. The zero value has authent keep its
@@ -168,22 +165,13 @@ func txFrom(ctx context.Context) DBTX {
 // authent.Store, and its sessions implement store.Store. It is safe for
 // concurrent use.
 type Store struct {
-	credentialKey []byte
-	db            *sql.DB
-	dialect       Dialect
-	users         users
-	prefix        string
-	newID         func() (string, error)
-	now           func() time.Time
-	stmt          statements
-}
-
-// ValidateTOTPConfig reports whether this store can encrypt TOTP secrets.
-func (s *Store) ValidateTOTPConfig() error {
-	if len(s.credentialKey) != 32 {
-		return errors.New("sqlstore: CredentialKey is required for TOTP")
-	}
-	return nil
+	db      *sql.DB
+	dialect Dialect
+	users   users
+	prefix  string
+	newID   func() (string, error)
+	now     func() time.Time
+	stmt    statements
 }
 
 var (
@@ -200,9 +188,6 @@ func New(db *sql.DB, c Config) (*Store, error) {
 	if c.Dialect != Postgres && c.Dialect != MySQL && c.Dialect != SQLite {
 		return nil, fmt.Errorf("sqlstore: unknown dialect %v", c.Dialect)
 	}
-	if len(c.CredentialKey) != 0 && len(c.CredentialKey) != 32 {
-		return nil, errors.New("sqlstore: CredentialKey must be 32 bytes")
-	}
 	if c.Prefix == "" {
 		c.Prefix = DefaultPrefix
 	}
@@ -214,7 +199,7 @@ func New(db *sql.DB, c Config) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dialect: c.Dialect, users: u, prefix: c.Prefix, now: time.Now, credentialKey: append([]byte(nil), c.CredentialKey...)}
+	s := &Store{db: db, dialect: c.Dialect, users: u, prefix: c.Prefix, now: time.Now}
 	switch {
 	case c.Users.NewID != nil:
 		s.newID = c.Users.NewID

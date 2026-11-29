@@ -44,6 +44,8 @@ func Run(t *testing.T, c Config) {
 		{"HookErrorsRollBack", testHookErrorsRollBack},
 		{"ConcurrentCreate", testConcurrentCreate},
 		{"ConcurrentCreateWithInsertHook", testConcurrentCreateWithInsertHook},
+		{"TenantRecords", testTenantRecords},
+		{"CredentialTenants", testCredentialTenants},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -21,6 +21,9 @@ func (t *Tenant) StepUp(ctx context.Context, token string, c Credential) (*Resul
 }
 
 func (t *Tenant) stepUp(ctx context.Context, token string, c Credential) (*Result, string, Code, error) {
+	if err := t.usable(); err != nil {
+		return nil, "", "", err
+	}
 	if assertion, ok := c.(PasskeyAssertion); ok && t.rp != nil {
 		res, subject, err := t.finishPasskey(ctx, assertion, "", token)
 		return res, subject, "", err

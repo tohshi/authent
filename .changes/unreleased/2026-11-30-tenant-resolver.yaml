@@ -1,0 +1,3 @@
+kind: Added
+body: '`authhttp.Options.TenantResolver` serves several tenants from one handler, by host with `authhttp.Host` or by path with `authhttp.PathValue`; `authhttp.TenantFrom` returns the tenant of a request. Session cookies of tenants other than the default one carry the tenant ID in their name.'
+time: 2026-11-30T12:00:02.000000+09:00

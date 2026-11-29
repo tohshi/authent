@@ -41,6 +41,9 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	if p, ok := newStore(t).(store.PendingStore); ok {
 		t.Run("Pending", func(t *testing.T) { testPending(t, p) })
 	}
+	if p, ok := newStore(t).(store.PendingStore); ok {
+		t.Run("PendingTenants", func(t *testing.T) { testPendingTenants(t, p) })
+	}
 }
 
 func testPending(t *testing.T, s store.PendingStore) {
@@ -75,6 +78,31 @@ func testPending(t *testing.T, s store.PendingStore) {
 	}
 	if _, err := s.TakePending(ctx, "a", key); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expired: %v", err)
+	}
+}
+
+// testPendingTenants checks that the same key in two tenants holds two
+// unrelated records.
+func testPendingTenants(t *testing.T, s store.PendingStore) {
+	key := newKey()
+	expires := time.Now().Add(time.Minute)
+	for _, tenant := range []string{"tenant-a", "tenant-b"} {
+		p := store.Pending{Kind: "mfa", Subject: "alice", Data: []byte(tenant), ExpiresAt: expires}
+		if err := s.PutPending(ctx, tenant, key, p); err != nil {
+			t.Fatalf("PutPending(%s): %v", tenant, err)
+		}
+	}
+	if got, err := s.TakePending(ctx, "tenant-b", key); err != nil || string(got.Data) != "tenant-b" {
+		t.Fatalf("TakePending(b) = %+v, %v", got, err)
+	}
+	if got, err := s.PeekPending(ctx, "tenant-a", key); err != nil || string(got.Data) != "tenant-a" {
+		t.Fatalf("PeekPending(a) after b's was taken = %+v, %v", got, err)
+	}
+	if got, err := s.TakePending(ctx, "tenant-a", key); err != nil || string(got.Data) != "tenant-a" {
+		t.Fatalf("TakePending(a) = %+v, %v", got, err)
+	}
+	if _, err := s.TakePending(ctx, "tenant-b", key); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("TakePending(b) again: err = %v, want ErrNotFound", err)
 	}
 }
 

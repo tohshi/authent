@@ -12,8 +12,9 @@ import (
 )
 
 // Config configures authent. Settings of a tenant, such as its session
-// policy, are in TenantSettings. The zero value of every optional field
-// is a safe default.
+// policy, are in TenantSettings: those of the default tenant in
+// Config.Tenant, and those of other tenants in the Store. The zero value
+// of every optional field is a safe default.
 type Config struct {
 	// Store keeps users and their credentials. It is required. Use
 	// sqlstore.New, or NewMemoryStore for tests and development.
@@ -24,17 +25,22 @@ type Config struct {
 	// Password enables sign-up and sign-in with a password. Nil disables
 	// passwords.
 	Password *PasswordPolicy
+	// Secrets encrypts the secrets that authent stores, such as TOTP
+	// keys. It is required with TOTP. Use AESGCM.
+	Secrets Secrets
 	// TOTP enables authenticator-app codes and recovery codes.
 	TOTP *TOTPPolicy
 	// Mailer sends single-use password reset and verification tokens.
-	Mailer  Mailer
+	Mailer Mailer
+	// Passkey enables passkeys, in tenants that have origins.
 	Passkey *PasskeyPolicy
 	// Hooks let the application take part in flows.
 	Hooks Hooks
 	// Observer, if set, receives an Event for every flow.
 	Observer Observer
 	// Tenant holds the settings of the default tenant. Nil uses the
-	// defaults.
+	// defaults. They are not stored, and Tenant.UpdateSettings cannot
+	// change them.
 	Tenant *TenantSettings
 
 	// Tests can make hashing cheap and move the clock.
@@ -50,30 +56,6 @@ type Config struct {
 // cannot be implemented outside this module. Only the ephemeral part can
 // be replaced, with Config.Ephemeral.
 type Store = core.Store
-
-// DefaultTenantID is the ID of the default tenant, the one Auth.Default
-// returns. Rows that belong to it, such as users, carry this tenant ID.
-const DefaultTenantID = "default"
-
-// TenantSettings are the settings of a tenant.
-type TenantSettings struct {
-	Session SessionPolicy
-}
-
-// SessionPolicy sets how long sessions last.
-type SessionPolicy struct {
-	// IdleTimeout is how long a session survives without activity. The
-	// default is 30 minutes.
-	IdleTimeout time.Duration
-	// AbsoluteTimeout is the longest a session lasts regardless of
-	// activity. The default is 24 hours.
-	AbsoluteTimeout time.Duration
-}
-
-const (
-	defaultIdleTimeout     = 30 * time.Minute
-	defaultAbsoluteTimeout = 24 * time.Hour
-)
 
 // PasswordPolicy configures passwords. The zero value follows NIST SP
 // 800-63B for a password used as a single factor. New passwords are hashed
@@ -103,16 +85,18 @@ type PasswordPolicy struct {
 	RetiredPeppers []Pepper
 }
 
-// TOTPPolicy enables TOTP. Issuer is shown in the otpauth URI; it defaults
-// to "authent". A configured HTTP limiter is strongly recommended.
-type TOTPPolicy struct{ Issuer string }
-
-// PasskeyPolicy configures the relying party for this single-tenant stage.
-type PasskeyPolicy struct {
-	RPID    string
-	RPName  string
-	Origins []string
+// TOTPPolicy enables TOTP. It requires Config.Secrets, which encrypts the
+// keys of users. A configured HTTP limiter is strongly recommended.
+type TOTPPolicy struct {
+	// Issuer is shown in authenticator apps for tenants without a
+	// TenantSettings.Name. The default is "authent".
+	Issuer string
 }
+
+// PasskeyPolicy enables passkeys. Each tenant names its relying party
+// with TenantSettings.Origins and RPID; a tenant without origins has no
+// passkeys.
+type PasskeyPolicy struct{}
 
 // Pepper is a server-side secret for password hashes.
 type Pepper struct {

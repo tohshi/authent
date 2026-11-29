@@ -2,9 +2,6 @@ package sqlstore
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -14,87 +11,45 @@ import (
 	"github.com/tohshi/authent/internal/totp"
 )
 
-func (s *Store) factorCipher() (cipher.AEAD, error) {
-	if len(s.credentialKey) != 32 {
-		return nil, errors.New("sqlstore: CredentialKey is required for TOTP")
-	}
-	block, err := aes.NewCipher(s.credentialKey)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
-}
-func factorAAD(tenant, id string) []byte { return []byte("totp\x00" + tenant + "\x00" + id) }
-
-func (s *Store) TOTP(ctx context.Context, tenant, id string) (totp.Credential, error) {
+func (s *Store) TOTP(ctx context.Context, tenant, id string) (core.TOTP, error) {
 	arg, err := s.idArg(id)
 	if err != nil {
-		return totp.Credential{}, core.ErrNotFound
+		return core.TOTP{}, core.ErrNotFound
 	}
-	var ciphertext []byte
+	var secret []byte
 	var counter int64
 	q := s.rebind("SELECT secret, last_counter FROM " + s.table("totp") + " WHERE tenant_id = ? AND user_id = ?")
-	err = s.conn(ctx).QueryRowContext(ctx, q, tenant, arg).Scan(&ciphertext, &counter)
+	err = s.conn(ctx).QueryRowContext(ctx, q, tenant, arg).Scan(&secret, &counter)
 	if errors.Is(err, sql.ErrNoRows) {
-		return totp.Credential{}, core.ErrNotFound
+		return core.TOTP{}, core.ErrNotFound
 	}
 	if err != nil {
-		return totp.Credential{}, fmt.Errorf("sqlstore: loading TOTP: %w", err)
-	}
-	aead, err := s.factorCipher()
-	if err != nil {
-		return totp.Credential{}, err
-	}
-	if len(ciphertext) < aead.NonceSize() {
-		return totp.Credential{}, errors.New("sqlstore: malformed TOTP ciphertext")
-	}
-	raw, err := aead.Open(nil, ciphertext[:aead.NonceSize()], ciphertext[aead.NonceSize():], factorAAD(tenant, id))
-	if err != nil {
-		return totp.Credential{}, fmt.Errorf("sqlstore: decrypting TOTP: %w", err)
-	}
-	key, err := totp.DecodeKey(raw)
-	if err != nil {
-		return totp.Credential{}, fmt.Errorf("sqlstore: decoding TOTP: %w", err)
+		return core.TOTP{}, fmt.Errorf("sqlstore: loading TOTP: %w", err)
 	}
 	if counter < 0 {
-		return totp.Credential{}, errors.New("sqlstore: negative TOTP counter")
+		return core.TOTP{}, errors.New("sqlstore: negative TOTP counter")
 	}
-	return totp.Credential{Subject: id, Key: key, LastCounter: uint64(counter)}, nil
+	return core.TOTP{Secret: secret, LastCounter: uint64(counter)}, nil
 }
-func (s *Store) SaveTOTP(ctx context.Context, tenant, id string, key totp.Key, counter uint64) error {
-	if err := key.Validate(); err != nil {
-		return err
-	}
-	if counter > 1<<63-1 {
+
+func (s *Store) saveTOTP(ctx context.Context, tx DBTX, tenant, id string, k core.TOTP) error {
+	if k.LastCounter > 1<<63-1 {
 		return errors.New("sqlstore: TOTP counter overflow")
 	}
 	arg, err := s.idArg(id)
 	if err != nil {
 		return core.ErrNotFound
 	}
-	if _, err = s.Identity(ctx, tenant, id); err != nil {
+	if _, err = scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id)); err != nil {
 		return err
 	}
-	aead, err := s.factorCipher()
-	if err != nil {
-		return err
-	}
-	raw, err := totp.EncodeKey(key)
-	if err != nil {
-		return err
-	}
-	nonce := make([]byte, aead.NonceSize())
-	if _, err = rand.Read(nonce); err != nil {
-		return err
-	}
-	secret := append(nonce, aead.Seal(nil, nonce, raw, factorAAD(tenant, id))...)
 	q := s.rebind("INSERT INTO " + s.table("totp") + " (tenant_id,user_id,secret,last_counter) VALUES (?,?,?,?)")
-	_, err = s.conn(ctx).ExecContext(ctx, q, tenant, arg, secret, int64(counter))
-	if err != nil {
+	if _, err = tx.ExecContext(ctx, q, tenant, arg, k.Secret, int64(k.LastCounter)); err != nil {
 		return fmt.Errorf("sqlstore: enrolling TOTP: %w", err)
 	}
 	return nil
 }
+
 func (s *Store) AdvanceTOTP(ctx context.Context, tenant, id string, counter uint64) error {
 	if counter > 1<<63-1 {
 		return totp.ErrReplay
@@ -159,15 +114,16 @@ func (s *Store) ConsumeRecovery(ctx context.Context, tenant, id string, hash tot
 	return nil
 }
 
-func (s *Store) EnrollTOTP(ctx context.Context, tenant, id string, key totp.Key, counter uint64, hashes []totp.RecoveryCodeHash) error {
+func (s *Store) EnrollTOTP(ctx context.Context, tenant, id string, k core.TOTP, hashes []totp.RecoveryCodeHash) error {
 	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
-		ctx = WithTx(ctx, tx)
-		if err := s.SaveTOTP(ctx, tenant, id, key, counter); err != nil {
+		if err := s.saveTOTP(ctx, tx, tenant, id, k); err != nil {
 			return err
 		}
 		return s.ReplaceRecovery(ctx, tenant, id, hashes)
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, core.ErrNotFound) {
+		// A key that is already enrolled makes the insert fail with a
+		// unique violation, which drivers report differently.
 		if _, lookupErr := s.TOTP(ctx, tenant, id); lookupErr == nil {
 			return core.ErrExists
 		}

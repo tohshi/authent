@@ -61,6 +61,9 @@ func (t *Tenant) session(ctx context.Context, token string, o *observation) (*Se
 // sessionState is session that also returns the stored session, for the
 // factor times that Session does not expose.
 func (t *Tenant) sessionState(ctx context.Context, token string, o *observation) (*Session, *session.Session, error) {
+	if err := t.usable(); err != nil {
+		return nil, nil, err
+	}
 	invalid := reject(ErrUnauthenticated, CodeInvalidSession)
 	s, err := t.sessions.Get(ctx, token)
 	switch {

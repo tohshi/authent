@@ -83,11 +83,11 @@ func (t *Tenant) BeginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 	if err != nil {
 		return nil, err
 	}
-	uri, err := key.URI(t.a.totp.Issuer, id.Email)
+	uri, err := key.URI(t.totpIssuer, id.Email)
 	if err != nil {
 		return nil, err
 	}
-	data, err := totp.EncodeKey(key)
+	data, err := t.sealTOTP(key, purposeTOTPEnrollment, s.Subject)
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +101,9 @@ func (t *Tenant) BeginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 // ConfirmTOTP activates a key and returns ten recovery codes, which must
 // be shown once and stored by the user.
 func (t *Tenant) ConfirmTOTP(ctx context.Context, pending, code string) ([]string, error) {
+	if err := t.usable(); err != nil {
+		return nil, err
+	}
 	if t.a.totp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
@@ -108,7 +111,7 @@ func (t *Tenant) ConfirmTOTP(ctx context.Context, pending, code string) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	key, err := totp.DecodeKey(p.Data)
+	key, err := t.openTOTP(p.Data, purposeTOTPEnrollment, p.Subject)
 	if err != nil {
 		return nil, fmt.Errorf("authent: pending TOTP key: %w", err)
 	}
@@ -130,7 +133,11 @@ func (t *Tenant) ConfirmTOTP(ctx context.Context, pending, code string) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	if err = t.a.core.EnrollTOTP(ctx, t.id, p.Subject, key, counter, hashes); err != nil {
+	sealed, err := t.sealTOTP(key, purposeTOTP, p.Subject)
+	if err != nil {
+		return nil, err
+	}
+	if err = t.a.core.EnrollTOTP(ctx, t.id, p.Subject, core.TOTP{Secret: sealed, LastCounter: counter}, hashes); err != nil {
 		if errors.Is(err, core.ErrExists) {
 			return nil, reject(ErrConflict, CodeFactorAlreadyEnrolled)
 		}
@@ -149,7 +156,42 @@ func (a totpAdapter) LookupCredential(ctx context.Context, subject string) (totp
 	if errors.Is(err, core.ErrNotFound) {
 		return totp.Credential{}, totp.ErrNotEnrolled
 	}
-	return c, err
+	if err != nil {
+		return totp.Credential{}, err
+	}
+	key, err := a.t.openTOTP(c.Secret, purposeTOTP, subject)
+	if err != nil {
+		return totp.Credential{}, fmt.Errorf("authent: TOTP key of user %q: %w", subject, err)
+	}
+	return totp.Credential{Subject: subject, Key: key, LastCounter: c.LastCounter}, nil
+}
+
+// The purposes of sealed TOTP keys: an enrolled key, and one that waits
+// for its confirmation code in a pending flow.
+const (
+	purposeTOTP           = "totp"
+	purposeTOTPEnrollment = "totp_enrollment"
+)
+
+// sealTOTP seals key for the user subject of the tenant.
+func (t *Tenant) sealTOTP(key totp.Key, purpose, subject string) ([]byte, error) {
+	raw, err := totp.EncodeKey(key)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := t.a.secrets.Seal(raw, secretAAD(purpose, t.id, subject))
+	if err != nil {
+		return nil, fmt.Errorf("authent: sealing TOTP key: %w", err)
+	}
+	return sealed, nil
+}
+
+func (t *Tenant) openTOTP(sealed []byte, purpose, subject string) (totp.Key, error) {
+	raw, err := t.a.secrets.Open(sealed, secretAAD(purpose, t.id, subject))
+	if err != nil {
+		return totp.Key{}, err
+	}
+	return totp.DecodeKey(raw)
 }
 func (a totpAdapter) AdvanceCounter(ctx context.Context, subject string, counter uint64) error {
 	return a.t.a.core.AdvanceTOTP(ctx, a.t.id, subject, counter)
@@ -160,6 +202,9 @@ func (a totpAdapter) ConsumeRecoveryCode(ctx context.Context, subject string, h 
 
 // Continue completes a password sign-in with a TOTP or recovery code.
 func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*Result, error) {
+	if err := t.usable(); err != nil {
+		return nil, err
+	}
 	if assertion, ok := c.(PasskeyAssertion); ok && t.rp != nil {
 		res, _, err := t.finishPasskey(ctx, assertion, pending, "")
 		return res, err

@@ -18,22 +18,22 @@ import (
 func TestStage2Storage(t *testing.T) {
 	forEach(t, func(t *testing.T, b backend) {
 		e := newEnv(t, b)
-		s := e.store(t, sqlstore.Config{CredentialKey: bytes.Repeat([]byte{7}, 32)})
+		s := e.store(t, sqlstore.Config{})
 		id, err := s.CreateIdentity(ctx, "tenant", core.NewIdentity{Email: "alice@example.com"}, "old", core.Hooks{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		key, err := totp.GenerateKey()
-		if err != nil {
-			t.Fatal(err)
-		}
+		key := core.TOTP{Secret: []byte("sealed key"), LastCounter: 3}
 		var h totp.RecoveryCodeHash
 		h[0] = 1
-		if err := s.EnrollTOTP(ctx, "tenant", id.ID, key, 3, []totp.RecoveryCodeHash{h}); err != nil {
+		if err := s.EnrollTOTP(ctx, "tenant", id.ID, key, []totp.RecoveryCodeHash{h}); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.EnrollTOTP(ctx, "tenant", id.ID, key, nil); !errors.Is(err, core.ErrExists) {
+			t.Fatalf("second EnrollTOTP: %v", err)
+		}
 		got, err := s.TOTP(ctx, "tenant", id.ID)
-		if err != nil || !bytes.Equal(got.Key.Secret, key.Secret) {
+		if err != nil || !bytes.Equal(got.Secret, key.Secret) || got.LastCounter != 3 {
 			t.Fatalf("TOTP = %+v, %v", got, err)
 		}
 		if _, err := s.TOTP(ctx, "other", id.ID); !errors.Is(err, core.ErrNotFound) {
@@ -66,21 +66,6 @@ func TestStage2Storage(t *testing.T) {
 		}
 		if _, err := s.TakePending(ctx, "tenant", "pending"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("pending replay = %v", err)
-		}
-		enrollment := store.Pending{Kind: "enroll_totp", Subject: id.ID, Data: []byte("private-enrollment-key"), ExpiresAt: time.Now().Add(time.Minute)}
-		if err := s.PutPending(ctx, "tenant", "enroll", enrollment); err != nil {
-			t.Fatal(err)
-		}
-		var raw []byte
-		if err := e.db.QueryRowContext(ctx, e.sql(strings.ReplaceAll("SELECT data FROM @pending WHERE tenant_id = ? AND token_hash = ?", "@", e.prefix)), "tenant", "enroll").Scan(&raw); err != nil {
-			t.Fatal(err)
-		}
-		if bytes.Contains(raw, enrollment.Data) {
-			t.Fatal("pending TOTP key stored in cleartext")
-		}
-		decoded, err := s.TakePending(ctx, "tenant", "enroll")
-		if err != nil || !bytes.Equal(decoded.Data, enrollment.Data) {
-			t.Fatalf("pending TOTP = %+v, %v", decoded, err)
 		}
 		if err := s.PutPending(ctx, "tenant", "expired", store.Pending{Kind: "mfa", Subject: id.ID, ExpiresAt: time.Now().Add(-time.Second)}); err != nil {
 			t.Fatal(err)

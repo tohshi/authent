@@ -1,7 +1,7 @@
 // Package core defines the store that holds the durable data of authent:
-// identities and their credentials. Unlike the ephemeral store, it is
-// internal, so that its operations can grow with authent without breaking
-// outside implementations. sqlstore and the memory store of package
+// tenants, identities and their credentials. Unlike the ephemeral store,
+// it is internal, so that its operations can grow with authent without
+// breaking outside implementations. sqlstore and the memory store of package
 // authent implement it, and coretest checks them.
 //
 // Every operation is scoped to a tenant. Emails are passed in normal form
@@ -26,9 +26,27 @@ var (
 	// exist in the tenant.
 	ErrNotFound = errors.New("authent: not found")
 	// ErrExists is returned when an identity with the same email already
-	// exists in the tenant.
+	// exists in the tenant, or a tenant with the same ID or domain.
 	ErrExists = errors.New("authent: already exists")
 )
+
+// Tenant is a stored tenant. The default tenant is configured in code
+// and never stored.
+type Tenant struct {
+	ID string
+	// Domain is empty for a tenant without one. Domains are unique.
+	Domain   string
+	Disabled bool
+	// Settings are the other settings, encoded by authent.
+	Settings []byte
+}
+
+// TOTP is an enrolled TOTP key. Secret is the key sealed by authent; the
+// store keeps it opaque.
+type TOTP struct {
+	Secret      []byte
+	LastCounter uint64
+}
 
 // Identity is what authent needs to know about a user to make security
 // decisions. The application keeps the profile.
@@ -62,6 +80,19 @@ type Hooks struct {
 // Store holds durable data. Implementations must be safe for concurrent
 // use.
 type Store interface {
+	// CreateTenant stores a new tenant. It returns ErrExists if a tenant
+	// has the same ID, or the same non-empty domain.
+	CreateTenant(ctx context.Context, t Tenant) error
+	// Tenant returns the tenant with the given ID or ErrNotFound.
+	Tenant(ctx context.Context, id string) (Tenant, error)
+	// TenantByDomain returns the tenant with the given non-empty domain
+	// or ErrNotFound.
+	TenantByDomain(ctx context.Context, domain string) (Tenant, error)
+	// UpdateTenant replaces the stored tenant with the ID of t. It
+	// returns ErrNotFound if there is none, and ErrExists if another
+	// tenant has the domain of t.
+	UpdateTenant(ctx context.Context, t Tenant) error
+
 	// CreateIdentity creates an identity and, if passwordHash is not
 	// empty, its password, in one transaction. It returns ErrExists if
 	// the tenant has an identity with the same email.
@@ -78,12 +109,13 @@ type Store interface {
 	// ReplacePassword sets the password hash of an identity to hash if it
 	// is still old. It reports whether it did.
 	ReplacePassword(ctx context.Context, tenant, id, old, hash string) (bool, error)
-	// TOTP returns the enrolled credential or ErrNotFound.
-	TOTP(ctx context.Context, tenant, id string) (totp.Credential, error)
-	// SaveTOTP enrolls a key after a valid confirmation code. The counter
-	// prevents that confirmation code from being reused for sign-in.
-	SaveTOTP(ctx context.Context, tenant, id string, key totp.Key, counter uint64) error
-	EnrollTOTP(ctx context.Context, tenant, id string, key totp.Key, counter uint64, hashes []totp.RecoveryCodeHash) error
+	// TOTP returns the enrolled key or ErrNotFound.
+	TOTP(ctx context.Context, tenant, id string) (TOTP, error)
+	// EnrollTOTP enrolls a sealed key and replaces the recovery codes in
+	// one transaction. The counter is that of the confirmation code, so
+	// that the code cannot be reused for sign-in. It returns ErrExists if
+	// a key is enrolled, and ErrNotFound if the identity does not exist.
+	EnrollTOTP(ctx context.Context, tenant, id string, k TOTP, hashes []totp.RecoveryCodeHash) error
 	// AdvanceTOTP atomically accepts a strictly newer counter.
 	AdvanceTOTP(ctx context.Context, tenant, id string, counter uint64) error
 	// ReplaceRecovery replaces all unused recovery code hashes.

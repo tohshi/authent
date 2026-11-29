@@ -23,6 +23,9 @@ const (
 // Mail contains a short-lived bearer token. A Mailer must deliver it only
 // to To, over a private channel, and must not log it.
 type Mail struct {
+	// Tenant is the ID of the tenant whose flow sent the mail, for
+	// example to choose the link that carries Token.
+	Tenant    string
 	To        string
 	Kind      MailKind
 	Token     string
@@ -46,7 +49,7 @@ func (t *Tenant) sendFlowToken(ctx context.Context, id, email, kind string) erro
 	if err := t.a.core.IssueToken(ctx, t.id, id, kind, pendingHash(token), expires); err != nil {
 		return fmt.Errorf("authent: storing flow token: %w", err)
 	}
-	if err := t.a.mailer.Send(ctx, Mail{To: email, Kind: MailKind(kind), Token: token, ExpiresAt: expires}); err != nil {
+	if err := t.a.mailer.Send(ctx, Mail{Tenant: t.id, To: email, Kind: MailKind(kind), Token: token, ExpiresAt: expires}); err != nil {
 		return fmt.Errorf("authent: sending %s mail: %w", kind, err)
 	}
 	return nil
@@ -55,6 +58,9 @@ func (t *Tenant) sendFlowToken(ctx context.Context, id, email, kind string) erro
 // RequestPasswordReset sends a reset token if the address has an account.
 // Unknown addresses receive the same successful result.
 func (t *Tenant) RequestPasswordReset(ctx context.Context, email string) error {
+	if err := t.usable(); err != nil {
+		return err
+	}
 	if t.a.mailer == nil || t.a.hasher == nil {
 		return reject(ErrInvalidInput, CodeMethodDisabled)
 	}
@@ -78,6 +84,9 @@ func (t *Tenant) RequestPasswordReset(ctx context.Context, email string) error {
 // RequestEmailVerification sends a token to an existing unverified account.
 // Unknown and already verified addresses receive the same result.
 func (t *Tenant) RequestEmailVerification(ctx context.Context, email string) error {
+	if err := t.usable(); err != nil {
+		return err
+	}
 	if t.a.mailer == nil {
 		return reject(ErrInvalidInput, CodeMethodDisabled)
 	}
@@ -103,6 +112,9 @@ func (t *Tenant) RequestEmailVerification(ctx context.Context, email string) err
 // working, and the email counts as verified, since the token was mailed
 // to it. A user with a second factor gets StepSecondFactor.
 func (t *Tenant) ResetPassword(ctx context.Context, token, newPassword string) (*Result, error) {
+	if err := t.usable(); err != nil {
+		return nil, err
+	}
 	a := t.a
 	if a.mailer == nil || a.hasher == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
@@ -156,6 +168,9 @@ func (t *Tenant) ResetPassword(ctx context.Context, token, newPassword string) (
 
 // VerifyEmail consumes a verification token once.
 func (t *Tenant) VerifyEmail(ctx context.Context, token string) error {
+	if err := t.usable(); err != nil {
+		return err
+	}
 	if t.a.mailer == nil {
 		return reject(ErrInvalidInput, CodeMethodDisabled)
 	}
