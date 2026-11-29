@@ -85,7 +85,7 @@ func (s *Store) Check(ctx context.Context) error {
 	return nil
 }
 
-func probe(ctx context.Context, db DBTX, q string) error {
+func probe(ctx context.Context, db Connection, q string) error {
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
 		return err
@@ -115,7 +115,7 @@ func (k columnKind) String() string {
 	return [...]string{"a text", "a UUID", "an integer", "a boolean", "a timestamp"}[k]
 }
 
-func (s *Store) checkUserColumns(ctx context.Context, db DBTX, e *CheckError) error {
+func (s *Store) checkUserColumns(ctx context.Context, db Connection, e *CheckError) error {
 	types, err := s.columnTypes(ctx, db)
 	if err != nil {
 		return err
@@ -156,7 +156,7 @@ func (s *Store) checkUserColumns(ctx context.Context, db DBTX, e *CheckError) er
 
 // columnTypes returns the declared types of the users table's columns by
 // lowercase name.
-func (s *Store) columnTypes(ctx context.Context, db DBTX) (map[string]string, error) {
+func (s *Store) columnTypes(ctx context.Context, db Connection) (map[string]string, error) {
 	var q string
 	var args []any
 	switch s.dialect {
@@ -244,7 +244,7 @@ func (s *Store) accepts(k columnKind, typ string) bool {
 // checkEmailIndex looks for a unique index on exactly the tenant and email
 // columns, which keeps two users of a tenant from sharing an email even if
 // writes race.
-func (s *Store) checkEmailIndex(ctx context.Context, db DBTX, e *CheckError) error {
+func (s *Store) checkEmailIndex(ctx context.Context, db Connection, e *CheckError) error {
 	want := []string{strings.ToLower(s.users.email), strings.ToLower(s.users.tenant)}
 	slices.Sort(want)
 	indexes, err := s.uniqueIndexes(ctx, db)
@@ -263,7 +263,7 @@ func (s *Store) checkEmailIndex(ctx context.Context, db DBTX, e *CheckError) err
 
 // uniqueIndexes returns the lowercase column names of each unique index
 // of the users table that has no predicate and no expressions.
-func (s *Store) uniqueIndexes(ctx context.Context, db DBTX) ([][]string, error) {
+func (s *Store) uniqueIndexes(ctx context.Context, db Connection) ([][]string, error) {
 	fail := func(err error) ([][]string, error) {
 		return nil, fmt.Errorf("sqlstore: reading indexes of %s: %w", s.usersName(), err)
 	}
@@ -317,7 +317,7 @@ func (s *Store) uniqueIndexes(ctx context.Context, db DBTX) ([][]string, error) 
 
 // checkEmails counts emails that are not in normal form, and the pairs of
 // users that would share an email once they are.
-func (s *Store) checkEmails(ctx context.Context, db DBTX, e *CheckError) error {
+func (s *Store) checkEmails(ctx context.Context, db Connection, e *CheckError) error {
 	u := s.users
 	rows, err := db.QueryContext(ctx, "SELECT "+s.quote(u.tenant)+", "+s.quote(u.email)+" FROM "+s.usersTable())
 	if err != nil {

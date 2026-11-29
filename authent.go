@@ -73,6 +73,10 @@ type Auth struct {
 
 // New returns an Auth for c.
 func New(c Config) (*Auth, error) {
+	if c.Hooks.InsertUser != nil && c.Hooks.InsertUserWithConnection != nil ||
+		c.Hooks.UserCreated != nil && c.Hooks.UserCreatedWithConnection != nil {
+		return nil, errors.New("authent: only one hook for each user creation step may be configured")
+	}
 	if c.Store == nil {
 		return nil, errors.New("authent: Config.Store is nil")
 	}

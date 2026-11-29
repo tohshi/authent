@@ -1,4 +1,4 @@
-// Package redis will keep the ephemeral data of authent, such as
-// sessions, in Redis. It is being rebuilt for the new authent API and has
-// no API yet; until then, authent keeps ephemeral data in its SQL store.
+// Package redis keeps authent sessions, pending ceremonies and replay
+// markers in Redis. The caller supplies a connected go-redis client.
+// Use a shared namespace across instances that serve the same authent data.
 package redis

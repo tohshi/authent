@@ -58,7 +58,7 @@ func (s *Store) PutPending(ctx context.Context, tenant, key string, p store.Pend
 
 func (s *Store) TakePending(ctx context.Context, tenant, key string) (store.Pending, error) {
 	var p store.Pending
-	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		q := "SELECT tenant_id, token_hash, kind, subject, data, expires_at FROM " + s.table("pending") + " WHERE tenant_id = ? AND token_hash = ?"
 		if s.dialect != SQLite {
 			q += " FOR UPDATE"

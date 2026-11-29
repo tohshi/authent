@@ -32,7 +32,7 @@ func (s *Store) TOTP(ctx context.Context, tenant, id string) (core.TOTP, error) 
 	return core.TOTP{Secret: secret, LastCounter: uint64(counter)}, nil
 }
 
-func (s *Store) saveTOTP(ctx context.Context, tx DBTX, tenant, id string, k core.TOTP) error {
+func (s *Store) saveTOTP(ctx context.Context, tx Connection, tenant, id string, k core.TOTP) error {
 	if k.LastCounter > 1<<63-1 {
 		return errors.New("sqlstore: TOTP counter overflow")
 	}
@@ -80,7 +80,7 @@ func (s *Store) ReplaceRecovery(ctx context.Context, tenant, id string, hashes [
 	if _, err = s.Identity(ctx, tenant, id); err != nil {
 		return err
 	}
-	return s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		q := s.rebind("DELETE FROM " + s.table("recovery_codes") + " WHERE tenant_id = ? AND user_id = ?")
 		if _, err := tx.ExecContext(ctx, q, tenant, arg); err != nil {
 			return err
@@ -115,7 +115,7 @@ func (s *Store) ConsumeRecovery(ctx context.Context, tenant, id string, hash tot
 }
 
 func (s *Store) EnrollTOTP(ctx context.Context, tenant, id string, k core.TOTP, hashes []totp.RecoveryCodeHash) error {
-	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		if err := s.saveTOTP(ctx, tx, tenant, id, k); err != nil {
 			return err
 		}

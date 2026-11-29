@@ -2,7 +2,6 @@ package authent
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"time"
 
@@ -144,6 +143,12 @@ type Hooks struct {
 	// UserCreated, if set, is called after a user and its credentials are
 	// written, for example to create the user's profile.
 	UserCreated func(ctx context.Context, tx DBTX, u User) error
+	// InsertUserWithConnection is InsertUser for a portable SQL connection
+	// or a native driver such as pgx. Set only one insert hook.
+	InsertUserWithConnection func(ctx context.Context, tx SQLConnection, u NewUser) (id string, err error)
+	// UserCreatedWithConnection is UserCreated for a portable SQL
+	// connection or a native driver. Set only one creation hook.
+	UserCreatedWithConnection func(ctx context.Context, tx SQLConnection, u User) error
 }
 
 // NewUser is a user about to be created.
@@ -162,9 +167,10 @@ type User struct {
 	EmailVerified bool
 }
 
-// DBTX is the part of *sql.DB and *sql.Tx that hooks use.
-type DBTX interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
+// DBTX is the part of *sql.DB and *sql.Tx that database/sql hooks use.
+type DBTX = core.SQLDBTX
+
+// SQLConnection is the transaction interface shared by native drivers
+// and database/sql. Both row types provide Scan, and query results also
+// provide Next, Err and Close.
+type SQLConnection = core.Connection

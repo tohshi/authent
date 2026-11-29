@@ -12,13 +12,13 @@ import (
 // linkedUser returns the ID of the user linked to the account subject at
 // issuer. Rows that differ from the lookup, as a case-insensitive
 // collation could return, do not count.
-func (s *Store) linkedUser(ctx context.Context, db DBTX, tenant, issuer, subject string) (string, error) {
+func (s *Store) linkedUser(ctx context.Context, db Connection, tenant, issuer, subject string) (string, error) {
 	return s.lookUpLink(ctx, db, tenant, issuer, subject, false)
 }
 
 // lookUpLink is linkedUser that, with lock, locks the row in a
 // transaction.
-func (s *Store) lookUpLink(ctx context.Context, db DBTX, tenant, issuer, subject string, lock bool) (string, error) {
+func (s *Store) lookUpLink(ctx context.Context, db Connection, tenant, issuer, subject string, lock bool) (string, error) {
 	q := "SELECT tenant_id, issuer, subject, user_id FROM " + s.table("links") + " WHERE tenant_id = ? AND issuer = ? AND subject = ?"
 	if lock && s.dialect != SQLite {
 		q += " FOR UPDATE"
@@ -51,7 +51,7 @@ func (s *Store) AddLink(ctx context.Context, tenant, id string, l core.Link) err
 	if err != nil {
 		return core.ErrNotFound
 	}
-	err = s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err = s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		if _, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id)); err != nil {
 			return err
 		}
@@ -64,7 +64,7 @@ func (s *Store) AddLink(ctx context.Context, tenant, id string, l core.Link) err
 }
 
 // insertLink links the account of l to the user with the ID argument arg.
-func (s *Store) insertLink(ctx context.Context, tx DBTX, tenant string, arg any, l core.Link) error {
+func (s *Store) insertLink(ctx context.Context, tx Connection, tenant string, arg any, l core.Link) error {
 	// Look first, so that a taken account is reported cleanly, before
 	// PostgreSQL would abort the transaction on a unique violation. The
 	// read takes no lock: in MySQL, locking a missing row takes a gap
@@ -72,7 +72,7 @@ func (s *Store) insertLink(ctx context.Context, tx DBTX, tenant string, arg any,
 	// on the primary key instead.
 	switch owner, err := s.linkedUser(ctx, tx, tenant, l.Issuer, l.Subject); {
 	case err == nil:
-		switch _, err := s.Identity(WithTx(ctx, tx), tenant, owner); {
+		switch _, err := s.Identity(WithConnection(ctx, tx), tenant, owner); {
 		case err == nil:
 			return core.ErrExists
 		case !errors.Is(err, core.ErrNotFound):
@@ -139,7 +139,7 @@ func (s *Store) RemoveLink(ctx context.Context, tenant, id, issuer, subject stri
 	if _, err := s.idArg(id); err != nil {
 		return core.ErrNotFound
 	}
-	return s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		got, err := s.lookUpLink(ctx, tx, tenant, issuer, subject, true)
 		if err != nil {
 			return err
@@ -154,7 +154,7 @@ func (s *Store) RemoveLink(ctx context.Context, tenant, id, issuer, subject stri
 }
 
 // deleteLink deletes the link of the account subject at issuer.
-func (s *Store) deleteLink(ctx context.Context, tx DBTX, tenant, issuer, subject string) error {
+func (s *Store) deleteLink(ctx context.Context, tx Connection, tenant, issuer, subject string) error {
 	q := s.rebind("DELETE FROM " + s.table("links") + " WHERE tenant_id = ? AND issuer = ? AND subject = ?")
 	if _, err := tx.ExecContext(ctx, q, tenant, issuer, subject); err != nil {
 		return fmt.Errorf("sqlstore: removing link: %w", err)
@@ -163,7 +163,7 @@ func (s *Store) deleteLink(ctx context.Context, tx DBTX, tenant, issuer, subject
 }
 
 // removeLinks deletes every link of the user with the ID argument arg.
-func (s *Store) removeLinks(ctx context.Context, tx DBTX, tenant string, arg any) error {
+func (s *Store) removeLinks(ctx context.Context, tx Connection, tenant string, arg any) error {
 	q := s.rebind("DELETE FROM " + s.table("links") + " WHERE tenant_id = ? AND user_id = ?")
 	if _, err := tx.ExecContext(ctx, q, tenant, arg); err != nil {
 		return fmt.Errorf("sqlstore: removing links: %w", err)

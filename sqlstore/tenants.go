@@ -19,7 +19,7 @@ func domainArg(domain string) any {
 }
 
 func (s *Store) CreateTenant(ctx context.Context, t core.Tenant) error {
-	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		// Look first, so that a taken ID or domain is reported cleanly,
 		// before PostgreSQL would abort the transaction on a unique
 		// violation.
@@ -51,7 +51,7 @@ func (s *Store) CreateTenant(ctx context.Context, t core.Tenant) error {
 // or, if byID, whether a tenant has the ID of t. latest makes it a
 // locking read, which sees rows committed after the transaction's
 // snapshot.
-func (s *Store) tenantTaken(ctx context.Context, tx DBTX, latest bool, t core.Tenant, byID bool) (bool, error) {
+func (s *Store) tenantTaken(ctx context.Context, tx Connection, latest bool, t core.Tenant, byID bool) (bool, error) {
 	q := "SELECT tenant_id, domain FROM " + s.table("tenants") + " WHERE tenant_id = ? OR domain = ?"
 	if latest && s.dialect != SQLite {
 		q += " FOR SHARE"
@@ -98,7 +98,7 @@ func (s *Store) TenantByDomain(ctx context.Context, domain string) (core.Tenant,
 	return t, err
 }
 
-func scanTenant(row *sql.Row) (core.Tenant, error) {
+func scanTenant(row Row) (core.Tenant, error) {
 	var t core.Tenant
 	var domain sql.NullString
 	err := row.Scan(&t.ID, &domain, &t.Disabled, &t.Settings)
@@ -113,7 +113,7 @@ func scanTenant(row *sql.Row) (core.Tenant, error) {
 }
 
 func (s *Store) UpdateTenant(ctx context.Context, t core.Tenant) error {
-	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		q := "SELECT " + tenantCols + " FROM " + s.table("tenants") + " WHERE tenant_id = ?"
 		if s.dialect != SQLite {
 			q += " FOR UPDATE"

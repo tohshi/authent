@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish the core and Redis Go modules in two guarded phases."""
+"""Publish the core Go module before publishing its adapters."""
 
 import json
 import os
@@ -11,6 +11,7 @@ import tempfile
 
 
 ROOT_MODULE = "github.com/tohshi/authent"
+ADAPTERS = {"redis": "Redis", "pgx": "pgx"}
 VERSION_RE = re.compile(r"v0\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 HEADING_RE = re.compile(r"^## (v[0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)")
 
@@ -56,18 +57,19 @@ def notes_for(version):
     return "\n".join(section).strip() + "\n"
 
 
-def check_redis_requirement(version):
+def check_adapter_requirement(adapter, version):
+    path = f"{adapter}/go.mod"
     try:
-        mod = json.loads(run("go", "mod", "edit", "-json", "redis/go.mod").stdout)
+        mod = json.loads(run("go", "mod", "edit", "-json", path).stdout)
     except (ValueError, KeyError) as exc:
-        raise ReleaseError(f"redis/go.mod is invalid: {exc}") from exc
+        raise ReleaseError(f"{path} is invalid: {exc}") from exc
     required = [entry["Version"] for entry in mod.get("Require", []) if entry["Path"] == ROOT_MODULE]
     if required != [version]:
-        raise ReleaseError(f"redis/go.mod must require {ROOT_MODULE} {version}")
+        raise ReleaseError(f"{path} must require {ROOT_MODULE} {version}")
 
 
 def remote_tags(version):
-    names = (version, f"redis/{version}")
+    names = (version, *(f"{adapter}/{version}" for adapter in ADAPTERS))
     output = run("git", "ls-remote", "--tags", "origin").stdout
     refs = {}
     for line in output.splitlines():
@@ -95,21 +97,21 @@ def check_core(version):
     return commit, notes, root_tag is None
 
 
-def check_redis(version):
+def check_adapter(adapter, version):
     validate_version(version)
     commit = source_commit()
     notes_for(version)
-    check_redis_requirement(version)
+    check_adapter_requirement(adapter, version)
     tags = remote_tags(version)
     root_commit = tags[version]
     if root_commit is None:
-        raise ReleaseError(f"publish the core tag {version} before the Redis module")
+        raise ReleaseError(f"publish the core tag {version} before the {ADAPTERS[adapter]} module")
     if run("git", "merge-base", "--is-ancestor", root_commit, commit, check=False).returncode:
         raise ReleaseError(f"core tag {version} is not an ancestor of this commit")
-    redis_tag = f"redis/{version}"
-    if tags[redis_tag] is not None and tags[redis_tag] != commit:
-        raise ReleaseError(f"{redis_tag} already points to another commit")
-    return commit, tags[redis_tag] is None
+    tag = f"{adapter}/{version}"
+    if tags[tag] is not None and tags[tag] != commit:
+        raise ReleaseError(f"{tag} already points to another commit")
+    return commit, tags[tag] is None
 
 
 def existing_release(version):
@@ -152,32 +154,32 @@ def publish_core(version):
         write_release_notes(version, notes, create=True)
 
 
-def publish_redis(version):
-    commit, missing = check_redis(version)
+def publish_adapter(adapter, version):
+    commit, missing = check_adapter(adapter, version)
     release = existing_release(version)
     if release is None:
-        raise ReleaseError(f"publish the core GitHub Release {version} before the Redis module")
+        raise ReleaseError(f"publish the core GitHub Release {version} before the {ADAPTERS[adapter]} module")
     if missing:
-        publish_tag(f"redis/{version}", commit)
-    marker = f"Redis module tag: `redis/{version}`"
+        publish_tag(f"{adapter}/{version}", commit)
+    marker = f"{ADAPTERS[adapter]} module tag: `{adapter}/{version}`"
     body = release.get("body") or ""
     if marker not in body:
         write_release_notes(version, body.rstrip() + f"\n\n{marker}\n", create=False)
 
 
 def main():
-    commands = {
-        "check-core": check_core,
-        "check-redis": check_redis,
-        "publish-core": publish_core,
-        "publish-redis": publish_redis,
-    }
-    if len(sys.argv) != 3 or sys.argv[1] not in commands:
-        raise ReleaseError("usage: release.py check-core|check-redis|publish-core|publish-redis VERSION")
+    usage = "usage: release.py check-core|publish-core|check-redis|publish-redis|check-pgx|publish-pgx VERSION"
+    if len(sys.argv) != 3:
+        raise ReleaseError(usage)
     command, version = sys.argv[1:]
-    commands[command](version)
+    action, _, module = command.partition("-")
+    if action not in ("check", "publish") or module not in ("core", *ADAPTERS):
+        raise ReleaseError(usage)
+    if module == "core":
+        (check_core if action == "check" else publish_core)(version)
+    else:
+        (check_adapter if action == "check" else publish_adapter)(module, version)
     print(f"{command} {version}: complete")
-
 
 if __name__ == "__main__":
     try:

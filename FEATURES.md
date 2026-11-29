@@ -66,7 +66,7 @@ decides when to release.
 | Ending sessions of deleted or disabled users | ✅ | Checked on every use |
 | Listing and revoking a user's sessions | ⬜ | Planned for `Tenant.Users` |
 | Pluggable ephemeral store | ✅ | `store.Store` and the `storetest` conformance suite, with tenant isolation tests |
-| Redis ephemeral store | ⬜ | Stage 8 |
+| Redis ephemeral store | ✅ | Sessions, single-use pending flows, replay markers and fixed-window rate counters |
 
 ## Storage
 
@@ -82,7 +82,7 @@ decides when to release.
 | Migrations between versions of authent | ➖ | authent's tables are recreated when they change; announced in the release notes |
 | Stores other than SQL (MongoDB, DynamoDB) | ➖ | The core store is internal so that it can change; only the ephemeral store is pluggable |
 | ORM-specific adapters | ➖ | `database/sql` is the common layer; hooks receive the transaction |
-| pgx without `database/sql` | ⬜ | Stage 8 |
+| pgx without `database/sql` | ✅ | Separate module for native pools and transactions with the PostgreSQL `sqlstore` dialect |
 
 ## HTTP
 

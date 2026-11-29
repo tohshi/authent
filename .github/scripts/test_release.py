@@ -217,6 +217,22 @@ raise SystemExit(2)
         self.assertEqual(self.run_release("publish-redis").returncode, 0)
         self.assertEqual(self.remote_tags(), both_tags)
 
+    def test_pgx_publishes_its_adapter_tag(self):
+        self.fake_gh()
+        self.publish_core()
+        pgx = self.repo / "pgx"
+        pgx.mkdir()
+        (pgx / "go.mod").write_text(
+            f"module github.com/tohshi/authent/pgx\n\nrequire github.com/tohshi/authent {VERSION}\n"
+        )
+        self.commit()
+        self.git("push", "origin", "main")
+        result = self.run_release("publish-pgx")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("refs/tags/pgx/v0.1.0^{}", self.remote_tags())
+        self.assertNotIn("refs/tags/redis/v0.1.0", self.remote_tags())
+        self.assertIn("pgx module tag: `pgx/v0.1.0`", (self.root / "release-notes.md").read_text())
+
     def test_redis_rejects_tag_on_another_commit(self):
         self.fake_gh()
         self.publish_core()

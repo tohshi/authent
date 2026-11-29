@@ -113,22 +113,47 @@ func policyError(err error) error {
 	return fmt.Errorf("authent: checking password: %w", err)
 }
 
+func hookSQLConnection(tx any) SQLConnection {
+	if db, ok := tx.(DBTX); ok {
+		return core.SQLConnection{SQLDBTX: db}
+	}
+	db, _ := tx.(SQLConnection)
+	return db
+}
+
 func (a *Auth) coreHooks() core.Hooks {
 	var h core.Hooks
-	if insert := a.hooks.InsertUser; insert != nil {
+	if a.hooks.InsertUser != nil || a.hooks.InsertUserWithConnection != nil {
 		h.Insert = func(ctx context.Context, tx any, tenant string, n core.NewIdentity) (string, error) {
-			db, _ := tx.(DBTX)
-			id, err := insert(ctx, db, NewUser{Tenant: tenant, Email: n.Email, EmailVerified: n.EmailVerified})
+			user := NewUser{Tenant: tenant, Email: n.Email, EmailVerified: n.EmailVerified}
+			var id string
+			var err error
+			if insert := a.hooks.InsertUserWithConnection; insert != nil {
+				id, err = insert(ctx, hookSQLConnection(tx), user)
+			} else {
+				db, ok := tx.(DBTX)
+				if !ok && tx != nil {
+					return "", errors.New("authent: native SQL requires Hooks.InsertUserWithConnection")
+				}
+				id, err = a.hooks.InsertUser(ctx, db, user)
+			}
 			if err == nil && id == "" {
-				err = errors.New("authent: Hooks.InsertUser returned an empty ID")
+				err = errors.New("authent: user creation hook returned an empty ID")
 			}
 			return id, err
 		}
 	}
-	if created := a.hooks.UserCreated; created != nil {
+	if a.hooks.UserCreated != nil || a.hooks.UserCreatedWithConnection != nil {
 		h.Created = func(ctx context.Context, tx any, tenant string, id core.Identity) error {
-			db, _ := tx.(DBTX)
-			return created(ctx, db, User{Tenant: tenant, ID: id.ID, Email: id.Email, EmailVerified: id.EmailVerified})
+			user := User{Tenant: tenant, ID: id.ID, Email: id.Email, EmailVerified: id.EmailVerified}
+			if created := a.hooks.UserCreatedWithConnection; created != nil {
+				return created(ctx, hookSQLConnection(tx), user)
+			}
+			db, ok := tx.(DBTX)
+			if !ok && tx != nil {
+				return errors.New("authent: native SQL requires Hooks.UserCreatedWithConnection")
+			}
+			return a.hooks.UserCreated(ctx, db, user)
 		}
 	}
 	return h

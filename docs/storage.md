@@ -116,9 +116,51 @@ writers wait instead of failing.
 Sessions are kept in the same database by default. Call
 `st.DeleteExpired(ctx)` periodically to remove expired rows. To keep them
 elsewhere, set `authent.Config.Ephemeral` to an implementation of
-`store.Store`, and test it with `storetest.Run`. A Redis implementation is
-planned. Sessions in a separate store become invalid when the user
-deletion commits and can expire through that store’s normal policy.
+`store.Store`, and test it with `storetest.Run`. Sessions in a separate
+store become invalid when user deletion commits and expire according to
+that store's policy.
+
+### Redis
+
+Install `github.com/tohshi/authent/redis` and pass an existing go-redis
+client connected to Redis 6.2 or later. Standalone and Sentinel deployments
+are supported.
+
+```go
+// redisClient is a *github.com/redis/go-redis/v9.Client.
+ephemeral, err := authentredis.New(redisClient, "app-production")
+if err != nil {
+    return err
+}
+cfg.Ephemeral = ephemeral
+```
+
+The namespace is shared by authent instances with the same durable store.
+Separate deployments use different namespaces. Sessions, MFA challenges,
+social state, OAuth interactions, and replay records expire in Redis.
+The store's optional `Increment` method supplies tenant-scoped
+fixed-window counters for a custom `authhttp.Limiter`.
+
+### Native pgx
+
+Install `github.com/tohshi/authent/pgx` to use an existing
+`*pgxpool.Pool`. The adapter uses the PostgreSQL dialect and the same
+schema, checks, and user table mappings as `sqlstore.New`.
+
+```go
+st, err := authentpgx.New(pool, sqlstore.Config{})
+if err != nil {
+    return err
+}
+cfg.Store = st
+```
+
+Use `authentpgx.WithTx(ctx, tx)` to join an application-owned `pgx.Tx`.
+It is the application's responsibility to commit or roll it back. For
+native transactions, use `Hooks.InsertUserWithConnection` and
+`Hooks.UserCreatedWithConnection`. The hooks receive the SQL connection
+in use and can obtain the underlying `pgx.Tx` with
+`authentpgx.TxFrom(ctx)`.
 
 ## Adopting authent in an existing application
 
