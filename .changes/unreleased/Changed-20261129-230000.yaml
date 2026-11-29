@@ -1,0 +1,3 @@
+kind: Changed
+body: 'The public API is redesigned around a single entry point, `authent.New`, whose flows run through a `Tenant`. The packages `jwt`, `session`, `password`, `totp`, `webauthn`, `oidc`, `oidcprovider`, `dpop`, `apikey` and `httpauth`, the SQL adapters and conformance suites, and the packages of the `redis` module are no longer public; their features return through the flows in later releases. `rebac.WithObserver` and `rebac.SubjectOf` are removed.'
+time: 2026-11-29T23:00:00.000000+09:00

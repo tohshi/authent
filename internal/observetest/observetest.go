@@ -10,16 +10,16 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tohshi/authent"
+	"github.com/tohshi/authent/internal/authn"
 )
 
-// Recorder is an authent.Observer that keeps the Events it receives.
+// Recorder is an authn.Observer that keeps the Events it receives.
 type Recorder struct {
 	mu     sync.Mutex
-	events []authent.Event
+	events []authn.Event
 }
 
-func (r *Recorder) Observe(_ context.Context, e authent.Event) {
+func (r *Recorder) Observe(_ context.Context, e authn.Event) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.events = append(r.events, e)
@@ -28,7 +28,7 @@ func (r *Recorder) Observe(_ context.Context, e authent.Event) {
 // Take returns the recorded Events with Duration cleared and forgets
 // them. It fails t if a Duration is
 // negative.
-func (r *Recorder) Take(t testing.TB) []authent.Event {
+func (r *Recorder) Take(t testing.TB) []authn.Event {
 	t.Helper()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -45,7 +45,7 @@ func (r *Recorder) Take(t testing.TB) []authent.Event {
 
 // Expect fails t unless the recorded Events are want and no field of any
 // of them contains one of secrets.
-func (r *Recorder) Expect(t testing.TB, want []authent.Event, secrets ...string) {
+func (r *Recorder) Expect(t testing.TB, want []authn.Event, secrets ...string) {
 	t.Helper()
 	got := r.Take(t)
 	if !slices.Equal(got, want) {
@@ -55,9 +55,9 @@ func (r *Recorder) Expect(t testing.TB, want []authent.Event, secrets ...string)
 }
 
 // NoSecrets fails t if any field of any event contains one of secrets.
-// It walks the fields by reflection, so fields added to authent.Event are
+// It walks the fields by reflection, so fields added to authn.Event are
 // checked too.
-func NoSecrets(t testing.TB, events []authent.Event, secrets ...string) {
+func NoSecrets(t testing.TB, events []authn.Event, secrets ...string) {
 	t.Helper()
 	if len(secrets) == 0 {
 		t.Fatal("no secrets to look for")

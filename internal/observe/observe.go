@@ -8,19 +8,19 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/tohshi/authent"
+	"github.com/tohshi/authent/internal/authn"
 )
 
-var reasons = map[error]authent.Reason{authent.ErrUnauthenticated: authent.ReasonUnauthenticated}
+var reasons = map[error]authn.Reason{authn.ErrUnauthenticated: authn.ReasonUnauthenticated}
 
 // Register maps sentinel errors to the Reason of errors that wrap them.
 // Call it only from init functions.
-func Register(m map[error]authent.Reason) { maps.Copy(reasons, m) }
+func Register(m map[error]authn.Reason) { maps.Copy(reasons, m) }
 
 // ReasonOf returns the Reason of the first registered error in err's
 // tree, visited in the order of errors.Is, so a specific sentinel wins
 // over the general sentinel it wraps.
-func ReasonOf(err error) authent.Reason {
+func ReasonOf(err error) authn.Reason {
 	if err == nil {
 		return ""
 	}
@@ -44,22 +44,22 @@ func ReasonOf(err error) authent.Reason {
 
 // Result returns the Event of a decision that started at start and ended
 // with err. subject is kept only on success.
-func Result(kind authent.Kind, method authent.Method, start time.Time, subject string, err error) authent.Event {
-	e := authent.Event{Kind: kind, Method: method, Duration: time.Since(start)}
+func Result(kind authn.Kind, method authn.Method, start time.Time, subject string, err error) authn.Event {
+	e := authn.Event{Kind: kind, Method: method, Duration: time.Since(start)}
 	switch {
 	case err == nil:
-		e.Outcome, e.Subject = authent.OutcomeSuccess, subject
-	case errors.Is(err, authent.ErrUnauthenticated):
-		e.Outcome, e.Reason = authent.OutcomeRejected, ReasonOf(err)
+		e.Outcome, e.Subject = authn.OutcomeSuccess, subject
+	case errors.Is(err, authn.ErrUnauthenticated):
+		e.Outcome, e.Reason = authn.OutcomeRejected, ReasonOf(err)
 	default:
-		e.Outcome, e.Reason = authent.OutcomeError, ReasonOf(err)
+		e.Outcome, e.Reason = authn.OutcomeError, ReasonOf(err)
 	}
 	return e
 }
 
 // Start returns the start time of a decision, or the zero time if o is
 // nil.
-func Start(o authent.Observer) time.Time {
+func Start(o authn.Observer) time.Time {
 	if o == nil {
 		return time.Time{}
 	}
@@ -67,7 +67,7 @@ func Start(o authent.Observer) time.Time {
 }
 
 // Emit sends e to o, if o is not nil, and discards a panic in o.
-func Emit(ctx context.Context, o authent.Observer, e authent.Event) {
+func Emit(ctx context.Context, o authn.Observer, e authn.Event) {
 	if o == nil {
 		return
 	}
@@ -76,7 +76,7 @@ func Emit(ctx context.Context, o authent.Observer, e authent.Event) {
 }
 
 // Done emits the Result of a decision to o, if o is not nil.
-func Done(ctx context.Context, o authent.Observer, kind authent.Kind, method authent.Method, start time.Time, subject string, err error) {
+func Done(ctx context.Context, o authn.Observer, kind authn.Kind, method authn.Method, start time.Time, subject string, err error) {
 	if o == nil {
 		return
 	}

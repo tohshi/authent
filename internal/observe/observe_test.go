@@ -7,20 +7,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tohshi/authent"
+	"github.com/tohshi/authent/internal/authn"
 )
 
 var (
-	errGeneral  = fmt.Errorf("general: %w", authent.ErrUnauthenticated)
+	errGeneral  = fmt.Errorf("general: %w", authn.ErrUnauthenticated)
 	errSpecific = fmt.Errorf("%w: specific", errGeneral)
-	errOther    = fmt.Errorf("other: %w", authent.ErrUnauthenticated)
+	errOther    = fmt.Errorf("other: %w", authn.ErrUnauthenticated)
 )
 
 func init() {
-	Register(map[error]authent.Reason{
-		errGeneral:  authent.ReasonInvalidToken,
-		errSpecific: authent.ReasonExpired,
-		errOther:    authent.ReasonReplayed,
+	Register(map[error]authn.Reason{
+		errGeneral:  authn.ReasonInvalidToken,
+		errSpecific: authn.ReasonExpired,
+		errOther:    authn.ReasonReplayed,
 	})
 }
 
@@ -31,18 +31,18 @@ func (uncomparableError) Error() string { return "uncomparable" }
 func TestReasonOf(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
-		want authent.Reason
+		want authn.Reason
 	}{
 		{nil, ""},
 		{errors.New("store down"), ""},
 		{uncomparableError{"a"}, ""},
-		{authent.ErrUnauthenticated, authent.ReasonUnauthenticated},
-		{fmt.Errorf("x: %w", authent.ErrUnauthenticated), authent.ReasonUnauthenticated},
-		{errGeneral, authent.ReasonInvalidToken},
-		{errSpecific, authent.ReasonExpired},
-		{fmt.Errorf("wrapped: %w", errSpecific), authent.ReasonExpired},
-		{fmt.Errorf("%w: %w", errOther, errSpecific), authent.ReasonReplayed},
-		{fmt.Errorf("%w: %w", uncomparableError{"a"}, errSpecific), authent.ReasonExpired},
+		{authn.ErrUnauthenticated, authn.ReasonUnauthenticated},
+		{fmt.Errorf("x: %w", authn.ErrUnauthenticated), authn.ReasonUnauthenticated},
+		{errGeneral, authn.ReasonInvalidToken},
+		{errSpecific, authn.ReasonExpired},
+		{fmt.Errorf("wrapped: %w", errSpecific), authn.ReasonExpired},
+		{fmt.Errorf("%w: %w", errOther, errSpecific), authn.ReasonReplayed},
+		{fmt.Errorf("%w: %w", uncomparableError{"a"}, errSpecific), authn.ReasonExpired},
 	} {
 		if got := ReasonOf(tc.err); got != tc.want {
 			t.Errorf("ReasonOf(%v) = %q, want %q", tc.err, got, tc.want)
@@ -54,18 +54,18 @@ func TestResult(t *testing.T) {
 	start := time.Now().Add(-time.Second)
 	for _, tc := range []struct {
 		err  error
-		want authent.Event
+		want authn.Event
 	}{
-		{nil, authent.Event{Outcome: authent.OutcomeSuccess, Subject: "alice"}},
-		{errSpecific, authent.Event{Outcome: authent.OutcomeRejected, Reason: authent.ReasonExpired}},
-		{errors.New("store down"), authent.Event{Outcome: authent.OutcomeError}},
+		{nil, authn.Event{Outcome: authn.OutcomeSuccess, Subject: "alice"}},
+		{errSpecific, authn.Event{Outcome: authn.OutcomeRejected, Reason: authn.ReasonExpired}},
+		{errors.New("store down"), authn.Event{Outcome: authn.OutcomeError}},
 	} {
-		got := Result(authent.KindAuthentication, authent.MethodJWT, start, "alice", tc.err)
+		got := Result(authn.KindAuthentication, authn.MethodJWT, start, "alice", tc.err)
 		if got.Duration < time.Second {
 			t.Errorf("Duration = %v, want at least 1s", got.Duration)
 		}
 		got.Duration = 0
-		tc.want.Kind, tc.want.Method = authent.KindAuthentication, authent.MethodJWT
+		tc.want.Kind, tc.want.Method = authn.KindAuthentication, authn.MethodJWT
 		if got != tc.want {
 			t.Errorf("Result(%v) = %+v, want %+v", tc.err, got, tc.want)
 		}
@@ -76,9 +76,9 @@ func TestNilObserver(t *testing.T) {
 	if !Start(nil).IsZero() {
 		t.Error("Start(nil) read the clock")
 	}
-	Done(context.Background(), nil, authent.KindAuthentication, authent.MethodJWT, time.Time{}, "", nil)
+	Done(context.Background(), nil, authn.KindAuthentication, authn.MethodJWT, time.Time{}, "", nil)
 	if n := testing.AllocsPerRun(100, func() {
-		Done(context.Background(), nil, authent.KindAuthentication, authent.MethodJWT, Start(nil), "", nil)
+		Done(context.Background(), nil, authn.KindAuthentication, authn.MethodJWT, Start(nil), "", nil)
 	}); n != 0 {
 		t.Errorf("nil observer allocates %v times", n)
 	}
@@ -86,10 +86,10 @@ func TestNilObserver(t *testing.T) {
 
 func TestEmitRecoversPanics(t *testing.T) {
 	called := false
-	Emit(context.Background(), authent.ObserverFunc(func(context.Context, authent.Event) {
+	Emit(context.Background(), authn.ObserverFunc(func(context.Context, authn.Event) {
 		called = true
 		panic("observer bug")
-	}), authent.Event{})
+	}), authn.Event{})
 	if !called {
 		t.Error("observer not called")
 	}

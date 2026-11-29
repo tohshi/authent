@@ -1,0 +1,128 @@
+package authent
+
+import (
+	"errors"
+
+	"github.com/tohshi/authent/internal/authn"
+)
+
+// The kinds of errors that flows return. Every rejection is an *Error
+// that wraps one of them, so a caller can branch with errors.Is and read
+// the detail with CodeOf.
+//
+// Failures of the store, the network or the configuration wrap none of
+// them, so that a rejected credential is never confused with an outage.
+var (
+	// ErrUnauthenticated is a rejected or missing credential or session.
+	ErrUnauthenticated = authn.ErrUnauthenticated
+	// ErrForbidden is an authenticated request that is not allowed.
+	ErrForbidden = errors.New("authent: forbidden")
+	// ErrConflict is a request that conflicts with existing data.
+	ErrConflict = errors.New("authent: conflict")
+	// ErrInvalidInput is a malformed or unacceptable request.
+	ErrInvalidInput = errors.New("authent: invalid input")
+	// ErrRateLimited is a request refused because of too many attempts.
+	ErrRateLimited = errors.New("authent: rate limited")
+	// ErrNotFound is a request for something that does not exist.
+	ErrNotFound = errors.New("authent: not found")
+)
+
+// Code is a stable, machine-readable reason for an error or an Event. It
+// is safe to return to clients: it never reveals more than the response
+// to the request already does. For example, a sign-in for an unknown
+// email has the same Code as one with a wrong password.
+type Code string
+
+const (
+	// CodeInvalidRequest is a request that cannot be decoded.
+	CodeInvalidRequest Code = "invalid_request"
+	// CodeUnauthenticated is a request without credentials or a session.
+	CodeUnauthenticated Code = "unauthenticated"
+	// CodeForbidden is a request refused without a more specific reason,
+	// such as a cross-origin request.
+	CodeForbidden Code = "forbidden"
+	// CodeMethodDisabled is a request for an authentication method that
+	// is not configured, such as a password sign-in without
+	// Config.Password.
+	CodeMethodDisabled Code = "method_disabled"
+
+	// CodeInvalidCredentials is a wrong email or password.
+	CodeInvalidCredentials Code = "invalid_credentials"
+	// CodeInvalidSession is a session token that is malformed, unknown,
+	// expired, or whose user no longer exists or is disabled.
+	CodeInvalidSession Code = "invalid_session"
+
+	// CodeInvalidEmail is an email address that NormalizeEmail rejects.
+	CodeInvalidEmail Code = "invalid_email"
+	// CodeInvalidPassword is a password that is not valid UTF-8.
+	CodeInvalidPassword Code = "invalid_password"
+	// CodePasswordTooShort and CodePasswordTooLong are new passwords
+	// outside the lengths of the PasswordPolicy.
+	CodePasswordTooShort Code = "password_too_short"
+	CodePasswordTooLong  Code = "password_too_long"
+	// CodePasswordBlocked is a new password on the blocklist of the
+	// PasswordPolicy.
+	CodePasswordBlocked Code = "password_blocked"
+	// CodePasswordBreached is a new password found in breach data.
+	CodePasswordBreached Code = "password_breached"
+	// CodeAccountExists is a sign-up for an email that already has an
+	// account in the tenant.
+	CodeAccountExists Code = "account_exists"
+	// CodeUserNotFound is a management request for a user that does not
+	// exist.
+	CodeUserNotFound Code = "user_not_found"
+	// CodeInvalidPasswordHash is a password hash that ImportPasswordHash
+	// does not accept.
+	CodeInvalidPasswordHash Code = "invalid_password_hash"
+)
+
+// Codes that appear only in Events. Errors carry CodeInvalidCredentials
+// or CodeInvalidSession instead, so that clients cannot tell these cases
+// apart.
+const (
+	// CodeUnknownUser is a sign-in for an email without an account.
+	CodeUnknownUser Code = "unknown_user"
+	// CodeAccountDisabled is a sign-in or session of a disabled user.
+	CodeAccountDisabled Code = "account_disabled"
+)
+
+// Error is a rejection by authent.
+type Error struct {
+	// Code says why the request was rejected.
+	Code Code
+	// Kind is one of the error kinds, such as ErrUnauthenticated.
+	Kind error
+	// Err is the underlying cause, if any. It is meant for logs, not for
+	// clients.
+	Err error
+}
+
+func (e *Error) Error() string {
+	msg := "authent: " + string(e.Code)
+	if e.Err != nil {
+		msg += ": " + e.Err.Error()
+	}
+	return msg
+}
+
+// Unwrap returns Kind and Err, so errors.Is matches either.
+func (e *Error) Unwrap() []error {
+	errs := make([]error, 0, 2)
+	for _, err := range []error{e.Kind, e.Err} {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
+}
+
+// CodeOf returns the Code of the first *Error in err's tree, or "" if
+// there is none, as for a store failure.
+func CodeOf(err error) Code {
+	if e, ok := errors.AsType[*Error](err); ok {
+		return e.Code
+	}
+	return ""
+}
+
+func reject(kind error, code Code) *Error { return &Error{Code: code, Kind: kind} }

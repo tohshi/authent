@@ -1,0 +1,67 @@
+# HTTP
+
+[← authent README](../README.md)
+
+`authhttp` serves the flows of authent over `net/http`.
+
+```go
+h := authhttp.New(a, authhttp.Options{})
+mux.Handle("/auth/", http.StripPrefix("/auth", h))
+mux.Handle("/app/", h.Require(app))   // or h.Optional(app)
+
+func app(w http.ResponseWriter, r *http.Request) {
+	s, _ := authhttp.SessionFrom(r.Context())
+	...
+}
+```
+
+## Endpoints
+
+| Request | Body | Response |
+|---|---|---|
+| `POST /sign-up` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}` |
+| `POST /sign-in` | `{"email", "password"}` | 200, as for sign-up |
+| `POST /sign-out` | | 204 |
+| `GET /session` | | 200 `{"id", "tenant", "subject", "auth_time", "amr", "created_at", "expires_at"}` |
+
+Errors are `{"code": "..."}` with the code of the `authent.Error`: 401 for
+`ErrUnauthenticated`, 400 for `ErrInvalidInput`, 409 for `ErrConflict`, 403
+for `ErrForbidden`, 404 for `ErrNotFound` and 429 for `ErrRateLimited`.
+Other errors are 500 with `internal_error` and no details.
+
+Signing in while the request carries a session ends that session.
+
+## Options
+
+| Option | Default | |
+|---|---|---|
+| `Carrier` | `Cookie{}` | How the session token travels |
+| `Codec` | `JSON{}` | How bodies are decoded and encoded |
+| `ErrorMapper` | `DefaultErrorMapper` | How errors become responses; wrap it to log server errors |
+| `CrossOrigin` | `http.NewCrossOriginProtection()` | Cross-origin checks for cookie carriers |
+
+- `Cookie` sets a `__Host-` cookie that is `Secure`, `HttpOnly`,
+  host-only, for the path `/` and `SameSite=Lax`. Chrome and Firefox treat
+  `http://localhost` as secure, so it works there in development; other
+  browsers may need HTTPS. A request with several such cookies is
+  rejected.
+- `Header` reads `Authorization: Bearer <token>` and returns new tokens in
+  the response body, as `session.token`. Use it for clients that are not
+  browsers.
+- `JSON` accepts only `application/json` bodies of up to 64 KiB, and
+  rejects duplicate members.
+
+## Cross-site requests
+
+With a cookie carrier, every state-changing request to the endpoints and
+to handlers behind `Require` and `Optional` goes through
+`http.CrossOriginProtection`, which rejects cross-origin requests from
+browsers using `Sec-Fetch-Site` and `Origin`. Add origins that may call the
+application with `CrossOrigin.AddTrustedOrigin`. The JSON codec's content
+type requirement is a second barrier: browsers cannot send
+`application/json` to another origin without a CORS preflight.
+
+## Other frameworks
+
+Applications on another framework, or on gRPC, call the methods of
+`authent.Tenant` directly and transport the token themselves.

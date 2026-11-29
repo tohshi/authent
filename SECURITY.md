@@ -38,7 +38,9 @@ Examples of issues we consider vulnerabilities:
 
 - a token, session, password or OIDC response that is accepted when it
   should be rejected
-- algorithm confusion, signature bypass or key selection flaws in `jwt`
+- algorithm confusion, signature bypass or key selection flaws in JWT,
+  WebAuthn or OIDC verification
+- data of one tenant that is visible or changeable from another tenant
 - timing side channels that reveal secrets or account existence
 - a ReBAC check that grants access it should deny, including on errors
 - denial of service through crafted input with disproportionate cost

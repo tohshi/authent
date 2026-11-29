@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tohshi/authent"
+	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/observe"
 )
 
@@ -34,7 +34,7 @@ type Engine struct {
 	concurrency    int
 	watchInterval  time.Duration
 	cache          *checkCache
-	observer       authent.Observer
+	observer       authn.Observer
 }
 
 // Option configures an Engine.
@@ -43,10 +43,10 @@ type Option func(*Engine)
 // WithMaxDepth limits the recursion depth of a check. The default is 50.
 func WithMaxDepth(n int) Option { return func(e *Engine) { e.maxDepth = n } }
 
-// WithObserver sends an Event of kind authent.KindAuthorization to o for
+// withObserver sends an Event of kind authn.KindAuthorization to o for
 // every check of Check and CheckBulk. A conditional check, one that fails
-// with ErrMissingContext, has the Decision authent.DecisionConditional.
-func WithObserver(o authent.Observer) Option { return func(e *Engine) { e.observer = o } }
+// with ErrMissingContext, has the Decision authn.DecisionConditional.
+func withObserver(o authn.Observer) Option { return func(e *Engine) { e.observer = o } }
 
 // WithMaxEvaluations limits the number of relation evaluations per check.
 // The count is shared by all branches of the check, including those
@@ -266,9 +266,9 @@ func (q *request) check(it CheckItem) CheckResult {
 	start := observe.Start(q.e.observer)
 	res, evals := q.decide(it)
 	if q.e.observer != nil {
-		ev := authent.Event{
-			Kind:        authent.KindAuthorization,
-			Outcome:     authent.OutcomeSuccess,
+		ev := authn.Event{
+			Kind:        authn.KindAuthorization,
+			Outcome:     authn.OutcomeSuccess,
 			ObjectType:  it.Object.Type,
 			Relation:    it.Permission,
 			Evaluations: evals,
@@ -276,13 +276,13 @@ func (q *request) check(it CheckItem) CheckResult {
 		}
 		switch {
 		case res.Err == nil && res.Allowed:
-			ev.Decision = authent.DecisionAllowed
+			ev.Decision = authn.DecisionAllowed
 		case res.Err == nil:
-			ev.Decision = authent.DecisionDenied
+			ev.Decision = authn.DecisionDenied
 		case errors.Is(res.Err, ErrMissingContext):
-			ev.Decision = authent.DecisionConditional
+			ev.Decision = authn.DecisionConditional
 		default:
-			ev.Outcome, ev.Reason = authent.OutcomeError, observe.ReasonOf(res.Err)
+			ev.Outcome, ev.Reason = authn.OutcomeError, observe.ReasonOf(res.Err)
 		}
 		observe.Emit(q.ctx, q.e.observer, ev)
 	}
@@ -334,12 +334,12 @@ func (q *request) decide(it CheckItem) (res CheckResult, evals int) {
 }
 
 func init() {
-	observe.Register(map[error]authent.Reason{
-		ErrUnknownRelation: authent.ReasonUnknownRelation,
-		ErrTooComplex:      authent.ReasonTooComplex,
-		ErrExclusionCycle:  authent.ReasonCycle,
-		ErrFutureRevision:  authent.ReasonFutureRevision,
-		ErrRevisionExpired: authent.ReasonRevisionExpired,
-		ErrInvalidTuple:    authent.ReasonInvalidInput,
+	observe.Register(map[error]authn.Reason{
+		ErrUnknownRelation: authn.ReasonUnknownRelation,
+		ErrTooComplex:      authn.ReasonTooComplex,
+		ErrExclusionCycle:  authn.ReasonCycle,
+		ErrFutureRevision:  authn.ReasonFutureRevision,
+		ErrRevisionExpired: authn.ReasonRevisionExpired,
+		ErrInvalidTuple:    authn.ReasonInvalidInput,
 	})
 }

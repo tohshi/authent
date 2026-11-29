@@ -4,9 +4,15 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/tohshi/authent.svg)](https://pkg.go.dev/github.com/tohshi/authent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Authentication and authorization building blocks for Go. Use the packages
-individually with any HTTP framework, or without HTTP. The root module depends
-only on the Go standard library and `golang.org/x` modules.
+Authentication for Go applications: configure it, and sign-up, sign-in and
+sessions work, kept in your own database. The flows do not depend on HTTP;
+`authhttp` serves them over `net/http`, and every part of it can be
+replaced. The root module depends only on the Go standard library and
+`golang.org/x` modules.
+
+> authent is being redesigned in [stages](FEATURES.md#redesign-stages). The
+> API on `main` is incomplete and changes without notice; v0.0.2 was a proof
+> of concept with a different API.
 
 ```sh
 go get github.com/tohshi/authent
@@ -14,74 +20,45 @@ go get github.com/tohshi/authent
 
 ## Quick start
 
-Hash and verify a password with Argon2id:
-
 ```go
-package main
+st, err := sqlstore.New(db, sqlstore.Config{Dialect: sqlstore.Postgres})
+// Add st.Schema() to your migrations, and call st.Check(ctx) at startup.
+a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{}})
 
-import (
-	"log"
-
-	"github.com/tohshi/authent/password"
-)
-
-func main() {
-	hasher, err := password.NewHasher(password.DefaultParams)
-	if err != nil {
-		log.Fatal(err)
-	}
-	hash, err := hasher.Hash("correct horse battery staple")
-	if err != nil {
-		log.Fatal(err)
-	}
-	if err := hasher.Verify("correct horse battery staple", hash); err != nil {
-		log.Fatal(err)
-	}
-}
+h := authhttp.New(a, authhttp.Options{})
+mux.Handle("/auth/", http.StripPrefix("/auth", h)) // POST /auth/sign-up, /auth/sign-in, ...
+mux.Handle("/app/", h.Require(app))                // authhttp.SessionFrom(r.Context())
 ```
 
-For a login flow with credential storage, password policy and hash upgrades,
-see the [password guide](docs/passwords.md). Other packages have separate
-guides below.
+Without HTTP:
 
-## Packages and guides
+```go
+res, err := a.Default().SignIn(ctx, authent.Password{Email: email, Password: pw})
+s, err := a.Default().Session(ctx, res.Session.Token)
+```
 
-| Package | Purpose | Guide |
-|---|---|---|
-| `authent` | Shared `Principal`, `Observer` and `ErrUnauthenticated` | [Core API](https://pkg.go.dev/github.com/tohshi/authent) |
-| `password` | Argon2id hashing, password policy, login and resets | [Passwords](docs/passwords.md) |
-| `jwt` | JWT signing and verification, JWK/JWKS and key rotation | [JWT](docs/jwt.md) |
-| `session` | Server-side sessions, expiry, rotation and CSRF tokens | [Sessions](docs/sessions.md) |
-| `apikey` | Hashed API keys with expiry and revocation | [API keys](docs/api-keys.md) |
-| `oidc` | OpenID Connect relying party with PKCE, PAR, JAR and logout | [OIDC](docs/oidc.md) |
-| `oidcprovider` | Authorization code and token primitives for a small OIDC Provider | [OIDC Provider](docs/oidc-provider.md) |
-| `dpop` | DPoP proofs, client transport and resource server verification | [DPoP](docs/dpop.md) |
-| `totp` | One-time passwords and replay protection | [TOTP](docs/totp.md) |
-| `webauthn` | Passkeys and security keys | [WebAuthn](docs/webauthn.md) |
-| `httpauth` | `net/http` middleware for JWTs, sessions and API keys | [HTTP middleware](docs/http-middleware.md) |
-| `rebac` | Relationship-based access control | [ReBAC](docs/rebac.md) |
+## Guides
 
-## Storage adapters
+- [Getting started](docs/getting-started.md): flows, errors and hooks
+- [Storage](docs/storage.md): mapping your users table, schema,
+  transactions, and adopting authent in an existing application
+- [Passwords](docs/passwords.md): policy, peppers, and importing hashes
+- [HTTP](docs/http.md): endpoints, cookies and headers, cross-site requests
+- [Observability](docs/observability.md)
+- [ReBAC](docs/rebac.md): relationship-based authorization schemas
 
-Each feature accepts a store interface, such as `session.Store`,
-`rebac.TupleStore`, or `jwt.ReplayCache`. The root module includes in-memory
-stores and optional `database/sql` adapters in `session/sqlstore`,
-`rebac/sqlstore`, and `jwt/sqlreplay`; these adapters import no SQL driver.
-Redis adapters live in the separate `github.com/tohshi/authent/redis` module,
-so the core module has no go-redis requirement. Applications can provide their
-own store implementations and run the conformance suites against them.
+See [FEATURES.md](FEATURES.md) for what is implemented, what is planned and
+what is out of scope.
 
-For logging, metrics and tracing across packages, see
-[observability](docs/observability.md).
+## Packages
 
-Authentication methods return an `authent.Principal`. Authentication failures
-wrap `authent.ErrUnauthenticated`, which callers can detect with `errors.Is`.
-Store and network errors do not wrap it, so callers can distinguish rejected
-credentials from server failures.
-
-See [FEATURES.md](FEATURES.md) for the complete feature status and deliberate
-scope exclusions. See [Go Reference](https://pkg.go.dev/github.com/tohshi/authent)
-for the API.
+| Package | Purpose |
+|---|---|
+| `authent` | `New`, `Config`, `Tenant` and its flows, errors and codes, `Observer` |
+| `authent/authhttp` | `net/http` endpoints and middleware |
+| `authent/sqlstore` | Storage in PostgreSQL, MySQL or SQLite through `database/sql` |
+| `authent/rebac` | Relationship-based authorization |
+| `authent/store`, `authent/storetest` | Interface and conformance suite for keeping sessions elsewhere |
 
 ## Testing
 
@@ -90,9 +67,9 @@ go test -race ./...
 scripts/fuzz.sh # every fuzz target; set FUZZTIME to change the default 15s
 ```
 
-The tests include independent RFC, OpenSSL, WebAuthn and py_webauthn vectors.
-See [test vectors](docs/testing.md) for their sources and
-[CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow.
+The tests include independent RFC, OpenSSL, WebAuthn and py_webauthn vectors
+([sources](docs/testing.md)). Tests against real databases are in the
+`integration/` module; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
 

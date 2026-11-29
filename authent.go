@@ -1,51 +1,231 @@
-// Package authent provides authentication (authn) and authorization (authz)
-// building blocks that do not depend on any HTTP framework.
+// Package authent adds authentication to an application: sign-up and
+// sign-in with a password, and server-side sessions, kept in the
+// application's own database.
 //
-// Every authentication method in the sub-packages (password, jwt, session,
-// oidc, dpop, totp, webauthn, apikey) produces a [Principal]. Authorization is provided by the rebac
-// package, a Zanzibar-style relationship-based access control engine.
+// Create an Auth once with New, and run flows through a Tenant:
 //
-// The packages depend only on the Go standard library and golang.org/x.
+//	db, _ := sql.Open("pgx", dsn)
+//	st, err := sqlstore.New(db, sqlstore.Config{Dialect: sqlstore.Postgres})
+//	...
+//	a, err := authent.New(authent.Config{
+//		Store:    st,
+//		Password: &authent.PasswordPolicy{},
+//	})
+//	...
+//	res, err := a.Default().SignIn(ctx, authent.Password{Email: email, Password: pw})
+//
+// The flows do not depend on HTTP. The authhttp package serves them over
+// net/http; other transports call the Tenant methods directly.
+//
+// Errors that reject a request are *Error values with a Code that is safe
+// to return to clients. They wrap one of the error kinds, such as
+// ErrUnauthenticated. Failures of the store wrap none of them.
+//
+// Each tenant has its own users and sessions; the same email address can
+// belong to different people in different tenants. This version has only
+// the default tenant.
 package authent
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"runtime"
 	"time"
+
+	"github.com/tohshi/authent/internal/authn"
+	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/internal/password"
+	"github.com/tohshi/authent/internal/session"
+	"github.com/tohshi/authent/store"
 )
 
-// ErrUnauthenticated is the root of all authentication failures. Errors
-// returned by the sub-packages for rejected credentials wrap it, so callers
-// can map any failure to a single response with errors.Is. The more specific
-// errors are meant for logging, not for the response to the client.
-var ErrUnauthenticated = errors.New("authent: unauthenticated")
+// Auth is a configured authent. It is safe for concurrent use.
+type Auth struct {
+	core      core.Store
+	ephemeral store.Store
+	observer  Observer
+	hooks     Hooks
+	now       func() time.Time
 
-// Method identifies how a Principal was authenticated.
-type Method string
+	// hasher and policy are nil when passwords are disabled.
+	hasher    *password.Hasher
+	policy    *password.Policy
+	dummyHash string
+	maxBytes  int
+
+	def *Tenant
+}
+
+// New returns an Auth for c.
+func New(c Config) (*Auth, error) {
+	if c.Store == nil {
+		return nil, errors.New("authent: Config.Store is nil")
+	}
+	a := &Auth{
+		core:      c.Store,
+		ephemeral: c.Ephemeral,
+		observer:  c.Observer,
+		hooks:     c.Hooks,
+		now:       c.now,
+	}
+	if a.ephemeral == nil {
+		a.ephemeral = c.Store.Ephemeral()
+	}
+	if a.now == nil {
+		a.now = time.Now
+	}
+	if c.Password != nil {
+		if err := a.setPassword(c.Password, c.argon2); err != nil {
+			return nil, err
+		}
+	}
+	settings := TenantSettings{}
+	if c.Tenant != nil {
+		settings = *c.Tenant
+	}
+	t, err := a.newTenant(DefaultTenantID, settings)
+	if err != nil {
+		return nil, err
+	}
+	a.def = t
+	return a, nil
+}
+
+func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
+	minLen, maxLen := p.MinLength, p.MaxLength
+	if minLen == 0 {
+		minLen = password.DefaultMinLength
+	}
+	if maxLen == 0 {
+		maxLen = password.DefaultMaxLength
+	}
+	if minLen < 8 || maxLen < minLen {
+		return fmt.Errorf("authent: invalid password lengths %d to %d", minLen, maxLen)
+	}
+	// Each Argon2id hash holds 64 MiB while it runs; more hashes than
+	// processors would not finish sooner, only take more memory.
+	opts := []password.HasherOption{password.WithConcurrency(runtime.GOMAXPROCS(0))}
+	if p.Pepper != nil {
+		opts = append(opts, password.WithPepper(p.Pepper.ID, p.Pepper.Key))
+	}
+	for _, r := range p.RetiredPeppers {
+		opts = append(opts, password.WithRetiredPepper(r.ID, r.Key))
+	}
+	if params == nil {
+		params = password.ForTests
+	}
+	if params == nil {
+		params = &password.DefaultParams
+	}
+	h, err := password.NewHasher(*params, opts...)
+	if err != nil {
+		return fmt.Errorf("authent: %w", err)
+	}
+	var policyOpts []password.PolicyOption
+	if len(p.Blocklist) > 0 {
+		b, err := password.NewStaticBlocklist(p.Blocklist...)
+		if err != nil {
+			return fmt.Errorf("authent: %w", err)
+		}
+		policyOpts = append(policyOpts, password.WithBlocklist(b))
+	}
+	var breaches password.BreachChecker = noBreaches{}
+	if p.Breaches != nil {
+		breaches = p.Breaches
+	}
+	policy, err := password.NewPolicy(minLen, maxLen, breaches, policyOpts...)
+	if err != nil {
+		return fmt.Errorf("authent: %w", err)
+	}
+	// Unknown users are verified against this hash so that the response
+	// time does not reveal whether an account exists.
+	dummy, err := h.Hash("authent-dummy-password")
+	if err != nil {
+		return fmt.Errorf("authent: %w", err)
+	}
+	a.hasher, a.policy, a.dummyHash = h, policy, dummy
+	// A code point is at most 4 bytes in UTF-8.
+	a.maxBytes = 4 * maxLen
+	return nil
+}
+
+type noBreaches struct{}
+
+func (noBreaches) Breached(context.Context, string) (bool, error) { return false, nil }
+
+// Default returns the default tenant, whose ID is DefaultTenantID.
+func (a *Auth) Default() *Tenant { return a.def }
+
+// Tenant runs flows for one tenant. Every flow is a method of Tenant, so
+// that a request cannot act on the wrong tenant by passing the wrong ID.
+type Tenant struct {
+	a        *Auth
+	id       string
+	sessions *session.Manager
+	absolute time.Duration
+}
+
+func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
+	idle, absolute := s.Session.IdleTimeout, s.Session.AbsoluteTimeout
+	if idle == 0 {
+		idle = defaultIdleTimeout
+	}
+	if absolute == 0 {
+		absolute = defaultAbsoluteTimeout
+	}
+	if idle < 0 || absolute < 0 {
+		return nil, errors.New("authent: negative session timeout")
+	}
+	m, err := session.NewManager(session.Scoped(a.ephemeral, id),
+		session.WithIdleTimeout(idle),
+		session.WithAbsoluteTimeout(absolute),
+		session.WithClock(a.now),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("authent: %w", err)
+	}
+	return &Tenant{a: a, id: id, sessions: m, absolute: absolute}, nil
+}
+
+// ID returns the tenant's ID.
+func (t *Tenant) ID() string { return t.id }
+
+// Step is what a flow needs next.
+type Step string
 
 const (
-	MethodPassword Method = "password"
-	MethodJWT      Method = "jwt"
-	MethodSession  Method = "session"
-	MethodOIDC     Method = "oidc"
-	MethodTOTP     Method = "totp"
-	MethodHOTP     Method = "hotp"
-	MethodRecovery Method = "recovery_code"
-	MethodWebAuthn Method = "webauthn"
-	MethodDPoP     Method = "dpop"
-	MethodAPIKey   Method = "apikey"
+	// StepDone means the flow is complete and Result.Session is set.
+	StepDone Step = "done"
 )
 
-// Principal is an authenticated subject.
-type Principal struct {
-	// Subject is the stable identifier of the authenticated entity.
-	Subject string
-	// Issuer identifies who vouched for the subject, such as the "iss" of a
-	// token. It is empty for local methods such as password.
-	Issuer string
-	// Method is how the subject was authenticated.
-	Method Method
-	// AuthTime is when the subject originally authenticated.
-	AuthTime time.Time
-	// Claims carries method-specific attributes, such as the JWT claims.
-	Claims map[string]any
+// Result is the outcome of a flow that may sign a user in.
+type Result struct {
+	// Next is the next step of the flow.
+	Next Step
+	// Session is the new session when Next is StepDone.
+	Session *IssuedSession
+}
+
+// IssuedSession is a new session for the client.
+type IssuedSession struct {
+	// Token is the secret the client presents to use the session. Send it
+	// only over a secure channel.
+	Token string
+	// ExpiresAt is when the session ends at the latest. It ends earlier
+	// if it is idle for longer than the tenant's idle timeout, or is
+	// signed out.
+	ExpiresAt time.Time
+}
+
+// issue starts a session for a user who just passed method.
+func (t *Tenant) issue(ctx context.Context, subject string, method authn.Method) (*Result, error) {
+	token, s, err := t.sessions.Create(ctx, authn.Principal{Subject: subject, Method: method, AuthTime: t.a.now()})
+	if err != nil {
+		return nil, fmt.Errorf("authent: creating session: %w", err)
+	}
+	return &Result{
+		Next:    StepDone,
+		Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)},
+	}, nil
 }

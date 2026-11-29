@@ -1,0 +1,175 @@
+package authent
+
+import (
+	"context"
+	"fmt"
+	"sync"
+
+	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/internal/session"
+	"github.com/tohshi/authent/store"
+)
+
+// MemoryStore is a Store that keeps everything in memory, for tests and
+// development. Its data is lost when the process exits. Hooks receive a
+// nil DBTX from it.
+type MemoryStore struct {
+	mu         sync.Mutex
+	identities map[tenantKey]core.Identity // by ID
+	emails     map[tenantKey]string        // ID by email; "" while being created
+	passwords  map[tenantKey]string        // by ID
+	sessions   map[string]*session.MemoryStore
+}
+
+type tenantKey struct{ tenant, key string }
+
+// NewMemoryStore returns an empty MemoryStore.
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
+		identities: map[tenantKey]core.Identity{},
+		emails:     map[tenantKey]string{},
+		passwords:  map[tenantKey]string{},
+		sessions:   map[string]*session.MemoryStore{},
+	}
+}
+
+func (m *MemoryStore) CreateIdentity(ctx context.Context, tenant string, n core.NewIdentity, hash string, h core.Hooks) (core.Identity, error) {
+	email := tenantKey{tenant, n.Email}
+	// Reserve the email, so that hooks run without the lock and may call
+	// back into the store.
+	m.mu.Lock()
+	if _, ok := m.emails[email]; ok {
+		m.mu.Unlock()
+		return core.Identity{}, core.ErrExists
+	}
+	m.emails[email] = ""
+	m.mu.Unlock()
+
+	id, err := m.runHooks(ctx, tenant, n, h)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err == nil {
+		if _, taken := m.identities[tenantKey{tenant, id.ID}]; taken {
+			err = fmt.Errorf("authent: Hooks.InsertUser returned the ID %q of an existing user", id.ID)
+		}
+	}
+	if err != nil {
+		delete(m.emails, email)
+		return core.Identity{}, err
+	}
+	m.emails[email] = id.ID
+	m.identities[tenantKey{tenant, id.ID}] = id
+	if hash != "" {
+		m.passwords[tenantKey{tenant, id.ID}] = hash
+	}
+	return id, nil
+}
+
+func (m *MemoryStore) runHooks(ctx context.Context, tenant string, n core.NewIdentity, h core.Hooks) (core.Identity, error) {
+	id := core.Identity{Email: n.Email, EmailVerified: n.EmailVerified}
+	if h.Insert != nil {
+		var err error
+		if id.ID, err = h.Insert(ctx, nil, tenant, n); err != nil {
+			return core.Identity{}, err
+		}
+	} else {
+		id.ID = core.NewUUIDv7()
+	}
+	if h.Created != nil {
+		if err := h.Created(ctx, nil, tenant, id); err != nil {
+			return core.Identity{}, err
+		}
+	}
+	return id, nil
+}
+
+func (m *MemoryStore) Identity(_ context.Context, tenant, id string) (core.Identity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i, ok := m.identities[tenantKey{tenant, id}]
+	if !ok {
+		return core.Identity{}, core.ErrNotFound
+	}
+	return i, nil
+}
+
+func (m *MemoryStore) PasswordByEmail(_ context.Context, tenant, email string) (core.Identity, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := m.emails[tenantKey{tenant, email}]
+	hash, ok := m.passwords[tenantKey{tenant, id}]
+	if id == "" || !ok {
+		return core.Identity{}, "", core.ErrNotFound
+	}
+	return m.identities[tenantKey{tenant, id}], hash, nil
+}
+
+func (m *MemoryStore) SetPassword(_ context.Context, tenant, id, hash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.identities[tenantKey{tenant, id}]; !ok {
+		return core.ErrNotFound
+	}
+	m.passwords[tenantKey{tenant, id}] = hash
+	return nil
+}
+
+func (m *MemoryStore) ReplacePassword(_ context.Context, tenant, id, old, hash string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := tenantKey{tenant, id}
+	if cur, ok := m.passwords[k]; !ok || cur != old {
+		return false, nil
+	}
+	m.passwords[k] = hash
+	return true, nil
+}
+
+// setDisabled marks a user as disabled, for tests.
+func (m *MemoryStore) setDisabled(tenant, id string, disabled bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := tenantKey{tenant, id}
+	if i, ok := m.identities[k]; ok {
+		i.Disabled = disabled
+		m.identities[k] = i
+	}
+}
+
+// Ephemeral returns the sessions kept in m.
+func (m *MemoryStore) Ephemeral() store.Store { return memoryEphemeral{m} }
+
+// memoryEphemeral keeps a session store per tenant.
+type memoryEphemeral struct{ m *MemoryStore }
+
+func (e memoryEphemeral) tenant(tenant string) *session.MemoryStore {
+	e.m.mu.Lock()
+	defer e.m.mu.Unlock()
+	s, ok := e.m.sessions[tenant]
+	if !ok {
+		s = session.NewMemoryStore()
+		e.m.sessions[tenant] = s
+	}
+	return s
+}
+
+func (e memoryEphemeral) LoadSession(ctx context.Context, tenant, key string) (store.Session, error) {
+	return e.tenant(tenant).Load(ctx, key)
+}
+
+func (e memoryEphemeral) SaveSession(ctx context.Context, tenant, key string, s store.Session) error {
+	return e.tenant(tenant).Save(ctx, key, s)
+}
+
+func (e memoryEphemeral) DeleteSession(ctx context.Context, tenant, key string, version uint64) error {
+	return e.tenant(tenant).Delete(ctx, key, version)
+}
+
+func (e memoryEphemeral) ListSessions(ctx context.Context, tenant, subject string) (map[string]store.Session, error) {
+	return e.tenant(tenant).List(ctx, subject)
+}
+
+func (e memoryEphemeral) DeleteSessions(ctx context.Context, tenant, subject string) error {
+	return e.tenant(tenant).DeleteSubject(ctx, subject)
+}

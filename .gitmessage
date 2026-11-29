@@ -5,7 +5,7 @@
 #
 # Fixes #
 #
-# Prefix: jwt, oidc, dpop, password, rebac, session, totp,
-# webauthn, authent, all,
+# Prefix: authent, authhttp, sqlstore, store, storetest, rebac,
+# internal/<pkg>, integration, all,
 # or a file/directory such as README or .github.
 # See CONTRIBUTING.md.

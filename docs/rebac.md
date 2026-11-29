@@ -2,6 +2,13 @@
 
 [← authent README](../README.md)
 
+The `rebac` package defines relationship-based authorization schemas and
+evaluates them with an in-memory tuple store. Connecting it to the users and
+tenants of `authent`, persisting tuples in `sqlstore`, and checking
+permissions from `authhttp` are a later
+[stage](../FEATURES.md#redesign-stages) of the redesign; until then, use the
+engine directly.
+
 ```go
 schema, _ := rebac.NewSchema(
 	rebac.Type("user"),
@@ -52,8 +59,8 @@ ok, err := engine.Check(ctx, rebac.Obj("doc", "readme"), "viewer", rebac.Sub("us
   fail with `ErrFutureRevision` if the store has not reached `rev`, such as
   a replica that is behind.
 - `TupleStore.Changes` lists the writes and deletes after a revision, and
-  `Engine.Watch` streams them as they happen. `Prune` on `MemoryStore` and
-  `sqlstore.Store` discards history; reads and changes before the pruned
+  `Engine.Watch` streams them as they happen. `Prune` on `MemoryStore`
+  discards history; reads and changes before the pruned
   revision then fail with `ErrRevisionExpired`.
 - `WithCheckCache(n)` keeps up to `n` check results across calls. A result
   answers a later check only if it was computed at the store's latest
@@ -77,21 +84,6 @@ ok, err := engine.Check(ctx, rebac.Obj("doc", "readme"), "viewer", rebac.Sub("us
   branch decides, its siblings are cancelled. The evaluation limit is
   shared by all branches: a check that exceeds it fails, even if a branch
   granted first.
-
-To check permissions for an authenticated request, map its Principal to a
-subject:
-```go
-sub, err := rebac.SubjectOf(p, "user") // user:<p.Subject>; an empty or "*" subject is an error
-ok, err := engine.Check(ctx, rebac.Obj("doc", id), "viewer", sub)
-
-// or as middleware, inside httpauth.Require:
-mux.Handle("GET /docs/{id}", httpauth.Require(auth)(
-	httpauth.RequirePermission(engine, "viewer", "user", func(r *http.Request) (rebac.Object, error) {
-		return rebac.Obj("doc", r.PathValue("id")), nil
-	})(docHandler)))
-```
-`RequirePermission` responds 403 when the check is denied or the object
-ID is invalid, and 500 when the check fails.
 
 ## Text schemas
 ```go
@@ -161,34 +153,3 @@ ok, err := engine.Check(ctx, rebac.Obj("doc", "readme"), "viewer", rebac.Sub("us
   conditional results. The check cache skips checks that pass a context.
 - Object and subject IDs may not contain `[` or `]`, which delimit the
   caveat in the tuple string format.
-
-## Persistent tuple storage
-```go
-import _ "github.com/jackc/pgx/v5/stdlib" // or any database/sql driver
-import "github.com/tohshi/authent/rebac/sqlstore"
-
-db, _ := sql.Open("pgx", dsn)
-store, _ := sqlstore.New(db, sqlstore.PostgreSQL) // also sqlstore.MySQL, sqlstore.SQLite
-store.CreateTable(ctx) // or apply store.CreateTableStatements() with your migration tool
-engine, _ := rebac.NewEngine(schema, store)
-```
-- `sqlstore.Store` works through `database/sql` and imports no driver; you choose
-  one.
-- Identifiers are compared byte by byte. `CreateTable` uses `COLLATE "C"`
-  on PostgreSQL and `VARBINARY` on MySQL, so `Alice` and `alice` are
-  different subjects whatever the server collation. Rows that do not
-  exactly match a lookup are discarded anyway, and rows that are not valid
-  tuples make the read fail.
-- A write is one transaction. It locks the row of the `<table>_revision`
-  table that holds the latest revision, so writes are serialized and
-  revisions follow commit order. A delete keeps the row with the revision
-  it was deleted at, for reads at older revisions and for `Changes`, until
-  `Prune` removes it.
-- A read releases its connection before returning tuples, so a pool with a
-  single connection (common for SQLite) does not deadlock on recursive
-  checks. It reads the latest and the pruned revision in the same
-  statement, so a concurrent `Prune` is detected, not silently read
-  around.
-- `rebactest.TestTupleStore` is a conformance suite for `TupleStore`
-  implementations. Run it against your own store, or against `sqlstore.Store`
-  with your database and driver.
