@@ -38,6 +38,44 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		t.Parallel()
 		testSessionTenants(t, newStore(t))
 	})
+	if p, ok := newStore(t).(store.PendingStore); ok {
+		t.Run("Pending", func(t *testing.T) { testPending(t, p) })
+	}
+}
+
+func testPending(t *testing.T, s store.PendingStore) {
+	key := newKey()
+	p := store.Pending{Kind: "mfa", Subject: "alice", Data: []byte("secret"), ExpiresAt: time.Now().Add(time.Minute)}
+	if err := s.PutPending(ctx, "a", key, p); err != nil {
+		t.Fatal(err)
+	}
+	p.Data[0] = 'X'
+	if _, err := s.PeekPending(ctx, "b", key); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("other tenant peek: %v", err)
+	}
+	if _, err := s.TakePending(ctx, "b", key); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("other tenant take: %v", err)
+	}
+	got, err := s.PeekPending(ctx, "a", key)
+	if err != nil || string(got.Data) != "secret" {
+		t.Fatalf("peek = %+v, %v", got, err)
+	}
+	got.Data[0] = 'X'
+	got, err = s.TakePending(ctx, "a", key)
+	if err != nil || string(got.Data) != "secret" {
+		t.Fatalf("take = %+v, %v", got, err)
+	}
+	if _, err := s.TakePending(ctx, "a", key); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("replay: %v", err)
+	}
+	key = newKey()
+	p.ExpiresAt = time.Now().Add(-time.Second)
+	if err := s.PutPending(ctx, "a", key, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TakePending(ctx, "a", key); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expired: %v", err)
+	}
 }
 
 var ctx = context.Background()

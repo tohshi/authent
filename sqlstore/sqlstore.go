@@ -178,6 +178,14 @@ type Store struct {
 	stmt          statements
 }
 
+// ValidateTOTPConfig reports whether this store can encrypt TOTP secrets.
+func (s *Store) ValidateTOTPConfig() error {
+	if len(s.credentialKey) != 32 {
+		return errors.New("sqlstore: CredentialKey is required for TOTP")
+	}
+	return nil
+}
+
 var (
 	_ core.Store  = (*Store)(nil)
 	_ store.Store = (*Store)(nil)

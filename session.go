@@ -22,7 +22,10 @@ type Session struct {
 	AuthTime time.Time
 	// AMR lists the authentication methods the user passed in this
 	// session, as the values of RFC 8176, such as "pwd".
-	AMR       []string
+	AMR []string
+	// ACR is "urn:authent:acr:mfa" when the session has two distinct
+	// authentication methods, otherwise "urn:authent:acr:single".
+	ACR       string
 	CreatedAt time.Time
 	// ExpiresAt is when the session ends at the latest.
 	ExpiresAt time.Time
@@ -33,6 +36,7 @@ var amrValues = map[authn.Method]string{
 	authn.MethodPassword: "pwd",
 	authn.MethodTOTP:     "otp",
 	authn.MethodRecovery: "rcc",
+	authn.MethodWebAuthn: "hwk",
 }
 
 // Session returns the session for token. A token that is malformed,
@@ -84,6 +88,10 @@ func (t *Tenant) session(ctx context.Context, token string, o *observation) (*Se
 		if v, ok := amrValues[f.Method]; ok {
 			out.AMR = append(out.AMR, v)
 		}
+	}
+	out.ACR = "urn:authent:acr:single"
+	if len(out.AMR) > 1 {
+		out.ACR = "urn:authent:acr:mfa"
 	}
 	return out, nil
 }

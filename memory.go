@@ -8,6 +8,7 @@ import (
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/session"
 	"github.com/tohshi/authent/internal/totp"
+	"github.com/tohshi/authent/internal/webauthn"
 	"github.com/tohshi/authent/store"
 )
 
@@ -23,6 +24,8 @@ type MemoryStore struct {
 	recovery   map[tenantKey]map[totp.RecoveryCodeHash]struct{}
 	sessions   map[string]*session.MemoryStore
 	pending    map[tenantKey]store.Pending
+	flowTokens map[string]flowToken
+	passkeys   map[tenantKey]webauthn.Credential
 }
 
 type tenantKey struct{ tenant, key string }
@@ -37,6 +40,8 @@ func NewMemoryStore() *MemoryStore {
 		recovery:   map[tenantKey]map[totp.RecoveryCodeHash]struct{}{},
 		sessions:   map[string]*session.MemoryStore{},
 		pending:    map[tenantKey]store.Pending{},
+		flowTokens: map[string]flowToken{},
+		passkeys:   map[tenantKey]webauthn.Credential{},
 	}
 }
 

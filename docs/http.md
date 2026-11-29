@@ -25,6 +25,15 @@ func app(w http.ResponseWriter, r *http.Request) {
 | `POST /continue` | `{"pending", "totp"}` or `{"pending", "recovery_code"}` | 200, new session after second factor |
 | `POST /totp/begin` | Current session | 200, pending enrollment ID, otpauth URI, secret |
 | `POST /totp/confirm` | `{"pending", "code"}` | 200, ten recovery codes shown once; existing sessions revoked |
+| `POST /password-reset/request` | `{"email"}` | 204 for both known and unknown addresses |
+| `POST /password-reset/complete` | `{"token", "password"}` | 200, new session if email is verified |
+| `POST /email-verification/request` | `{"email"}` | 204 for known and unknown addresses |
+| `POST /email-verification/complete` | `{"token"}` | 204 |
+| `POST /passkey/options` | `{}` for discoverable, `{"pending"}` for MFA, or `{"step_up":true}` with session | 200, WebAuthn request options and challenge ID |
+| `POST /passkey/sign-in` | `{"pending", "response"}` | 200, new session |
+| `POST /passkey/register/begin` | Current session | 200, WebAuthn creation options and challenge ID |
+| `POST /passkey/register/finish` | `{"pending", "response"}` | 204 |
+| `POST /passkey/step-up` | Current session and `{"pending", "response"}` | 200, rotated session; obtain options with `{"step_up":true}` |
 | `POST /sign-out` | | 204 |
 | `GET /session` | | 200 `{"id", "tenant", "subject", "auth_time", "amr", "created_at", "expires_at"}` |
 

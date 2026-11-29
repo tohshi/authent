@@ -2,6 +2,7 @@ package authent
 
 import (
 	"context"
+
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/totp"
 )
@@ -63,5 +64,24 @@ func (m *MemoryStore) ConsumeRecovery(_ context.Context, tenant, id string, hash
 		return totp.ErrInvalidRecoveryCode
 	}
 	delete(codes, hash)
+	return nil
+}
+
+func (m *MemoryStore) EnrollTOTP(_ context.Context, tenant, id string, key totp.Key, counter uint64, hashes []totp.RecoveryCodeHash) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := tenantKey{tenant, id}
+	if _, ok := m.identities[k]; !ok {
+		return core.ErrNotFound
+	}
+	if _, ok := m.totp[k]; ok {
+		return core.ErrExists
+	}
+	key.Secret = append([]byte(nil), key.Secret...)
+	m.totp[k] = totp.Credential{Subject: id, Key: key, LastCounter: counter}
+	m.recovery[k] = make(map[totp.RecoveryCodeHash]struct{}, len(hashes))
+	for _, h := range hashes {
+		m.recovery[k][h] = struct{}{}
+	}
 	return nil
 }

@@ -1,0 +1,3 @@
+kind: Added
+body: 'Mailer-backed email verification and password reset with single-use durable tokens, non-enumerating requests, and session revocation after reset.'
+time: 2026-11-29T23:55:00.000000+09:00

@@ -70,7 +70,7 @@ func (t *Tenant) BeginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 		return nil, err
 	}
 	if _, err = t.a.core.TOTP(ctx, t.id, s.Subject); err == nil {
-		return nil, reject(ErrConflict, CodeAccountExists)
+		return nil, reject(ErrConflict, CodeFactorAlreadyEnrolled)
 	} else if !errors.Is(err, core.ErrNotFound) {
 		return nil, err
 	}
@@ -125,14 +125,14 @@ func (t *Tenant) ConfirmTOTP(ctx context.Context, pending, code string) ([]strin
 	if id.Disabled {
 		return nil, reject(ErrUnauthenticated, CodeInvalidSession)
 	}
-	if err = t.a.core.SaveTOTP(ctx, t.id, p.Subject, key, counter); err != nil {
-		return nil, err
-	}
 	codes, hashes, err := totp.GenerateRecoveryCodes(10)
 	if err != nil {
 		return nil, err
 	}
-	if err = t.a.core.ReplaceRecovery(ctx, t.id, p.Subject, hashes); err != nil {
+	if err = t.a.core.EnrollTOTP(ctx, t.id, p.Subject, key, counter, hashes); err != nil {
+		if errors.Is(err, core.ErrExists) {
+			return nil, reject(ErrConflict, CodeFactorAlreadyEnrolled)
+		}
 		return nil, err
 	}
 	if err = t.sessions.RevokeAll(ctx, p.Subject); err != nil {
@@ -159,6 +159,10 @@ func (a totpAdapter) ConsumeRecoveryCode(ctx context.Context, subject string, h 
 
 // Continue completes a password sign-in with a TOTP or recovery code.
 func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*Result, error) {
+	if assertion, ok := c.(PasskeyAssertion); ok && t.rp != nil {
+		res, _, err := t.finishPasskey(ctx, assertion, pending, "")
+		return res, err
+	}
 	if t.a.totp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}

@@ -52,9 +52,12 @@ const (
 	CodeInvalidCredentials Code = "invalid_credentials"
 	// CodeInvalidSession is a session token that is malformed, unknown,
 	// expired, or whose user no longer exists or is disabled.
-	CodeInvalidSession      Code = "invalid_session"
-	CodeInvalidPending      Code = "invalid_pending"
-	CodeInvalidSecondFactor Code = "invalid_second_factor"
+	CodeInvalidSession        Code = "invalid_session"
+	CodeInvalidPending        Code = "invalid_pending"
+	CodeInvalidSecondFactor   Code = "invalid_second_factor"
+	CodeInvalidFlowToken      Code = "invalid_flow_token"
+	CodeEmailNotVerified      Code = "email_not_verified"
+	CodeFactorAlreadyEnrolled Code = "factor_already_enrolled"
 
 	// CodeInvalidEmail is an email address that NormalizeEmail rejects.
 	CodeInvalidEmail Code = "invalid_email"

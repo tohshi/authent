@@ -14,9 +14,11 @@ your choice.
   The users table can be the application's own; the profile stays with the
   application.
 - **Its own tables**, named with a prefix (`authent_` by default):
-  `authent_passwords` for password hashes and `authent_sessions` for
-  sessions. Their columns are fixed and not meant to be joined by the
-  application.
+  `passwords`, `sessions`, `totp`, `recovery_codes`, `pending`,
+  `flow_tokens`, and `passkeys`. Their columns are fixed and not meant
+  to be joined by the application. Set `sqlstore.Config.CredentialKey`
+  to a stable 32-byte key before enrolling TOTP; it encrypts TOTP secrets
+  at rest.
 
 ## Mapping an existing users table
 

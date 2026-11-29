@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tohshi/authent/internal/totp"
+	"github.com/tohshi/authent/internal/webauthn"
 	"github.com/tohshi/authent/store"
 )
 
@@ -82,12 +83,25 @@ type Store interface {
 	// SaveTOTP enrolls a key after a valid confirmation code. The counter
 	// prevents that confirmation code from being reused for sign-in.
 	SaveTOTP(ctx context.Context, tenant, id string, key totp.Key, counter uint64) error
+	EnrollTOTP(ctx context.Context, tenant, id string, key totp.Key, counter uint64, hashes []totp.RecoveryCodeHash) error
 	// AdvanceTOTP atomically accepts a strictly newer counter.
 	AdvanceTOTP(ctx context.Context, tenant, id string, counter uint64) error
 	// ReplaceRecovery replaces all unused recovery code hashes.
 	ReplaceRecovery(ctx context.Context, tenant, id string, hashes []totp.RecoveryCodeHash) error
 	// ConsumeRecovery atomically deletes one unused hash.
 	ConsumeRecovery(ctx context.Context, tenant, id string, hash totp.RecoveryCodeHash) error
+	// IdentityByEmail returns an identity whether or not it has a password.
+	IdentityByEmail(ctx context.Context, tenant, email string) (Identity, error)
+	// IssueToken stores a hash of a single-use reset or verification token.
+	IssueToken(ctx context.Context, tenant, id, kind, hash string, expires time.Time) error
+	// ResetWithToken atomically consumes a reset token and changes the password.
+	ResetWithToken(ctx context.Context, tenant, hash, newPasswordHash string, now time.Time) (string, error)
+	// VerifyWithToken atomically consumes a verification token and marks email verified.
+	VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error
+	ListPasskeys(ctx context.Context, tenant, id string) ([]webauthn.Credential, error)
+	Passkey(ctx context.Context, tenant string, credentialID []byte) (webauthn.Credential, error)
+	SavePasskey(ctx context.Context, tenant string, c webauthn.Credential) error
+	UpdatePasskey(ctx context.Context, tenant string, c webauthn.Credential) error
 	// Ephemeral returns the ephemeral store kept in the same backend.
 	Ephemeral() store.Store
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/totp"
 )
@@ -160,4 +161,20 @@ func (s *Store) ConsumeRecovery(ctx context.Context, tenant, id string, hash tot
 		return totp.ErrInvalidRecoveryCode
 	}
 	return nil
+}
+
+func (s *Store) EnrollTOTP(ctx context.Context, tenant, id string, key totp.Key, counter uint64, hashes []totp.RecoveryCodeHash) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+		ctx = WithTx(ctx, tx)
+		if err := s.SaveTOTP(ctx, tenant, id, key, counter); err != nil {
+			return err
+		}
+		return s.ReplaceRecovery(ctx, tenant, id, hashes)
+	})
+	if err != nil {
+		if _, lookupErr := s.TOTP(ctx, tenant, id); lookupErr == nil {
+			return core.ErrExists
+		}
+	}
+	return err
 }

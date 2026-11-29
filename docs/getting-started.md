@@ -43,14 +43,16 @@ store.
 ```go
 res, err := t.SignUp(ctx, authent.SignUp{Email: email, Password: pw})
 res, err := t.SignIn(ctx, authent.Password{Email: email, Password: pw})
-s, err := t.Session(ctx, res.Session.Token)
+if err == nil && res.Next == authent.StepSecondFactor {
+    res, err = t.Continue(ctx, res.Pending, authent.TOTPCode(code))
+}
+s, err := t.Session(ctx, res.Session.Token) // only when Next == StepDone
 err = t.SignOut(ctx, token)
 ```
 
-- `SignUp` creates a user and signs them in. `SignIn` signs a user in.
-  Both return a `*Result` whose `Next` is `StepDone` and whose `Session`
-  holds the token to hand to the client and its expiry. Later stages add
-  steps such as a second factor.
+- `SignUp` creates a user. With `Mailer`, it returns `StepVerifyEmail`
+  until the address is verified. `SignIn` returns `StepSecondFactor` when
+  TOTP or a passkey is enrolled. Only `StepDone` has a `Session` token.
 - Emails are normalized before they are stored, looked up or compared
   (see `authent.NormalizeEmail`): `Alice@Example.COM` and
   `alice@example.com` are the same account.
@@ -61,7 +63,7 @@ err = t.SignOut(ctx, token)
   extends the idle timeout when it succeeds.
 - Sessions are stored by the hash of their token. A session records when
   the user authenticated and how (`Session.AMR`, as RFC 8176 values such
-  as `pwd`), and is bound to its tenant.
+  as `pwd`), its `ACR` (`single` or `mfa`), and is bound to its tenant.
 - Session timeouts are set per tenant with `Config.Tenant.Session`: 30
   minutes idle and 24 hours absolute by default.
 
@@ -78,7 +80,7 @@ client:
 | `ErrConflict` | `account_exists` |
 | `ErrNotFound` | `user_not_found` |
 | `ErrForbidden` | `forbidden` |
-| `ErrRateLimited` | (reserved for rate limiting) |
+| `ErrRateLimited` | `rate_limited` from an `authhttp` limiter |
 
 ```go
 switch {
@@ -93,10 +95,9 @@ Failures of the database, the network or the configuration wrap none of
 the kinds and have no code, so they are never mistaken for a rejected
 credential.
 
-A sign-up for an email that already has an account fails with
-`account_exists`, which tells the caller that the account exists. Sign-up
-that does not reveal this needs email verification, which comes in the
-next stage.
+With `Mailer` configured, new and existing addresses both get
+`StepVerifyEmail` from sign-up. Without a Mailer, existing addresses
+still fail with `account_exists`.
 
 ## Hooks
 

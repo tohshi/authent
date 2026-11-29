@@ -50,6 +50,22 @@ func (s *Store) Schema() []string {
 		"expires_at BIGINT NOT NULL",
 		"PRIMARY KEY (tenant_id, token_hash)",
 	}, nil)...)
+	out = append(out, s.createTable("flow_tokens", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL",
+		"token_hash " + s.pick("TEXT", "VARBINARY(64)", "TEXT") + " NOT NULL",
+		"user_id " + s.idRefType() + " NOT NULL",
+		"kind " + s.pick("TEXT", "VARBINARY(32)", "TEXT") + " NOT NULL",
+		"expires_at BIGINT NOT NULL",
+		"PRIMARY KEY (tenant_id, token_hash)",
+	}, nil)...)
+	out = append(out, s.createTable("passkeys", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL",
+		"credential_id " + s.pick("TEXT", "VARBINARY(2048)", "TEXT") + " NOT NULL",
+		"user_id " + s.idRefType() + " NOT NULL",
+		"sign_count BIGINT NOT NULL",
+		"data " + s.pick("BYTEA", "LONGBLOB", "BLOB") + " NOT NULL",
+		"PRIMARY KEY (tenant_id, credential_id)",
+	}, map[string]string{"passkeys_user_idx": "tenant_id, user_id"})...)
 	out = append(out, s.createTable("sessions",
 		[]string{
 			"tenant_id " + s.tenantType() + " NOT NULL",

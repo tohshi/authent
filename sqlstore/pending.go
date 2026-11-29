@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/tohshi/authent/store"
 	"time"
+
+	"github.com/tohshi/authent/store"
 )
 
 func (s *Store) PutPending(ctx context.Context, tenant, key string, p store.Pending) error {
@@ -56,6 +57,25 @@ func (s *Store) TakePending(ctx context.Context, tenant, key string) (store.Pend
 	})
 	if err != nil {
 		return store.Pending{}, err
+	}
+	return p, nil
+}
+
+func (s *Store) PeekPending(ctx context.Context, tenant, key string) (store.Pending, error) {
+	q := s.rebind("SELECT tenant_id, token_hash, kind, subject, data, expires_at FROM " + s.table("pending") + " WHERE tenant_id = ? AND token_hash = ?")
+	var gotTenant, gotKey string
+	var expires int64
+	var p store.Pending
+	err := s.conn(ctx).QueryRowContext(ctx, q, tenant, key).Scan(&gotTenant, &gotKey, &p.Kind, &p.Subject, &p.Data, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.Pending{}, store.ErrNotFound
+	}
+	if err != nil {
+		return p, err
+	}
+	p.ExpiresAt = time.Unix(0, expires)
+	if gotTenant != tenant || gotKey != key || !p.ExpiresAt.After(s.now()) {
+		return store.Pending{}, store.ErrNotFound
 	}
 	return p, nil
 }

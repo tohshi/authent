@@ -18,5 +18,6 @@ type Pending struct {
 // when multiple requests race, and must reject expired records.
 type PendingStore interface {
 	PutPending(ctx context.Context, tenant, key string, p Pending) error
+	PeekPending(ctx context.Context, tenant, key string) (Pending, error)
 	TakePending(ctx context.Context, tenant, key string) (Pending, error)
 }

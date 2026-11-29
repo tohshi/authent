@@ -5,10 +5,12 @@
 //
 //	POST /sign-up   {"email", "password"}  -> 200 result
 //	POST /sign-in   {"email", "password"}  -> 200 result
+//	POST /continue   {"pending", "totp"}    -> 200 result
 //	POST /sign-out                         -> 204
 //	GET  /session                          -> 200 session
 //
-// A result is {"next": "done", "session": {"expires_at": ...}}. The
+// A completed result is {"next": "done", "session": {"expires_at": ...}}.
+// A result needing MFA carries "pending" and "factors" instead. The
 // session token travels in a cookie by default; with the Header carrier
 // it is in the result as "token" and comes back in the Authorization
 // header. Errors are {"code": ...} with the authent.Code of the error.
@@ -102,6 +104,15 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("POST /continue", h.continueSignIn)
 	h.mux.HandleFunc("POST /totp/begin", h.beginTOTP)
 	h.mux.HandleFunc("POST /totp/confirm", h.confirmTOTP)
+	h.mux.HandleFunc("POST /password-reset/request", h.requestPasswordReset)
+	h.mux.HandleFunc("POST /password-reset/complete", h.resetPassword)
+	h.mux.HandleFunc("POST /email-verification/request", h.requestEmailVerification)
+	h.mux.HandleFunc("POST /email-verification/complete", h.verifyEmail)
+	h.mux.HandleFunc("POST /passkey/options", h.passkeyOptions)
+	h.mux.HandleFunc("POST /passkey/sign-in", h.passkeySignIn)
+	h.mux.HandleFunc("POST /passkey/register/begin", h.passkeyRegisterBegin)
+	h.mux.HandleFunc("POST /passkey/register/finish", h.passkeyRegisterFinish)
+	h.mux.HandleFunc("POST /passkey/step-up", h.passkeyStepUp)
 	h.mux.HandleFunc("POST /sign-out", h.signOut)
 	h.mux.HandleFunc("GET /session", h.session)
 	return h
@@ -188,11 +199,28 @@ func (h *Handler) stepUp(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, &authent.Error{Code: authent.CodeUnauthenticated, Kind: authent.ErrUnauthenticated})
 		return
 	}
-	var in credentials
+	var in struct {
+		Email        string `json:"email"`
+		Password     string `json:"password"`
+		TOTP         string `json:"totp"`
+		RecoveryCode string `json:"recovery_code"`
+	}
 	if !h.decode(w, r, &in) {
 		return
 	}
-	res, err := h.tenant(r).StepUp(r.Context(), token, authent.Password{Email: in.Email, Password: in.Password})
+	var credential authent.Credential
+	switch {
+	case in.Password != "" && in.TOTP == "" && in.RecoveryCode == "":
+		credential = authent.Password{Email: in.Email, Password: in.Password}
+	case in.TOTP != "" && in.Password == "" && in.RecoveryCode == "":
+		credential = authent.TOTPCode(in.TOTP)
+	case in.RecoveryCode != "" && in.Password == "" && in.TOTP == "":
+		credential = authent.RecoveryCode(in.RecoveryCode)
+	default:
+		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidRequest, Kind: authent.ErrInvalidInput})
+		return
+	}
+	res, err := h.tenant(r).StepUp(r.Context(), token, credential)
 	h.result(w, r, res, err)
 }
 
@@ -249,6 +277,7 @@ type sessionBody struct {
 	Subject   string    `json:"subject"`
 	AuthTime  time.Time `json:"auth_time"`
 	AMR       []string  `json:"amr"`
+	ACR       string    `json:"acr"`
 	CreatedAt time.Time `json:"created_at"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
@@ -265,7 +294,7 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 	}
 	h.codec.Encode(w, r, http.StatusOK, sessionBody{
 		ID: s.ID, Tenant: s.Tenant, Subject: s.Subject, AuthTime: s.AuthTime,
-		AMR: s.AMR, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt,
+		AMR: s.AMR, ACR: s.ACR, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt,
 	})
 }
 

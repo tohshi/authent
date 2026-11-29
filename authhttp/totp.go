@@ -1,15 +1,19 @@
 package authhttp
 
 import (
-	"github.com/tohshi/authent"
+	"encoding/json"
 	"net/http"
+
+	"github.com/tohshi/authent"
 )
 
 func (h *Handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Pending      string `json:"pending"`
-		TOTP         string `json:"totp"`
-		RecoveryCode string `json:"recovery_code"`
+		Pending         string          `json:"pending"`
+		TOTP            string          `json:"totp"`
+		RecoveryCode    string          `json:"recovery_code"`
+		PasskeyPending  string          `json:"passkey_pending"`
+		PasskeyResponse json.RawMessage `json:"passkey_response"`
 	}
 	if !h.decode(w, r, &in) {
 		return
@@ -20,6 +24,8 @@ func (h *Handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 		c = authent.TOTPCode(in.TOTP)
 	case in.RecoveryCode != "" && in.TOTP == "":
 		c = authent.RecoveryCode(in.RecoveryCode)
+	case in.PasskeyPending != "" && len(in.PasskeyResponse) > 0 && in.TOTP == "" && in.RecoveryCode == "":
+		c = authent.PasskeyAssertion{Pending: in.PasskeyPending, Response: in.PasskeyResponse}
 	default:
 		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidRequest, Kind: authent.ErrInvalidInput})
 		return

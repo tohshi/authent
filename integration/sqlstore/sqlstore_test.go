@@ -55,7 +55,7 @@ func newEnv(t *testing.T, b backend) *env {
 	t.Helper()
 	e := &env{b: b, db: b.open(t), prefix: "t" + strings.ToLower(rand.Text()[:10]) + "_"}
 	t.Cleanup(func() {
-		for _, name := range []string{"users", "passwords", "sessions", "app_users", "profiles"} {
+		for _, name := range []string{"users", "passwords", "sessions", "totp", "recovery_codes", "pending", "flow_tokens", "passkeys", "app_users", "profiles"} {
 			e.db.Exec("DROP TABLE IF EXISTS " + e.prefix + name)
 		}
 	})
