@@ -23,10 +23,12 @@ const refreshTTL = 30 * 24 * time.Hour
 type OAuthTokenRequest struct {
 	Client                                                          OAuthClientAuth
 	GrantType, Code, RedirectURI, CodeVerifier, RefreshToken, Scope string
+	Resource                                                        string
 }
 
 // OAuthTokens is the successful OAuth token endpoint response.
 type OAuthTokens struct {
+	subject      string
 	AccessToken  string `json:"access_token"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int    `json:"expires_in"`
@@ -42,7 +44,16 @@ type oauthGrant struct {
 }
 
 // Token exchanges a single-use code or rotates a refresh token.
-func (t *Tenant) Token(ctx context.Context, in OAuthTokenRequest) (*OAuthTokens, error) {
+func (t *Tenant) Token(ctx context.Context, in OAuthTokenRequest) (out *OAuthTokens, err error) {
+	o := t.observe(OpOAuthToken)
+	defer func() {
+		subject := ""
+		if out != nil {
+			subject = out.subject
+		}
+		_ = o.done(ctx, subject, err)
+	}()
+
 	if err := t.openID(); err != nil {
 		return nil, err
 	}
@@ -76,10 +87,14 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 		return nil, err
 	}
 	r := code.Request
+	_, registered := c.redirectURI(r.RedirectURI)
 	if code.Issuer != t.settings.Issuer || r.ClientID != c.ID || r.Revision != c.Revision ||
-		r.RedirectURI != in.RedirectURI || !slices.Contains(c.RedirectURIs, r.RedirectURI) ||
+		r.RedirectURI != in.RedirectURI || !registered ||
 		!row.ExpiresAt.After(t.a.now()) || !oidcprovider.VerifyPKCE(in.CodeVerifier, r.Challenge) {
 		return nil, oauthError(CodeInvalidGrant)
+	}
+	if err := t.validateTokenResource(r, in.Resource); err != nil {
+		return nil, err
 	}
 	if t.a.secrets == nil {
 		return nil, errors.New("authent: refresh tokens require Config.Secrets")
@@ -97,6 +112,11 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 		return nil, err
 	}
 	grant := oauthGrant{oauthCode: code, SealedSeed: sealed, Generation: 1}
+	grantTTL := refreshTTL
+	if c.Metadata && !c.AllowRefresh {
+		grantTTL = oauthTokenTTL
+		grant.SealedSeed, grant.Generation = nil, 0
+	}
 	out, err := t.signOAuthTokens(ctx, id, grant, []byte(seed), true)
 	if err != nil {
 		return nil, err
@@ -105,7 +125,7 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 	if err := t.a.core.WriteOAuth(ctx, t.id, row); err != nil {
 		return nil, invalidGrantWrite(err)
 	}
-	g := core.OAuthRecord{Kind: "grant", Key: id, Subject: code.Session.Subject, ExpiresAt: t.a.now().Add(refreshTTL)}
+	g := core.OAuthRecord{Kind: "grant", Key: id, Subject: code.Session.Subject, ExpiresAt: t.a.now().Add(grantTTL)}
 	if err := oauthWrite(ctx, t, g, grant); err != nil {
 		return nil, invalidGrantWrite(err)
 	}
@@ -146,8 +166,11 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, id string, g oauthGrant, s
 		return nil, err
 	}
 	out := &OAuthTokens{
-		AccessToken: access, TokenType: "Bearer", ExpiresIn: int(oauthTokenTTL.Seconds()),
-		RefreshToken: refreshValue(id, g.Generation, seed), Scope: scope,
+		subject: s.Subject, AccessToken: access, TokenType: "Bearer", ExpiresIn: int(oauthTokenTTL.Seconds()),
+		Scope: scope,
+	}
+	if g.Generation > 0 {
+		out.RefreshToken = refreshValue(id, g.Generation, seed)
 	}
 	if withID && slices.Contains(r.Scopes, "openid") {
 		signer, err := jwt.NewSigner(jwt.Algorithm(key.Algorithm), priv, jwt.WithKeyID(key.ID))
@@ -236,6 +259,9 @@ func (t *Tenant) readRefresh(ctx context.Context, c registeredClient, raw string
 func (t *Tenant) rotateRefresh(ctx context.Context, c registeredClient, in OAuthTokenRequest) (*OAuthTokens, error) {
 	row, g, seed, n, err := t.readRefresh(ctx, c, in.RefreshToken)
 	if err != nil {
+		return nil, err
+	}
+	if err := t.validateTokenResource(g.Request, in.Resource); err != nil {
 		return nil, err
 	}
 	if n < g.Generation {
@@ -354,6 +380,11 @@ func (t *Tenant) readAccess(ctx context.Context, raw string) (*jwt.Claims, core.
 	if CodeOf(err) == CodeInvalidClient || err == nil && c.Revision != g.Request.Revision {
 		return nil, row, g, oauthError(CodeInvalidGrant)
 	}
+	if err == nil {
+		if resourceErr := t.validateTokenResource(g.Request, ""); resourceErr != nil {
+			return nil, row, g, oauthError(CodeInvalidGrant)
+		}
+	}
 	return claims, row, g, err
 }
 
@@ -372,7 +403,16 @@ type OAuthIntrospection struct {
 
 // Introspect reports whether the access token is valid and visible to the
 // authenticated client that obtained it or identifies its audience.
-func (t *Tenant) Introspect(ctx context.Context, a OAuthClientAuth, raw string) (OAuthIntrospection, error) {
+func (t *Tenant) Introspect(ctx context.Context, a OAuthClientAuth, raw string) (out OAuthIntrospection, err error) {
+	o := t.observe(OpOAuthIntrospect)
+	defer func() {
+		if err == nil && !out.Active {
+			_ = o.done(ctx, "", oauthError(CodeInvalidGrant))
+		} else {
+			_ = o.done(ctx, out.Subject, err)
+		}
+	}()
+
 	if err := t.openID(); err != nil {
 		return OAuthIntrospection{}, err
 	}
@@ -387,7 +427,8 @@ func (t *Tenant) Introspect(ctx context.Context, a OAuthClientAuth, raw string) 
 	if err != nil {
 		return OAuthIntrospection{}, err
 	}
-	if c.ID != g.Request.ClientID && c.ID != g.Request.Audience {
+	resource, _ := t.oauthResource(g.Request.Audience)
+	if c.ID != g.Request.ClientID && (!g.Request.Resource || !slices.Contains(resource.IntrospectionClients, c.ID)) {
 		return OAuthIntrospection{}, nil
 	}
 	if _, err := t.activeGrantUser(ctx, row.Subject); err != nil {
@@ -405,7 +446,11 @@ func (t *Tenant) Introspect(ctx context.Context, a OAuthClientAuth, raw string) 
 
 // Revoke invalidates the grant behind an access or refresh token issued to
 // the caller. Unknown tokens are treated as already revoked.
-func (t *Tenant) Revoke(ctx context.Context, a OAuthClientAuth, raw string) error {
+func (t *Tenant) Revoke(ctx context.Context, a OAuthClientAuth, raw string) (err error) {
+	o := t.observe(OpOAuthRevoke)
+	var subject string
+	defer func() { _ = o.done(ctx, subject, err) }()
+
 	if err := t.openID(); err != nil {
 		return err
 	}
@@ -427,11 +472,18 @@ func (t *Tenant) Revoke(ctx context.Context, a OAuthClientAuth, raw string) erro
 	if err != nil {
 		return err
 	}
+	subject = row.Subject
 	return t.deleteGrant(ctx, row)
 }
 
 // UserInfo returns identity claims permitted by the access token's scopes.
-func (t *Tenant) UserInfo(ctx context.Context, raw string) (map[string]any, error) {
+func (t *Tenant) UserInfo(ctx context.Context, raw string) (out map[string]any, err error) {
+	o := t.observe(OpUserInfo)
+	defer func() {
+		subject, _ := out["sub"].(string)
+		_ = o.done(ctx, subject, err)
+	}()
+
 	if err := t.openID(); err != nil {
 		return nil, err
 	}
@@ -441,14 +493,14 @@ func (t *Tenant) UserInfo(ctx context.Context, raw string) (map[string]any, erro
 	}
 	scope, _ := claims.Extra["scope"].(string)
 	scopes := strings.Fields(scope)
-	if g.Request.Audience != g.Request.ClientID || !slices.Contains(scopes, "openid") {
+	if g.Request.Resource || !slices.Contains(scopes, "openid") {
 		return nil, oauthError(CodeInvalidGrant)
 	}
 	id, err := t.activeGrantUser(ctx, row.Subject)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"sub": id.ID}
+	out = map[string]any{"sub": id.ID}
 	if slices.Contains(scopes, "email") {
 		out["email"], out["email_verified"] = id.Email, id.EmailVerified
 	}

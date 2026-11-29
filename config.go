@@ -38,6 +38,10 @@ type Config struct {
 	// HTTPClient sends the requests to social login providers. The
 	// default is a client that times out after 10 seconds.
 	HTTPClient *http.Client
+	// ClientMetadataHTTPClient overrides the HTTPS client for Client ID
+	// Metadata Documents. A custom non-http.Transport RoundTripper is
+	// trusted to connect only to public addresses. Redirects are refused.
+	ClientMetadataHTTPClient *http.Client
 	// Hooks let the application take part in flows.
 	Hooks Hooks
 	// Observer, if set, receives an Event for every flow.

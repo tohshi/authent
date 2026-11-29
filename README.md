@@ -59,6 +59,7 @@ s, err := a.Default().Session(ctx, res.Session.Token)
 - [HTTP](docs/http.md): endpoints, cookies and headers, tenant resolution,
   cross-site requests
 - [OpenID Connect Provider](docs/openid-provider.md)
+- [MCP authorization](docs/mcp.md)
 - [Observability](docs/observability.md)
 - [ReBAC](docs/rebac.md): schemas, relationship management, and permission middleware
 
@@ -72,6 +73,7 @@ what is out of scope.
 | `authent` | `New`, `Config`, `Tenant`, authentication and authorization, tenant management, `Secrets`, errors and codes, `Observer` |
 | `authent/authhttp` | `net/http` endpoints and middleware |
 | `authent/sqlstore` | Storage in PostgreSQL, MySQL or SQLite through `database/sql` |
+| `authent/resource` | OAuth access-token verification and protected resource metadata |
 | `authent/rebac` | Relationship schemas, tuples, and query types |
 | `authent/store`, `authent/storetest` | Interface and conformance suite for keeping sessions elsewhere |
 

@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +41,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	})
 	if p, ok := newStore(t).(store.PendingStore); ok {
 		t.Run("Pending", func(t *testing.T) { testPending(t, p) })
+		t.Run("PendingAtomic", func(t *testing.T) { testPendingAtomic(t, p) })
 	}
 	if p, ok := newStore(t).(store.PendingStore); ok {
 		t.Run("PendingTenants", func(t *testing.T) { testPendingTenants(t, p) })
@@ -78,6 +80,33 @@ func testPending(t *testing.T, s store.PendingStore) {
 	}
 	if _, err := s.TakePending(ctx, "a", key); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expired: %v", err)
+	}
+}
+
+func testPendingAtomic(t *testing.T, s store.PendingStore) {
+	key := newKey()
+	p := store.Pending{Kind: "replay", ExpiresAt: time.Now().Add(-time.Minute)}
+	if err := s.PutPending(ctx, "a", key, p); err != nil {
+		t.Fatal(err)
+	}
+	p.ExpiresAt = time.Now().Add(time.Minute)
+	var group sync.WaitGroup
+	results := make(chan error, 8)
+	for range cap(results) {
+		group.Go(func() { results <- s.PutPending(ctx, "a", key, p) })
+	}
+	group.Wait()
+	close(results)
+	created := 0
+	for err := range results {
+		if err == nil {
+			created++
+		} else if !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("PutPending: %v", err)
+		}
+	}
+	if created != 1 {
+		t.Fatalf("created %d live records, want 1", created)
 	}
 }
 

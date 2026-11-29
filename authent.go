@@ -63,6 +63,7 @@ type Auth struct {
 	mailer    Mailer
 	passkey   *PasskeyPolicy
 
+	metadataClients      *metadataClients
 	httpClient           *http.Client
 	conns                connectors
 	githubWeb, githubAPI string
@@ -86,10 +87,11 @@ func New(c Config) (*Auth, error) {
 		now:       c.now,
 		schema:    c.ReBAC,
 
-		httpClient: c.HTTPClient,
-		conns:      connectors{m: map[string]cachedConnector{}},
-		githubWeb:  c.githubWeb,
-		githubAPI:  c.githubAPI,
+		httpClient:      c.HTTPClient,
+		metadataClients: newMetadataClients(c.ClientMetadataHTTPClient),
+		conns:           connectors{m: map[string]cachedConnector{}},
+		githubWeb:       c.githubWeb,
+		githubAPI:       c.githubAPI,
 	}
 	if a.ephemeral == nil {
 		a.ephemeral = c.Store.Ephemeral()

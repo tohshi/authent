@@ -8,7 +8,7 @@ Legend:
 - ➖ Not planned: out of scope by design; the reason is noted
 
 authent is being redesigned. The public API is the `authent` flow layer,
-`authhttp`, `sqlstore` and `rebac`. The building blocks of v0.0.2, such as
+`authhttp`, `sqlstore`, `rebac` and `resource`. The building blocks of v0.0.2, such as
 JWT and WebAuthn verification, are kept with their test vectors and fuzz
 targets under `internal/`, and come back as features of the flows.
 
@@ -146,7 +146,7 @@ decides when to release.
 | Feature | Status | Notes |
 |---|---|---|
 | OpenID Connect Provider | ✅ | Authorization code with S256 PKCE, confidential clients, rotating refresh tokens, RFC 9068 access tokens, ID tokens, UserInfo, introspection, revocation, discovery, JWKS, consent, RP-initiated logout |
-| MCP authorization and resource servers | ⬜ | Stage 7: Client ID Metadata Documents, resource indicators, RFC 9728 metadata |
+| MCP authorization and resource servers | ✅ | MCP 2026-07-28, public clients and Client ID Metadata Documents, resource indicators, RFC 8414 and RFC 9728 metadata, JWT and introspection verification, DPoP binding and replay checks |
 
 ## Building blocks
 

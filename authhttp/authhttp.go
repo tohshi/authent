@@ -147,7 +147,14 @@ func New(a *authent.Auth, o Options) *Handler {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r, err := h.prepare(r)
+	// Token exchange uses client credentials or PKCE without session cookies.
+	if r.URL.Path != "/token" {
+		if err := h.checkOrigin(r); err != nil {
+			h.fail(w, r, err)
+			return
+		}
+	}
+	r, err := h.resolveTenant(r)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -173,6 +180,10 @@ func (h *Handler) prepare(r *http.Request) (*http.Request, error) {
 	if err := h.checkOrigin(r); err != nil {
 		return r, err
 	}
+	return h.resolveTenant(r)
+}
+
+func (h *Handler) resolveTenant(r *http.Request) (*http.Request, error) {
 	t, err := h.tenants(r)
 	if err != nil {
 		return r, err

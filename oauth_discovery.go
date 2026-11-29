@@ -7,34 +7,61 @@ import (
 	"time"
 
 	"github.com/tohshi/authent/internal/jwt"
+	"github.com/tohshi/authent/internal/oauthuri"
 )
 
 // OpenIDConfiguration returns OpenID Connect Discovery metadata.
 func (t *Tenant) OpenIDConfiguration() (map[string]any, error) {
+	m, err := t.AuthorizationServerMetadata()
+	if err != nil {
+		return nil, err
+	}
+	m["userinfo_endpoint"] = t.oauthEndpoint("/userinfo")
+	m["end_session_endpoint"] = t.oauthEndpoint("/end-session")
+	m["subject_types_supported"] = []string{"public"}
+	m["id_token_signing_alg_values_supported"] = []string{"RS256", "ES256"}
+	m["claims_supported"] = []string{"sub", "iss", "aud", "iat", "exp", "nonce", "sid", "auth_time", "amr", "acr", "at_hash", "email", "email_verified"}
+	m["acr_values_supported"] = []string{"urn:authent:acr:single", "urn:authent:acr:mfa"}
+	return m, nil
+}
+
+// AuthorizationServerMetadata returns OAuth authorization server metadata
+// as defined by RFC 8414.
+func (t *Tenant) AuthorizationServerMetadata() (map[string]any, error) {
 	if err := t.openID(); err != nil {
 		return nil, err
 	}
+	scopes := []string{"openid", "email"}
+	for _, r := range t.settings.OAuthResources {
+		scopes = append(scopes, r.Scopes...)
+	}
 	return map[string]any{
-		"issuer":                                           t.settings.Issuer,
-		"authorization_endpoint":                           t.oauthEndpoint("/authorize"),
-		"token_endpoint":                                   t.oauthEndpoint("/token"),
-		"userinfo_endpoint":                                t.oauthEndpoint("/userinfo"),
-		"jwks_uri":                                         t.oauthEndpoint("/jwks"),
-		"revocation_endpoint":                              t.oauthEndpoint("/revoke"),
-		"introspection_endpoint":                           t.oauthEndpoint("/introspect"),
-		"end_session_endpoint":                             t.oauthEndpoint("/end-session"),
-		"response_types_supported":                         []string{"code"},
-		"response_modes_supported":                         []string{"query"},
-		"grant_types_supported":                            []string{"authorization_code", "refresh_token"},
-		"token_endpoint_auth_methods_supported":            []string{"client_secret_basic", "private_key_jwt"},
+		"issuer":                                t.settings.Issuer,
+		"authorization_endpoint":                t.oauthEndpoint("/authorize"),
+		"token_endpoint":                        t.oauthEndpoint("/token"),
+		"jwks_uri":                              t.oauthEndpoint("/jwks"),
+		"revocation_endpoint":                   t.oauthEndpoint("/revoke"),
+		"introspection_endpoint":                t.oauthEndpoint("/introspect"),
+		"response_types_supported":              []string{"code"},
+		"response_modes_supported":              []string{"query"},
+		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "private_key_jwt", "none"},
 		"token_endpoint_auth_signing_alg_values_supported": []string{"RS256", "ES256", "PS256", "EdDSA"},
 		"code_challenge_methods_supported":                 []string{"S256"},
-		"subject_types_supported":                          []string{"public"},
-		"id_token_signing_alg_values_supported":            []string{"RS256", "ES256"},
-		"claims_supported":                                 []string{"sub", "iss", "aud", "iat", "exp", "nonce", "sid", "auth_time", "amr", "acr", "at_hash", "email", "email_verified"},
-		"acr_values_supported":                             []string{"urn:authent:acr:single", "urn:authent:acr:mfa"},
 		"authorization_response_iss_parameter_supported":   true,
+		"client_id_metadata_document_supported":            t.settings.ClientMetadataDocuments,
+		"scopes_supported":                                 oauthScopes(scopes),
 	}, nil
+}
+
+// AuthorizationServerMetadataURL returns the externally visible RFC 8414
+// metadata URL. With a path issuer it is outside the normal issuer mount.
+func (t *Tenant) AuthorizationServerMetadataURL() string {
+	if t.settings.Issuer == "" {
+		return ""
+	}
+	u, _ := url.Parse(t.settings.Issuer)
+	return oauthuri.WellKnown(u, "oauth-authorization-server")
 }
 
 // OAuthLogout is the input to RP-initiated logout.
@@ -44,7 +71,11 @@ type OAuthLogout struct {
 
 // EndSession signs out the browser session. A redirect requires a signed
 // ID token and an exact match with a registered post-logout URI.
-func (t *Tenant) EndSession(ctx context.Context, token string, in OAuthLogout) (*OAuthRedirect, error) {
+func (t *Tenant) EndSession(ctx context.Context, token string, in OAuthLogout) (out *OAuthRedirect, err error) {
+	o := t.observe(OpEndSession)
+	var subject string
+	defer func() { _ = o.done(ctx, subject, err) }()
+
 	if err := t.openID(); err != nil {
 		return nil, err
 	}
@@ -91,7 +122,7 @@ func (t *Tenant) EndSession(ctx context.Context, token string, in OAuthLogout) (
 			q.Set("state", in.State)
 		}
 		u.RawQuery = q.Encode()
-		redirect = &OAuthRedirect{u.String()}
+		redirect = &OAuthRedirect{URL: u.String()}
 	}
 	s, err := t.authorizationSession(ctx, token)
 	if err != nil {
@@ -101,6 +132,7 @@ func (t *Tenant) EndSession(ctx context.Context, token string, in OAuthLogout) (
 		if hint != nil && (hint.Subject != s.Subject || hint.Extra["sid"] != s.ID) {
 			return nil, bad
 		}
+		subject = s.Subject
 		if err := t.SignOut(ctx, token); err != nil {
 			return nil, err
 		}
