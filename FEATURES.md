@@ -43,7 +43,8 @@ decides when to release.
 | Hooks for creating users | ✅ | `InsertUser` and `UserCreated` run in the creating transaction |
 | Sign-up that does not reveal existing accounts | ⬜ | Stage 2, with email verification; sign-up now fails with `account_exists` |
 | Password reset and email verification | ⬜ | Stage 2 |
-| TOTP, recovery codes and passkeys | ⬜ | Stage 2 |
+| TOTP and recovery codes | ✅ | Enrollment confirmation, single-use codes, MFA continuation |
+| Passkeys | ⬜ | Stage 2 |
 | Step-up authentication | ◐ | Password reauthentication rotates the session; second-factor step-up is pending |
 | Rate limiting | ✅ | `authhttp.Options.Limiter` hook; application supplies its policy and counters |
 | Social login (generic OIDC, Google, GitHub) | ⬜ | Stage 4 |

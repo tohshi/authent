@@ -99,6 +99,9 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("POST /sign-up", h.signUp)
 	h.mux.HandleFunc("POST /sign-in", h.signIn)
 	h.mux.HandleFunc("POST /step-up", h.stepUp)
+	h.mux.HandleFunc("POST /continue", h.continueSignIn)
+	h.mux.HandleFunc("POST /totp/begin", h.beginTOTP)
+	h.mux.HandleFunc("POST /totp/confirm", h.confirmTOTP)
 	h.mux.HandleFunc("POST /sign-out", h.signOut)
 	h.mux.HandleFunc("GET /session", h.session)
 	return h
@@ -194,8 +197,10 @@ func (h *Handler) stepUp(w http.ResponseWriter, r *http.Request) {
 }
 
 type resultBody struct {
-	Next    authent.Step `json:"next"`
-	Session *issuedBody  `json:"session,omitempty"`
+	Next    authent.Step         `json:"next"`
+	Session *issuedBody          `json:"session,omitempty"`
+	Pending string               `json:"pending,omitempty"`
+	Factors []authent.FactorKind `json:"factors,omitempty"`
 }
 
 type issuedBody struct {
@@ -211,7 +216,7 @@ func (h *Handler) result(w http.ResponseWriter, r *http.Request, res *authent.Re
 		h.fail(w, r, err)
 		return
 	}
-	body := resultBody{Next: res.Next}
+	body := resultBody{Next: res.Next, Pending: res.Pending, Factors: res.Factors}
 	if res.Session != nil {
 		if old, err := h.carrier.Token(r); err == nil && old != "" {
 			// Best effort: the old session expires on its own.

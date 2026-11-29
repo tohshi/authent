@@ -41,6 +41,9 @@ func (s *Store) Check(ctx context.Context) error {
 	db := s.conn(ctx)
 	for _, t := range []struct{ name, cols string }{
 		{"passwords", "tenant_id, user_id, hash, updated_at"},
+		{"totp", "tenant_id, user_id, secret, last_counter"},
+		{"recovery_codes", "tenant_id, user_id, hash"},
+		{"pending", "tenant_id, token_hash, kind, subject, data, expires_at"},
 		{"sessions", "tenant_id, token_hash, subject, version, expires_at, data"},
 	} {
 		if err := probe(ctx, db, "SELECT "+t.cols+" FROM "+s.table(t.name)+" WHERE 1 = 0"); err != nil {

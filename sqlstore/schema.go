@@ -28,6 +28,28 @@ func (s *Store) Schema() []string {
 			"updated_at " + s.pick("BIGINT", "BIGINT", "INTEGER") + " NOT NULL",
 			"PRIMARY KEY (tenant_id, user_id)",
 		}, nil)...)
+	out = append(out, s.createTable("totp", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL",
+		"user_id " + s.idRefType() + " NOT NULL",
+		"secret " + s.pick("BYTEA", "LONGBLOB", "BLOB") + " NOT NULL",
+		"last_counter BIGINT NOT NULL",
+		"PRIMARY KEY (tenant_id, user_id)",
+	}, nil)...)
+	out = append(out, s.createTable("recovery_codes", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL",
+		"user_id " + s.idRefType() + " NOT NULL",
+		"hash " + s.pick("TEXT", "VARBINARY(64)", "TEXT") + " NOT NULL",
+		"PRIMARY KEY (tenant_id, user_id, hash)",
+	}, nil)...)
+	out = append(out, s.createTable("pending", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL",
+		"token_hash " + s.pick("TEXT", "VARBINARY(64)", "TEXT") + " NOT NULL",
+		"kind " + s.pick("TEXT", "VARBINARY(32)", "TEXT") + " NOT NULL",
+		"subject " + s.pick("TEXT", "VARBINARY(255)", "TEXT") + " NOT NULL",
+		"data " + s.pick("BYTEA", "LONGBLOB", "BLOB") + " NOT NULL",
+		"expires_at BIGINT NOT NULL",
+		"PRIMARY KEY (tenant_id, token_hash)",
+	}, nil)...)
 	out = append(out, s.createTable("sessions",
 		[]string{
 			"tenant_id " + s.tenantType() + " NOT NULL",

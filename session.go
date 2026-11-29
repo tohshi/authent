@@ -31,6 +31,8 @@ type Session struct {
 // amrValues maps methods to the values of RFC 8176.
 var amrValues = map[authn.Method]string{
 	authn.MethodPassword: "pwd",
+	authn.MethodTOTP:     "otp",
+	authn.MethodRecovery: "rcc",
 }
 
 // Session returns the session for token. A token that is malformed,

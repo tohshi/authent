@@ -28,6 +28,16 @@ type Password struct {
 	Password string
 }
 
+// TOTPCode is a code from an authenticator app.
+type TOTPCode string
+
+func (TOTPCode) credential() {}
+
+// RecoveryCode is a single-use fallback code.
+type RecoveryCode string
+
+func (RecoveryCode) credential() {}
+
 func (Password) credential() {}
 
 // SignUp creates an account with an email address and password and signs
@@ -141,6 +151,20 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, strin
 	subject, code, err := t.authenticatePassword(ctx, c)
 	if err != nil {
 		return nil, "", code, err
+	}
+	if t.a.totp != nil {
+		_, lookupErr := t.a.core.TOTP(ctx, t.id, subject)
+		switch {
+		case lookupErr == nil:
+			pending, err := t.newPending(ctx, "mfa", subject, nil)
+			if err != nil {
+				return nil, "", "", err
+			}
+			return &Result{Next: StepSecondFactor, Pending: pending, Factors: []FactorKind{FactorTOTP, FactorRecovery}}, subject, code, nil
+		case errors.Is(lookupErr, core.ErrNotFound):
+		default:
+			return nil, "", "", fmt.Errorf("authent: checking second factor: %w", lookupErr)
+		}
 	}
 	res, err := t.issue(ctx, subject, authn.MethodPassword)
 	return res, subject, code, err

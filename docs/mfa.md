@@ -1,0 +1,9 @@
+# TOTP and recovery codes
+
+Set `Config.TOTP = &authent.TOTPPolicy{Issuer: "Example"}` to enable TOTP. A `store.PendingStore` implementation is required for the ephemeral store; the built-in memory and SQL stores provide one. For `sqlstore`, set a stable 32-byte `CredentialKey` in its config. The SQL store encrypts TOTP secrets with AES-GCM and binds the ciphertext to the tenant and user ID. Keep the key outside the database and retain it across restarts.
+
+Call `BeginTOTP` with an authenticated session token, show its URI or secret to the user, and call `ConfirmTOTP` with its pending ID and a current code. The returned recovery codes are shown only once. Successful enrollment revokes the user's existing sessions.
+
+After enrollment, password sign-in returns `second_factor`, a short-lived pending ID, and available factor names. Call `Continue` with a `TOTPCode` or `RecoveryCode`. Each pending ID is single-use, including after an incorrect code. Begin a new sign-in to retry. TOTP counters and recovery code deletion are atomic, so replayed codes fail. Protect all authentication endpoints with an application `authhttp.Options.Limiter`; six-digit codes are guessable without throttling.
+
+The SQL schema adds `totp`, `recovery_codes`, and `pending` tables under the configured prefix. Add the new statements from `sqlstore.Schema()` to your migration and run `Check` at startup. Existing authent tables are not migrated automatically.

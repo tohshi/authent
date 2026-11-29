@@ -24,6 +24,8 @@ type Config struct {
 	// Password enables sign-up and sign-in with a password. Nil disables
 	// passwords.
 	Password *PasswordPolicy
+	// TOTP enables authenticator-app codes and recovery codes.
+	TOTP *TOTPPolicy
 	// Hooks let the application take part in flows.
 	Hooks Hooks
 	// Observer, if set, receives an Event for every flow.
@@ -97,6 +99,10 @@ type PasswordPolicy struct {
 	// is replaced after the next successful sign-in.
 	RetiredPeppers []Pepper
 }
+
+// TOTPPolicy enables TOTP. Issuer is shown in the otpauth URI; it defaults
+// to "authent". A configured HTTP limiter is strongly recommended.
+type TOTPPolicy struct{ Issuer string }
 
 // Pepper is a server-side secret for password hashes.
 type Pepper struct {

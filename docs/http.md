@@ -22,6 +22,9 @@ func app(w http.ResponseWriter, r *http.Request) {
 | `POST /sign-up` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}` |
 | `POST /sign-in` | `{"email", "password"}` | 200, as for sign-up |
 | `POST /step-up` | `{"email", "password"}` with current session | 200, rotated session; old token expires |
+| `POST /continue` | `{"pending", "totp"}` or `{"pending", "recovery_code"}` | 200, new session after second factor |
+| `POST /totp/begin` | Current session | 200, pending enrollment ID, otpauth URI, secret |
+| `POST /totp/confirm` | `{"pending", "code"}` | 200, ten recovery codes shown once; existing sessions revoked |
 | `POST /sign-out` | | 204 |
 | `GET /session` | | 200 `{"id", "tenant", "subject", "auth_time", "amr", "created_at", "expires_at"}` |
 

@@ -258,6 +258,16 @@ func storeKey(token string) (string, bool) {
 // that a session ID set before login is never reused (session fixation).
 // The session records p.Method as its first factor.
 func (m *Manager) Create(ctx context.Context, p authn.Principal) (string, *Session, error) {
+	return m.CreateFactors(ctx, p)
+}
+
+// CreateFactors starts one session after all listed methods have passed.
+// No partially authenticated session is persisted.
+func (m *Manager) CreateFactors(ctx context.Context, principals ...authn.Principal) (string, *Session, error) {
+	if len(principals) == 0 {
+		return "", nil, errors.New("session: no principals")
+	}
+	p := principals[0]
 	if p.Subject == "" || p.Method == "" {
 		return "", nil, errors.New("session: principal without subject or method")
 	}
@@ -269,6 +279,12 @@ func (m *Manager) Create(ctx context.Context, p authn.Principal) (string, *Sessi
 		CreatedAt:  now,
 		LastSeenAt: now,
 	}}
+	for _, next := range principals[1:] {
+		if next.Subject != p.Subject || next.Issuer != p.Issuer || next.Method == "" {
+			return "", nil, errors.New("session: principals disagree")
+		}
+		s.addFactor(m.factor(next))
+	}
 	token, err := m.assignToken(s)
 	if err != nil {
 		return "", nil, err

@@ -53,6 +53,8 @@ type Auth struct {
 	policy    *password.Policy
 	dummyHash string
 	maxBytes  int
+	pending   store.PendingStore
+	totp      *TOTPPolicy
 
 	def *Tenant
 }
@@ -71,6 +73,18 @@ func New(c Config) (*Auth, error) {
 	}
 	if a.ephemeral == nil {
 		a.ephemeral = c.Store.Ephemeral()
+	}
+	if c.TOTP != nil {
+		var ok bool
+		a.pending, ok = a.ephemeral.(store.PendingStore)
+		if !ok {
+			return nil, errors.New("authent: TOTP requires a PendingStore")
+		}
+		policy := *c.TOTP
+		if policy.Issuer == "" {
+			policy.Issuer = "authent"
+		}
+		a.totp = &policy
 	}
 	if a.now == nil {
 		a.now = time.Now
@@ -196,7 +210,8 @@ type Step string
 
 const (
 	// StepDone means the flow is complete and Result.Session is set.
-	StepDone Step = "done"
+	StepDone         Step = "done"
+	StepSecondFactor Step = "second_factor"
 )
 
 // Result is the outcome of a flow that may sign a user in.
@@ -205,7 +220,17 @@ type Result struct {
 	Next Step
 	// Session is the new session when Next is StepDone.
 	Session *IssuedSession
+	Pending string
+	Factors []FactorKind
 }
+
+// FactorKind names an available second factor.
+type FactorKind string
+
+const (
+	FactorTOTP     FactorKind = "totp"
+	FactorRecovery FactorKind = "recovery_code"
+)
 
 // IssuedSession is a new session for the client.
 type IssuedSession struct {

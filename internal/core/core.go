@@ -16,6 +16,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/tohshi/authent/internal/totp"
 	"github.com/tohshi/authent/store"
 )
 
@@ -76,6 +77,17 @@ type Store interface {
 	// ReplacePassword sets the password hash of an identity to hash if it
 	// is still old. It reports whether it did.
 	ReplacePassword(ctx context.Context, tenant, id, old, hash string) (bool, error)
+	// TOTP returns the enrolled credential or ErrNotFound.
+	TOTP(ctx context.Context, tenant, id string) (totp.Credential, error)
+	// SaveTOTP enrolls a key after a valid confirmation code. The counter
+	// prevents that confirmation code from being reused for sign-in.
+	SaveTOTP(ctx context.Context, tenant, id string, key totp.Key, counter uint64) error
+	// AdvanceTOTP atomically accepts a strictly newer counter.
+	AdvanceTOTP(ctx context.Context, tenant, id string, counter uint64) error
+	// ReplaceRecovery replaces all unused recovery code hashes.
+	ReplaceRecovery(ctx context.Context, tenant, id string, hashes []totp.RecoveryCodeHash) error
+	// ConsumeRecovery atomically deletes one unused hash.
+	ConsumeRecovery(ctx context.Context, tenant, id string, hash totp.RecoveryCodeHash) error
 	// Ephemeral returns the ephemeral store kept in the same backend.
 	Ephemeral() store.Store
 }
