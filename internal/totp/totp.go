@@ -15,7 +15,7 @@ package totp
 import (
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // G505: SHA-1 is the default HMAC of RFC 6238
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/subtle"

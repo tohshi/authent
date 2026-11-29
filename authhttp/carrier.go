@@ -77,7 +77,7 @@ func (c Cookie) cookie(value string, maxAge int) *http.Cookie {
 	if sameSite == 0 || sameSite == http.SameSiteDefaultMode {
 		sameSite = http.SameSiteLaxMode
 	}
-	return &http.Cookie{
+	return &http.Cookie{ //nolint:gosec // G124: SameSite is Lax unless the caller sets another mode
 		Name:     c.name(),
 		Value:    value,
 		Path:     "/",

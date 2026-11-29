@@ -1,0 +1,5 @@
+rules:
+  # The "$/" form of a same-repository reusable workflow call is not yet
+  # understood by actionlint; keep "./" until it is.
+  self-repository:
+    disable: true

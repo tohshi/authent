@@ -29,7 +29,7 @@ func ReasonOf(err error) authn.Reason {
 			return r
 		}
 	}
-	switch u := err.(type) {
+	switch u := err.(type) { //nolint:errorlint // walks the tree by hand to keep the errors.Is order
 	case interface{ Unwrap() error }:
 		return ReasonOf(u.Unwrap())
 	case interface{ Unwrap() []error }:

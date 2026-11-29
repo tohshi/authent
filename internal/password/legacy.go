@@ -97,7 +97,7 @@ func parseWerkzeugScrypt(encoded string) (*werkzeugScryptHash, error) {
 	r, ok2 := parseCanonicalDecimal(args[2], maxScryptWork)
 	p, ok3 := parseCanonicalDecimal(args[3], maxScryptWork)
 	if !ok1 || !ok2 || !ok3 || n < 2 || n&(n-1) != 0 || r == 0 || p == 0 ||
-		scryptMemory(n, r, p) > maxScryptMemoryBytes || n*r > maxScryptWork || n*r*p > maxScryptWork {
+		scryptMemory(n, r, p) > maxScryptMemoryBytes || scryptWork(n, r, 1) > maxScryptWork || scryptWork(n, r, p) > maxScryptWork {
 		return nil, ErrMalformedHash
 	}
 	key, err := hex.DecodeString(parts[2])
@@ -108,8 +108,13 @@ func parseWerkzeugScrypt(encoded string) (*werkzeugScryptHash, error) {
 }
 
 // scryptMemory is the memory scrypt allocates: V (128·r·N bytes), B
-// (128·r·p bytes) and XY (256·r bytes).
-func scryptMemory(n, r, p int) int { return 128*r*(n+p) + 256*r }
+// (128·r·p bytes) and XY (256·r bytes). It and scryptWork compute in
+// uint64 so that the bounds hold where int is 32 bits.
+func scryptMemory(n, r, p int) uint64 {
+	return 128*uint64(r)*(uint64(n)+uint64(p)) + 256*uint64(r)
+}
+
+func scryptWork(n, r, p int) uint64 { return uint64(n) * uint64(r) * uint64(p) }
 
 func (s *werkzeugScryptHash) matches(password string) bool {
 	got, err := scrypt.Key([]byte(password), s.salt, s.n, s.r, s.p, len(s.key))

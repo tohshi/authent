@@ -90,7 +90,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, username, password str
 	start := observe.Start(a.observer)
 	p, err := a.authenticate(ctx, username, password)
 	observe.Done(ctx, a.observer, authn.KindAuthentication, authn.MethodPassword, start, p.Subject, err)
-	if err == errUnknownUser {
+	if errors.Is(err, errUnknownUser) {
 		err = ErrInvalidCredentials
 	}
 	return p, err
