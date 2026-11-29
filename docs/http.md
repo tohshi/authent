@@ -21,6 +21,23 @@ func app(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
+## Permission middleware
+
+With [ReBAC](rebac.md) configured, protect a route with the permission and
+the object it operates on.
+
+```go
+mux.Handle("GET /docs/{id}", h.RequirePermission("viewer", func(r *http.Request) rebac.Object {
+	return rebac.Obj("doc", r.PathValue("id"))
+})(showDocument))
+```
+
+The middleware resolves the tenant and loads the session before resolving
+the object. The handler can read both through `TenantFrom` and
+`SessionFrom`. The default error mapper returns 401 for a missing or
+invalid session, 403 when permission is denied, and 500 for a store
+failure.
+
 ## Endpoints
 
 | Request | Body | Response |

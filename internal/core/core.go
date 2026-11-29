@@ -113,6 +113,12 @@ type Store interface {
 	CreateIdentity(ctx context.Context, tenant string, n NewIdentity, passwordHash string, h Hooks) (Identity, error)
 	// Identity returns the identity with the given ID.
 	Identity(ctx context.Context, tenant, id string) (Identity, error)
+	// DeleteIdentity deletes an identity, its credentials, and its live
+	// relationships atomically. It returns ErrNotFound if there is no such
+	// identity in the tenant.
+	DeleteIdentity(ctx context.Context, tenant, id string) error
+	// Relationships returns the tuple store and revision history of tenant.
+	Relationships(tenant string) RelationshipStore
 	// PasswordByEmail returns the identity with the given email and its
 	// password hash. It returns ErrNotFound if there is no such identity
 	// or it has no password.

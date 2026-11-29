@@ -95,7 +95,7 @@ func (s *Store) Schema() []string {
 			"sessions_subject_idx": "tenant_id, subject",
 			"sessions_expires_idx": "expires_at",
 		})...)
-	return out
+	return append(out, s.relationshipSchema()...)
 }
 
 // pick returns the alternative for the dialect of s.
@@ -164,6 +164,7 @@ func (s *Store) createTable(name string, cols []string, indexes map[string]strin
 // statements are the SQL statements of a Store, built once by New.
 type statements struct {
 	userByEmail, userByID       string
+	deleteUser                  string
 	emailTaken                  string
 	emailTakenLatest            string
 	insertUser                  string
@@ -200,6 +201,7 @@ func (s *Store) buildStatements() statements {
 	var st statements
 	st.userByEmail = selectUser + q(u.email) + " = ?"
 	st.userByID = selectUser + q(u.id) + " = ?"
+	st.deleteUser = "DELETE FROM " + users + " WHERE " + q(u.tenant) + " = ? AND " + q(u.id) + " = ?"
 	st.emailTaken = "SELECT " + q(u.tenant) + ", " + q(u.email) + " FROM " + users + " WHERE " + q(u.tenant) + " = ? AND " + q(u.email) + " = ?"
 	// A locking read sees rows committed after the transaction's
 	// snapshot, such as the row that made an insert fail.
@@ -252,7 +254,7 @@ func (s *Store) buildStatements() statements {
 	st.deleteExpiredKey = del + "tenant_id = ? AND token_hash = ? AND expires_at <= ?"
 
 	for _, p := range []*string{
-		&st.userByEmail, &st.userByID, &st.emailTaken, &st.emailTakenLatest, &st.insertUser,
+		&st.userByEmail, &st.userByID, &st.deleteUser, &st.emailTaken, &st.emailTakenLatest, &st.insertUser,
 		&st.passwordOf, &st.insertPassword, &st.setPassword, &st.replacePassword,
 		&st.insertSession, &st.updateSession, &st.loadSession, &st.loadAnySession, &st.listSessions,
 		&st.deleteSession, &st.deleteVersion, &st.deleteSubject, &st.deleteExpired, &st.deleteExpiredKey,

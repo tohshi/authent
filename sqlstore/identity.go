@@ -260,6 +260,60 @@ func (s *Store) Identity(ctx context.Context, tenant, id string) (core.Identity,
 	return scanUser(s.conn(ctx).QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
 }
 
+// lockIdentity waits for concurrent writes to the user and sees the
+// current row on databases with row locks. SQLite callers must start
+// writing before taking this read's snapshot.
+func (s *Store) lockIdentity(ctx context.Context, tx DBTX, tenant, id string) (core.Identity, error) {
+	arg, err := s.idArg(id)
+	if err != nil {
+		return core.Identity{}, core.ErrNotFound
+	}
+	query := s.stmt.userByID
+	if s.dialect != SQLite {
+		query += " FOR UPDATE"
+	}
+	return scanUser(tx.QueryRowContext(ctx, query, tenant, arg), tenant, s.hasID(id))
+}
+
+func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
+	return s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+		r := relationships{s, tenant}
+		if s.dialect == SQLite {
+			if err := r.seed(ctx, tx); err != nil {
+				return err
+			}
+		}
+		u, err := s.lockIdentity(ctx, tx, tenant, id)
+		if err != nil {
+			return err
+		}
+		arg, err := s.idArg(u.ID)
+		if err != nil {
+			return err
+		}
+		if err := r.deleteUser(ctx, tx, u.ID); err != nil {
+			return err
+		}
+		for _, table := range []string{"passwords", "totp", "recovery_codes", "passkeys", "flow_tokens", "links"} {
+			q := s.rebind("DELETE FROM " + s.table(table) + " WHERE tenant_id = ? AND user_id = ?")
+			if _, err := tx.ExecContext(ctx, q, tenant, arg); err != nil {
+				return fmt.Errorf("sqlstore: deleting user's %s: %w", table, err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, s.stmt.deleteSubject, tenant, u.ID); err != nil {
+			return fmt.Errorf("sqlstore: deleting user's sessions: %w", err)
+		}
+		q := s.rebind("DELETE FROM " + s.table("pending") + " WHERE tenant_id = ? AND subject = ?")
+		if _, err := tx.ExecContext(ctx, q, tenant, u.ID); err != nil {
+			return fmt.Errorf("sqlstore: deleting user's pending flows: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, s.stmt.deleteUser, tenant, arg); err != nil {
+			return fmt.Errorf("sqlstore: deleting user: %w", err)
+		}
+		return nil
+	})
+}
+
 func (s *Store) PasswordByEmail(ctx context.Context, tenant, email string) (core.Identity, string, error) {
 	db := s.conn(ctx)
 	id, err := scanUser(db.QueryRowContext(ctx, s.stmt.userByEmail, tenant, email), tenant,

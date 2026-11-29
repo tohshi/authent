@@ -49,6 +49,8 @@ func (s *Store) Check(ctx context.Context) error {
 		{"passkeys", "tenant_id, credential_id, user_id, sign_count, data"},
 		{"links", "tenant_id, issuer, subject, user_id, created_at"},
 		{"sessions", "tenant_id, token_hash, subject, version, expires_at, data"},
+		{"rebac_revisions", "tenant_id, rev, pruned_rev"},
+		{"rebac_tuples", "tenant_id, object_type, object_id, relation, subject_type, subject_id, subject_relation, caveat_name, caveat_context, created_rev, deleted_rev"},
 	} {
 		if err := probe(ctx, db, "SELECT "+t.cols+" FROM "+s.table(t.name)+" WHERE 1 = 0"); err != nil {
 			e.Problems = append(e.Problems, fmt.Sprintf("table %s: %v", s.prefix+t.name, err))

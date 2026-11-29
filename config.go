@@ -8,6 +8,7 @@ import (
 
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/password"
+	"github.com/tohshi/authent/rebac"
 	"github.com/tohshi/authent/store"
 )
 
@@ -41,6 +42,9 @@ type Config struct {
 	Hooks Hooks
 	// Observer, if set, receives an Event for every flow.
 	Observer Observer
+	// ReBAC enables relationship-based authorization. The schema applies
+	// to every tenant. A signed-in user's subject has type "user".
+	ReBAC *rebac.Schema
 	// Tenant holds the settings of the default tenant. Nil uses the
 	// defaults. They are not stored, and Tenant.UpdateSettings cannot
 	// change them.

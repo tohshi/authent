@@ -53,3 +53,18 @@ func (u *Users) importPasswordHash(ctx context.Context, id, hash string) error {
 	}
 	return nil
 }
+
+// Delete removes the user, their authent credentials, and all live tuples
+// that refer to them. With sqlstore.WithTx, the deletion commits with the
+// application's writes. An unknown user fails with CodeUserNotFound.
+func (u *Users) Delete(ctx context.Context, id string) error {
+	o := u.t.observe(OpDeleteUser)
+	err := u.t.a.core.DeleteIdentity(ctx, u.t.id, id)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		err = reject(ErrNotFound, CodeUserNotFound)
+	case err != nil:
+		err = fmt.Errorf("authent: deleting user: %w", err)
+	}
+	return o.done(ctx, id, err)
+}

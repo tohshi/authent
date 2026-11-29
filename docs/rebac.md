@@ -2,88 +2,88 @@
 
 [← authent README](../README.md)
 
-The `rebac` package defines relationship-based authorization schemas and
-evaluates them with an in-memory tuple store. Connecting it to the users and
-tenants of `authent`, persisting tuples in `sqlstore`, and checking
-permissions from `authhttp` are a later
-[stage](../FEATURES.md#redesign-stages) of the redesign; until then, use the
-engine directly.
+Set `Config.ReBAC` to one relationship-based authorization schema for
+the application. Every tenant uses that schema and has its own tuples,
+revision numbers, and change history. The `user` type represents
+identities, with the ID returned in `Session.Subject`.
 
 ```go
-schema, _ := rebac.NewSchema(
-	rebac.Type("user"),
-	rebac.Type("group", rebac.Relation("member", rebac.Direct("user", "group#member"))),
-	rebac.Type("folder",
-		rebac.Relation("owner", rebac.Direct("user")),
-		rebac.Relation("viewer", rebac.Union(rebac.Direct("user", "group#member", "user:*"), rebac.Computed("owner"))),
-	),
-	rebac.Type("doc",
-		rebac.Relation("parent", rebac.Direct("folder")),
-		rebac.Relation("banned", rebac.Direct("user")),
-		rebac.Relation("viewer", rebac.Exclusion(
-			rebac.Union(rebac.Direct("user"), rebac.TupleToUserset("parent", "viewer")),
-			rebac.Computed("banned"))),
-	),
-)
-engine, _ := rebac.NewEngine(schema, rebac.NewMemoryStore())
-rev, err := engine.Write(ctx, []rebac.Tuple{
-	rebac.MustParseTuple("folder:root#viewer@group:eng#member"),
-	rebac.MustParseTuple("doc:readme#parent@folder:root"),
-}, nil)
-// Store rev with the document. AtLeast(rev) makes the check fail rather
-// than read a store that has not seen the write.
-ok, err := engine.Check(ctx, rebac.Obj("doc", "readme"), "viewer", rebac.Sub("user", "alice"), rebac.AtLeast(rev))
+schema, err := rebac.ParseSchema(`
+type user
+type group {
+	relation member: [user, group#member]
+}
+type doc {
+	relation viewer: [user, group#member]
+}`, nil)
+if err != nil {
+	return err
+}
+a, err := authent.New(authent.Config{
+	Store: st, Password: &authent.PasswordPolicy{}, ReBAC: schema,
+})
 ```
-- Writes that do not match the schema are rejected. Examples are a subject
-  type the relation does not allow, or a write to a computed-only relation.
-- Every query reads stored tuples through the current schema. After a
-  schema change, a tuple the relation no longer allows (a subject type,
-  userset, wildcard or caveat that was removed) grants nothing in `Check`,
-  `CheckBulk`, `ListObjects`, `ListSubjects` and `Expand`. A query subject
-  such as `team:t#viewer` whose relation the schema does not define fails
-  with `ErrUnknownRelation`.
-- Relations that depend on themselves through `Computed` alone are rejected
-  when the schema is built.
-- Cycles in the data follow the well-founded semantics of the rewrites. A
-  cycle never grants by itself: groups that only contain each other have
-  no members, and a cycle cannot cancel the subtraction of an
-  `Exclusion`. A relation that depends on its own exclusion ("viewers are
-  the users who are not viewers") has no answer, and `Check` fails closed
-  with `ErrExclusionCycle`.
-- Depth and evaluation count are bounded. Exceeding either limit returns
-  `false` with `ErrTooComplex`.
-- Store errors fail closed: `Check` returns `false` with the error.
-- Every `Write` moves the store to a new `Revision`, Zanzibar's consistency
-  token ("zookie"). A query reads one revision, the latest, so it never
-  mixes data from before and after a write. `AtLeast(rev)` makes a query
-  fail with `ErrFutureRevision` if the store has not reached `rev`, such as
-  a replica that is behind.
-- `TupleStore.Changes` lists the writes and deletes after a revision, and
-  `Engine.Watch` streams them as they happen. `Prune` on `MemoryStore`
-  discards history; reads and changes before the pruned
-  revision then fail with `ErrRevisionExpired`.
-- `WithCheckCache(n)` keeps up to `n` check results across calls. A result
-  answers a later check only if it was computed at the store's latest
-  revision, which every check reads, so a revoke takes effect at once.
-  Errors are not cached.
-- `ListObjects(ctx, "doc", "viewer", subject)` lists the documents a
-  subject can view; `ListSubjects(ctx, doc, "viewer", "user")` lists who
-  can view a document, or with a wildcard, everyone except some users. Both
-  find candidates by walking the tuples and then check each one, so they
-  agree with `Check` under every rewrite. They are bounded by the
-  evaluation limit and honor cancellation.
-- `CheckBulk` runs many checks in one call. They share store reads and
-  the relations they decide on the way; results come back in order, each
-  with its own error.
-- `Expand` returns the userset tree of an `object#relation`: union,
-  intersection and exclusion nodes down to the subjects of tuples. It
-  follows `Computed` and `TupleToUserset`; usersets named by tuples, such
-  as `group:eng#member`, are leaves to expand with another call.
-- `WithConcurrency(n)` evaluates up to `n` branches of a check (and items
-  of `CheckBulk`) in parallel, which helps with network stores. Once a
-  branch decides, its siblings are cancelled. The evaluation limit is
-  shared by all branches: a check that exceeds it fails, even if a branch
-  granted first.
+
+Use the tenant that owns the document and a session loaded for the
+current request.
+
+```go
+object := rebac.Obj("doc", "readme")
+grant := rebac.Tuple{
+	Object: object, Relation: "viewer",
+	Subject: rebac.Sub("user", s.Subject),
+}
+rev, err := t.Relationships().Write(ctx, []rebac.Tuple{grant}, nil)
+if err != nil {
+	return err
+}
+allowed, err := t.Check(ctx, s, "viewer", object, rebac.AtLeast(rev))
+```
+
+`Check` returns `false, nil` for a denial. Handle both a denial and an
+error before serving the resource. On HTTP routes,
+[`Handler.RequirePermission`](http.md#permission-middleware) checks the
+request's session and permission.
+
+## Writes and account deletion
+
+`Relationships.Write(ctx, writes, deletes)` validates additions against
+the schema and applies the batch atomically. Use the exact ID of a user
+in the tenant for a concrete `user:<id>` reference. A `user:*` subject
+matches every authenticated user when the schema permits that wildcard.
+
+Pass a context from `sqlstore.WithTx(ctx, tx)` to update relationships and
+application data in the same transaction. Store the revision returned by
+`Write` with the protected record in that transaction. After commit, use
+`rebac.AtLeast(rev)` on queries for that record. Use revisions with the
+tenant that issued them. With SQL, `Hooks.UserCreated` can write the new
+user's relationships through the context it receives.
+
+`t.Users().Delete(ctx, id)` deletes the user's row and credentials and
+removes the tenant's live tuples that refer to the user as an object or
+subject, including usersets. Use that method for accounts in a mapped
+users table as well. The tuple removals appear as deletions in the
+tenant's history. `Relationships.Prune` discards old history.
+
+## Query behavior
+
+- Reads use the current schema and one relationship revision. When a schema
+  changes, the queries ignore tuples the new schema no longer permits.
+  `AtLeast(rev)` fails with `ErrFutureRevision` if the tenant's store has
+  yet to reach that revision.
+- `Relationships.CheckBulk` shares store reads and returns a result for each
+  item in order. `ListObjects` finds the objects a subject can access.
+  `ListSubjects` finds who can access an object and can represent wildcards
+  with exceptions. `Expand` returns the tree of rewrites and tuple subjects.
+  These graph queries take explicit subjects and are for trusted
+  application code.
+- `Relationships.Watch` streams the tenant's changes after a revision.
+  Resume from the last revision whose changes you received in full.
+  A watch from a pruned revision fails with `ErrRevisionExpired`.
+- Data cycles cannot grant permission by themselves. An exclusion that
+  depends on its own result fails with `ErrExclusionCycle` if the check
+  cannot decide independently of that cycle. Evaluation limits return
+  `ErrTooComplex`.
 
 ## Text schemas
 ```go
@@ -122,11 +122,17 @@ schema, _ := rebac.NewSchema(
 	rebac.Type("user"),
 	rebac.Type("doc", rebac.Relation("viewer", rebac.Direct("user", "user with office"))),
 )
-engine.Write(ctx, []rebac.Tuple{
-	rebac.MustParseTuple(`doc:readme#viewer@user:bob[office:{"cidr":"10.0.0.0/8"}]`),
-}, nil)
-ok, err := engine.Check(ctx, rebac.Obj("doc", "readme"), "viewer", rebac.Sub("user", "bob"),
-	rebac.WithContext(map[string]any{"ip": clientIP}))
+// Use this schema as Config.ReBAC when setting up authent.
+tuple := rebac.Tuple{
+	Object: rebac.Obj("doc", "readme"), Relation: "viewer",
+	Subject: rebac.Sub("user", s.Subject),
+	Caveat: rebac.TupleCaveat{Name: "office", Context: `{"cidr":"10.0.0.0/8"}`},
+}
+_, err := t.Relationships().Write(ctx, []rebac.Tuple{tuple}, nil)
+if err != nil {
+	return err
+}
+ok, err := t.Check(ctx, s, "viewer", tuple.Object, rebac.WithContext(map[string]any{"ip": clientIP}))
 ```
 - A caveat is a Go function of typed parameters (`ParamString`, `ParamInt`,
   `ParamBool`, `ParamTimestamp`, `ParamDuration`, `ParamStringList`); there
@@ -149,7 +155,7 @@ ok, err := engine.Check(ctx, rebac.Obj("doc", "readme"), "viewer", rebac.Sub("us
   with a false operand is false, anything else that depends on a
   conditional value is conditional.
 - A wrong type in the context, an error or a panic in the function fails
-  the check closed. `ListObjects` and `ListSubjects` do not list
-  conditional results. The check cache skips checks that pass a context.
+  the check closed. `ListObjects` and `ListSubjects` include only definitive
+  grants.
 - Object and subject IDs may not contain `[` or `]`, which delimit the
   caveat in the tuple string format.

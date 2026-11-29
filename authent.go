@@ -39,6 +39,7 @@ import (
 	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/password"
+	"github.com/tohshi/authent/rebac"
 	"github.com/tohshi/authent/store"
 )
 
@@ -49,6 +50,7 @@ type Auth struct {
 	observer  Observer
 	hooks     Hooks
 	now       func() time.Time
+	schema    *rebac.Schema
 
 	// hasher and policy are nil when passwords are disabled.
 	hasher    *password.Hasher
@@ -82,6 +84,7 @@ func New(c Config) (*Auth, error) {
 		passkey:   c.Passkey,
 		secrets:   c.Secrets,
 		now:       c.now,
+		schema:    c.ReBAC,
 
 		httpClient: c.HTTPClient,
 		conns:      connectors{m: map[string]cachedConnector{}},

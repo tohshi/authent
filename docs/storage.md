@@ -15,9 +15,9 @@ your choice.
   application.
 - **Its own tables**, named with a prefix (`authent_` by default):
   `tenants`, `passwords`, `sessions`, `totp`, `recovery_codes`, `pending`,
-  `flow_tokens`, `passkeys`, and `links`, which links users to accounts
-  at social login providers. Their columns are fixed and not meant
-  to be joined by the application. Secrets such as TOTP keys are
+  `flow_tokens`, `passkeys`, `links` for social login accounts, and
+  `rebac_tuples` and `rebac_revisions` for relationships. Their columns
+  are fixed. Secrets such as TOTP keys are
   encrypted by `authent.Config.Secrets` before they reach the database
   (see [tenants](tenants.md#secrets)).
 - **Tenants** other than the default one, with their settings, in
@@ -59,9 +59,12 @@ Names are spliced into SQL, so `New` accepts only ASCII letters, digits
 and underscores, and quotes them. Quoting makes them case-sensitive in
 PostgreSQL: give them as the database stores them.
 
-authent writes emails in normal form and finds users by it. The
-application must not write other forms to the email column; use
-`authent.NormalizeEmail` if it writes emails itself.
+authent writes emails in normal form and finds users by it.
+Use `authent.NormalizeEmail` for writes to the email column from the
+application. Delete accounts with `Tenant.Users().Delete(ctx, id)` to
+remove the mapped user row, authent-owned credentials, and their live
+relationships together. Use `WithTx` to include application records such
+as profiles in the same transaction.
 
 ## Schema and migrations
 
@@ -78,6 +81,9 @@ and emails that are not in normal form (see below).
 There are no migrations between versions of authent. When a release
 changes authent's tables, drop and recreate them; this signs every user
 out. Upgrades are announced in the release notes.
+
+To upgrade to the ReBAC schema, apply the statements from `st.Schema()`
+for the new `rebac_tuples` and `rebac_revisions` tables before startup.
 
 Call `st.DeleteExpired(ctx)` periodically to remove expired sessions,
 pending authentication challenges, and reset or verification tokens.
@@ -111,7 +117,8 @@ Sessions are kept in the same database by default. Call
 `st.DeleteExpired(ctx)` periodically to remove expired rows. To keep them
 elsewhere, set `authent.Config.Ephemeral` to an implementation of
 `store.Store`, and test it with `storetest.Run`. A Redis implementation is
-planned.
+planned. Sessions in a separate store become invalid when the user
+deletion commits and can expire through that store’s normal policy.
 
 ## Adopting authent in an existing application
 

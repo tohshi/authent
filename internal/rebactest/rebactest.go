@@ -1,8 +1,7 @@
 // Package rebactest provides a conformance test suite for rebac.TupleStore
 // implementations.
 //
-// Use it to test your own store, or to check rebac/sqlstore.Store against your
-// database and driver:
+// Authent runs it against its memory and SQL backends:
 //
 //	func TestStore(t *testing.T) {
 //		rebactest.TestTupleStore(t, func(t *testing.T) rebac.TupleStore {
@@ -20,7 +19,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tohshi/authent/rebac"
+	"github.com/tohshi/authent/internal/rebac"
 )
 
 // TestTupleStore runs the conformance suite as subtests of t. newStore must
@@ -132,65 +131,65 @@ func testEmpty(t *testing.T, s rebac.TupleStore) {
 
 func testWriteAndRead(t *testing.T, s rebac.TupleStore) {
 	write(t, s, []string{
-		"doc:readme#viewer@user:alice",
+		"doc:readme#viewer@person:alice",
 		"doc:readme#viewer@group:eng#member",
-		"doc:readme#viewer@user:*",
-		"doc:readme#owner@user:bob",
-		"doc:other#viewer@user:alice",
+		"doc:readme#viewer@person:*",
+		"doc:readme#owner@person:bob",
+		"doc:other#viewer@person:alice",
 	}, nil)
 	want(t, s, objRel("doc", "readme", "viewer"),
-		"doc:readme#viewer@user:alice",
+		"doc:readme#viewer@person:alice",
 		"doc:readme#viewer@group:eng#member",
-		"doc:readme#viewer@user:*",
+		"doc:readme#viewer@person:*",
 	)
-	want(t, s, objRel("doc", "readme", "owner"), "doc:readme#owner@user:bob")
+	want(t, s, objRel("doc", "readme", "owner"), "doc:readme#owner@person:bob")
 	want(t, s, objRel("doc", "missing", "viewer"))
 
-	write(t, s, nil, []string{"doc:readme#viewer@user:alice"})
+	write(t, s, nil, []string{"doc:readme#viewer@person:alice"})
 	want(t, s, objRel("doc", "readme", "viewer"),
 		"doc:readme#viewer@group:eng#member",
-		"doc:readme#viewer@user:*",
+		"doc:readme#viewer@person:*",
 	)
-	want(t, s, objRel("doc", "other", "viewer"), "doc:other#viewer@user:alice")
+	want(t, s, objRel("doc", "other", "viewer"), "doc:other#viewer@person:alice")
 }
 
 func testIdempotent(t *testing.T, s rebac.TupleStore) {
-	tp := "doc:readme#viewer@user:alice"
+	tp := "doc:readme#viewer@person:alice"
 	write(t, s, []string{tp, tp}, nil)
 	write(t, s, []string{tp}, nil)
 	want(t, s, rebac.Filter{}, tp)
 
-	write(t, s, nil, []string{"doc:readme#viewer@user:missing"})
+	write(t, s, nil, []string{"doc:readme#viewer@person:missing"})
 	write(t, s, nil, []string{tp, tp})
 	want(t, s, rebac.Filter{})
 	write(t, s, nil, nil)
 }
 
 func testDeleteThenWrite(t *testing.T, s rebac.TupleStore) {
-	write(t, s, []string{"doc:a#viewer@user:old"}, nil)
+	write(t, s, []string{"doc:a#viewer@person:old"}, nil)
 	// Deletes are applied before writes, so a tuple in both is present.
 	write(t, s,
-		[]string{"doc:a#viewer@user:new", "doc:a#viewer@user:both"},
-		[]string{"doc:a#viewer@user:old", "doc:a#viewer@user:both"})
-	want(t, s, objRel("doc", "a", "viewer"), "doc:a#viewer@user:new", "doc:a#viewer@user:both")
+		[]string{"doc:a#viewer@person:new", "doc:a#viewer@person:both"},
+		[]string{"doc:a#viewer@person:old", "doc:a#viewer@person:both"})
+	want(t, s, objRel("doc", "a", "viewer"), "doc:a#viewer@person:new", "doc:a#viewer@person:both")
 }
 
 func testFilters(t *testing.T, s rebac.TupleStore) {
 	all := []string{
-		"doc:a#viewer@user:alice",
+		"doc:a#viewer@person:alice",
 		"doc:a#viewer@group:eng#member",
-		"doc:a#viewer@user:alice#friend",
-		"doc:a#owner@user:alice",
-		"doc:b#viewer@user:*",
+		"doc:a#viewer@person:alice#friend",
+		"doc:a#owner@person:alice",
+		"doc:b#viewer@person:*",
 		"doc:b#parent@folder:root",
-		"folder:a#viewer@user:alice",
-		"group:eng#member@user:alice",
+		"folder:a#viewer@person:alice",
+		"group:eng#member@person:alice",
 	}
 	write(t, s, all, nil)
 
-	alice := rebac.Sub("user", "alice")
+	alice := rebac.Sub("person", "alice")
 	eng := rebac.Userset("group", "eng", "member")
-	anyUser := rebac.AllOf("user")
+	anyUser := rebac.AllOf("person")
 	tests := []struct {
 		f    rebac.Filter
 		want []string
@@ -219,17 +218,17 @@ func testExactMatch(t *testing.T, s rebac.TupleStore) {
 	ids := []string{"alice", "Alice", "ALICE", "alice_", "alic", "café", "café", "ß", "ss"}
 	var tuples []string
 	for _, id := range ids {
-		tuples = append(tuples, "doc:"+id+"#viewer@user:"+id)
+		tuples = append(tuples, "doc:"+id+"#viewer@person:"+id)
 	}
 	write(t, s, tuples, nil)
 	for i, id := range ids {
 		want(t, s, objRel("doc", id, "viewer"), tuples[i])
-		sub := rebac.Sub("user", id)
+		sub := rebac.Sub("person", id)
 		want(t, s, rebac.Filter{Subject: &sub}, tuples[i])
 	}
 
-	write(t, s, nil, []string{"doc:Alice#viewer@user:Alice"})
-	want(t, s, objRel("doc", "alice", "viewer"), "doc:alice#viewer@user:alice")
+	write(t, s, nil, []string{"doc:Alice#viewer@person:Alice"})
+	want(t, s, objRel("doc", "alice", "viewer"), "doc:alice#viewer@person:alice")
 	want(t, s, objRel("doc", "Alice", "viewer"))
 }
 
@@ -247,8 +246,8 @@ func testNestedRead(t *testing.T, s rebac.TupleStore) {
 	write(t, s, []string{
 		"group:a#member@group:b#member",
 		"group:a#member@group:c#member",
-		"group:b#member@user:bob",
-		"group:c#member@user:carol",
+		"group:b#member@person:bob",
+		"group:c#member@person:carol",
 	}, nil)
 	var got []string
 	ctx := context.Background()
@@ -266,7 +265,7 @@ func testNestedRead(t *testing.T, s rebac.TupleStore) {
 		}
 	}
 	slices.Sort(got)
-	if exp := []string{"group:b#member@user:bob", "group:c#member@user:carol"}; !slices.Equal(got, exp) {
+	if exp := []string{"group:b#member@person:bob", "group:c#member@person:carol"}; !slices.Equal(got, exp) {
 		t.Errorf("nested reads = %q, want %q", got, exp)
 	}
 }
@@ -274,7 +273,7 @@ func testNestedRead(t *testing.T, s rebac.TupleStore) {
 func testEarlyBreak(t *testing.T, s rebac.TupleStore) {
 	var tuples []string
 	for i := range 10 {
-		tuples = append(tuples, fmt.Sprintf("doc:a#viewer@user:u%d", i))
+		tuples = append(tuples, fmt.Sprintf("doc:a#viewer@person:u%d", i))
 	}
 	rev := write(t, s, tuples, nil)
 	for range 3 {
@@ -286,14 +285,14 @@ func testEarlyBreak(t *testing.T, s rebac.TupleStore) {
 		}
 	}
 	// The store still works after abandoned iterations.
-	write(t, s, []string{"doc:b#viewer@user:x"}, nil)
+	write(t, s, []string{"doc:b#viewer@person:x"}, nil)
 	want(t, s, objRel("doc", "a", "viewer"), tuples...)
 }
 
 func testLargeBatch(t *testing.T, s rebac.TupleStore) {
 	var tuples []string
 	for i := range 1000 {
-		tuples = append(tuples, fmt.Sprintf("doc:d%d#viewer@user:u%d", i%10, i))
+		tuples = append(tuples, fmt.Sprintf("doc:d%d#viewer@person:u%d", i%10, i))
 	}
 	write(t, s, tuples, nil)
 	if n := len(read(t, s, rebac.Filter{ObjectType: "doc"})); n != len(tuples) {
@@ -313,7 +312,7 @@ func testConcurrent(t *testing.T, s rebac.TupleStore) {
 				tp := rebac.Tuple{
 					Object:   rebac.Obj("doc", fmt.Sprintf("w%d", w)),
 					Relation: "viewer",
-					Subject:  rebac.Sub("user", fmt.Sprintf("u%d", i)),
+					Subject:  rebac.Sub("person", fmt.Sprintf("u%d", i)),
 				}
 				rev, err := s.Write(ctx, []rebac.Tuple{tp}, nil)
 				if err != nil {
@@ -343,17 +342,17 @@ func testConcurrent(t *testing.T, s rebac.TupleStore) {
 
 func testEngine(t *testing.T, s rebac.TupleStore) {
 	schema, err := rebac.NewSchema(
-		rebac.Type("user"),
-		rebac.Type("group", rebac.Relation("member", rebac.Direct("user", "group#member"))),
+		rebac.Type("person"),
+		rebac.Type("group", rebac.Relation("member", rebac.Direct("person", "group#member"))),
 		rebac.Type("folder",
-			rebac.Relation("owner", rebac.Direct("user")),
-			rebac.Relation("viewer", rebac.Union(rebac.Direct("user", "group#member", "user:*"), rebac.Computed("owner"))),
+			rebac.Relation("owner", rebac.Direct("person")),
+			rebac.Relation("viewer", rebac.Union(rebac.Direct("person", "group#member", "person:*"), rebac.Computed("owner"))),
 		),
 		rebac.Type("doc",
 			rebac.Relation("parent", rebac.Direct("folder")),
-			rebac.Relation("banned", rebac.Direct("user")),
+			rebac.Relation("banned", rebac.Direct("person")),
 			rebac.Relation("viewer", rebac.Exclusion(
-				rebac.Union(rebac.Direct("user"), rebac.TupleToUserset("parent", "viewer")),
+				rebac.Union(rebac.Direct("person"), rebac.TupleToUserset("parent", "viewer")),
 				rebac.Computed("banned"))),
 		),
 	)
@@ -367,12 +366,12 @@ func testEngine(t *testing.T, s rebac.TupleStore) {
 	ctx := context.Background()
 	if _, err := e.Write(ctx, parse(t,
 		"folder:root#viewer@group:eng#member",
-		"folder:root#owner@user:olivia",
+		"folder:root#owner@person:olivia",
 		"group:eng#member@group:backend#member",
-		"group:backend#member@user:alice",
-		"group:backend#member@user:mallory",
+		"group:backend#member@person:alice",
+		"group:backend#member@person:mallory",
 		"doc:readme#parent@folder:root",
-		"doc:readme#banned@user:mallory",
+		"doc:readme#banned@person:mallory",
 	), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -386,9 +385,9 @@ func testEngine(t *testing.T, s rebac.TupleStore) {
 		{"Alice", false},
 		{"eve", false},
 	} {
-		got, err := e.Check(ctx, rebac.Obj("doc", "readme"), "viewer", rebac.Sub("user", tc.user))
+		got, err := e.Check(ctx, rebac.Obj("doc", "readme"), "viewer", rebac.Sub("person", tc.user))
 		if err != nil || got != tc.want {
-			t.Errorf("Check(doc:readme#viewer@user:%s) = %v, %v; want %v", tc.user, got, err, tc.want)
+			t.Errorf("Check(doc:readme#viewer@person:%s) = %v, %v; want %v", tc.user, got, err, tc.want)
 		}
 	}
 }
@@ -397,9 +396,9 @@ func testRevisions(t *testing.T, s rebac.TupleStore) {
 	if rev := head(t, s); rev != 0 {
 		t.Fatalf("empty store at revision %d, want 0", rev)
 	}
-	r1 := write(t, s, []string{"doc:a#viewer@user:alice"}, nil)
-	r2 := write(t, s, nil, []string{"doc:a#viewer@user:alice"})
-	r3 := write(t, s, []string{"doc:a#viewer@user:bob"}, []string{"doc:a#viewer@user:missing"})
+	r1 := write(t, s, []string{"doc:a#viewer@person:alice"}, nil)
+	r2 := write(t, s, nil, []string{"doc:a#viewer@person:alice"})
+	r3 := write(t, s, []string{"doc:a#viewer@person:bob"}, []string{"doc:a#viewer@person:missing"})
 	if !(0 < r1 && r1 < r2 && r2 < r3) {
 		t.Fatalf("revisions %d, %d, %d do not increase", r1, r2, r3)
 	}
@@ -412,26 +411,26 @@ func testRevisions(t *testing.T, s rebac.TupleStore) {
 }
 
 func testSnapshotReads(t *testing.T, s rebac.TupleStore) {
-	r1 := write(t, s, []string{"doc:a#viewer@user:alice", "doc:a#viewer@user:bob"}, nil)
-	r2 := write(t, s, []string{"doc:a#viewer@user:carol"}, []string{"doc:a#viewer@user:alice"})
-	r3 := write(t, s, []string{"doc:a#viewer@user:alice"}, []string{"doc:a#viewer@user:bob"})
+	r1 := write(t, s, []string{"doc:a#viewer@person:alice", "doc:a#viewer@person:bob"}, nil)
+	r2 := write(t, s, []string{"doc:a#viewer@person:carol"}, []string{"doc:a#viewer@person:alice"})
+	r3 := write(t, s, []string{"doc:a#viewer@person:alice"}, []string{"doc:a#viewer@person:bob"})
 	f := objRel("doc", "a", "viewer")
 	for _, tc := range []struct {
 		rev  rebac.Revision
 		want []string
 	}{
 		{0, []string{}},
-		{r1, []string{"doc:a#viewer@user:alice", "doc:a#viewer@user:bob"}},
-		{r2, []string{"doc:a#viewer@user:bob", "doc:a#viewer@user:carol"}},
-		{r3, []string{"doc:a#viewer@user:alice", "doc:a#viewer@user:carol"}},
+		{r1, []string{"doc:a#viewer@person:alice", "doc:a#viewer@person:bob"}},
+		{r2, []string{"doc:a#viewer@person:bob", "doc:a#viewer@person:carol"}},
+		{r3, []string{"doc:a#viewer@person:alice", "doc:a#viewer@person:carol"}},
 	} {
 		if got := readAt(t, s, tc.rev, f); !slices.Equal(got, tc.want) {
 			t.Errorf("Read at %d = %q, want %q", tc.rev, got, tc.want)
 		}
-		alice := rebac.Sub("user", "alice")
+		alice := rebac.Sub("person", "alice")
 		var want []string
 		for _, w := range tc.want {
-			if strings.HasSuffix(w, "@user:alice") {
+			if strings.HasSuffix(w, "@person:alice") {
 				want = append(want, w)
 			}
 		}
@@ -460,7 +459,7 @@ func changesErr(s rebac.TupleStore, after rebac.Revision) error {
 }
 
 func testUnavailableRevisions(t *testing.T, s rebac.TupleStore) {
-	rev := write(t, s, []string{"doc:a#viewer@user:alice"}, nil)
+	rev := write(t, s, []string{"doc:a#viewer@person:alice"}, nil)
 	for _, r := range []rebac.Revision{rev + 1, rev + 1000, 1<<63 - 1, 1 << 63} {
 		if err := readErr(s, r); !errors.Is(err, rebac.ErrFutureRevision) {
 			t.Errorf("Read at %d: %v, want ErrFutureRevision", r, err)
@@ -484,21 +483,21 @@ func changes(t *testing.T, s rebac.TupleStore, after rebac.Revision) []string {
 }
 
 func testChanges(t *testing.T, s rebac.TupleStore) {
-	r1 := write(t, s, []string{"doc:a#viewer@user:bob", "doc:a#viewer@user:alice", "doc:b#owner@user:alice"}, nil)
+	r1 := write(t, s, []string{"doc:a#viewer@person:bob", "doc:a#viewer@person:alice", "doc:b#owner@person:alice"}, nil)
 	r2 := write(t, s,
-		[]string{"doc:a#viewer@user:alice", "doc:a#viewer@user:carol", "doc:a#viewer@user:dave"},
-		[]string{"doc:a#viewer@user:bob", "doc:b#owner@user:alice", "doc:a#viewer@user:dave", "doc:a#viewer@user:missing"})
-	rNoop := write(t, s, []string{"doc:a#viewer@user:alice"}, []string{"doc:a#viewer@user:missing"})
-	r4 := write(t, s, nil, []string{"doc:a#viewer@user:carol"})
+		[]string{"doc:a#viewer@person:alice", "doc:a#viewer@person:carol", "doc:a#viewer@person:dave"},
+		[]string{"doc:a#viewer@person:bob", "doc:b#owner@person:alice", "doc:a#viewer@person:dave", "doc:a#viewer@person:missing"})
+	rNoop := write(t, s, []string{"doc:a#viewer@person:alice"}, []string{"doc:a#viewer@person:missing"})
+	r4 := write(t, s, nil, []string{"doc:a#viewer@person:carol"})
 	all := []string{
-		fmt.Sprintf("%d write doc:a#viewer@user:alice", r1),
-		fmt.Sprintf("%d write doc:a#viewer@user:bob", r1),
-		fmt.Sprintf("%d write doc:b#owner@user:alice", r1),
-		fmt.Sprintf("%d delete doc:a#viewer@user:bob", r2),
-		fmt.Sprintf("%d delete doc:b#owner@user:alice", r2),
-		fmt.Sprintf("%d write doc:a#viewer@user:carol", r2),
-		fmt.Sprintf("%d write doc:a#viewer@user:dave", r2),
-		fmt.Sprintf("%d delete doc:a#viewer@user:carol", r4),
+		fmt.Sprintf("%d write doc:a#viewer@person:alice", r1),
+		fmt.Sprintf("%d write doc:a#viewer@person:bob", r1),
+		fmt.Sprintf("%d write doc:b#owner@person:alice", r1),
+		fmt.Sprintf("%d delete doc:a#viewer@person:bob", r2),
+		fmt.Sprintf("%d delete doc:b#owner@person:alice", r2),
+		fmt.Sprintf("%d write doc:a#viewer@person:carol", r2),
+		fmt.Sprintf("%d write doc:a#viewer@person:dave", r2),
+		fmt.Sprintf("%d delete doc:a#viewer@person:carol", r4),
 	}
 	for _, tc := range []struct {
 		after rebac.Revision
@@ -528,9 +527,9 @@ func testPrune(t *testing.T, s rebac.TupleStore) {
 		t.Skip("store does not implement Prune")
 	}
 	ctx := context.Background()
-	r1 := write(t, s, []string{"doc:a#viewer@user:alice", "doc:a#viewer@user:bob"}, nil)
-	r2 := write(t, s, []string{"doc:a#viewer@user:carol"}, []string{"doc:a#viewer@user:alice"})
-	r3 := write(t, s, nil, []string{"doc:a#viewer@user:bob"})
+	r1 := write(t, s, []string{"doc:a#viewer@person:alice", "doc:a#viewer@person:bob"}, nil)
+	r2 := write(t, s, []string{"doc:a#viewer@person:carol"}, []string{"doc:a#viewer@person:alice"})
+	r3 := write(t, s, nil, []string{"doc:a#viewer@person:bob"})
 	if err := p.Prune(ctx, r3+1); !errors.Is(err, rebac.ErrFutureRevision) {
 		t.Errorf("Prune after the latest revision: %v, want ErrFutureRevision", err)
 	}
@@ -544,37 +543,37 @@ func testPrune(t *testing.T, s rebac.TupleStore) {
 		t.Errorf("Changes after %d after Prune: %v, want ErrRevisionExpired", r1, err)
 	}
 	f := objRel("doc", "a", "viewer")
-	if got, want := readAt(t, s, r2, f), []string{"doc:a#viewer@user:bob", "doc:a#viewer@user:carol"}; !slices.Equal(got, want) {
+	if got, want := readAt(t, s, r2, f), []string{"doc:a#viewer@person:bob", "doc:a#viewer@person:carol"}; !slices.Equal(got, want) {
 		t.Errorf("Read at %d after Prune = %q, want %q", r2, got, want)
 	}
-	if got, want := changes(t, s, r2), []string{fmt.Sprintf("%d delete doc:a#viewer@user:bob", r3)}; !slices.Equal(got, want) {
+	if got, want := changes(t, s, r2), []string{fmt.Sprintf("%d delete doc:a#viewer@person:bob", r3)}; !slices.Equal(got, want) {
 		t.Errorf("Changes(%d) after Prune = %q, want %q", r2, got, want)
 	}
 	// Pruning an older revision again is a no-op.
 	if err := p.Prune(ctx, r1); err != nil {
 		t.Errorf("Prune(%d) after Prune(%d): %v", r1, r2, err)
 	}
-	if got := readAt(t, s, r3, f); !slices.Equal(got, []string{"doc:a#viewer@user:carol"}) {
+	if got := readAt(t, s, r3, f); !slices.Equal(got, []string{"doc:a#viewer@person:carol"}) {
 		t.Errorf("Read at %d = %q", r3, got)
 	}
 }
 
 func testCaveats(t *testing.T, s rebac.TupleStore) {
-	plain := "doc:a#viewer@user:alice"
-	office := `doc:a#viewer@user:alice[office:{"ip":"10.0.0.1"}]`
-	home := `doc:a#viewer@user:alice[office:{"ip":"192.168.0.1"}]`
-	bare := "doc:a#viewer@user:alice[office]"
+	plain := "doc:a#viewer@person:alice"
+	office := `doc:a#viewer@person:alice[office:{"ip":"10.0.0.1"}]`
+	home := `doc:a#viewer@person:alice[office:{"ip":"192.168.0.1"}]`
+	bare := "doc:a#viewer@person:alice[office]"
 	f := objRel("doc", "a", "viewer")
 
-	r1 := write(t, s, []string{office, `doc:a#viewer@user:bob[office:{"cidrs":["10.0.0.0/8","::1/128"],"note":"a#b@c]"}]`}, nil)
-	want(t, s, f, office, `doc:a#viewer@user:bob[office:{"cidrs":["10.0.0.0/8","::1/128"],"note":"a#b@c]"}]`)
+	r1 := write(t, s, []string{office, `doc:a#viewer@person:bob[office:{"cidrs":["10.0.0.0/8","::1/128"],"note":"a#b@c]"}]`}, nil)
+	want(t, s, f, office, `doc:a#viewer@person:bob[office:{"cidrs":["10.0.0.0/8","::1/128"],"note":"a#b@c]"}]`)
 	// The same caveat again changes nothing; another one replaces it.
 	rSame := write(t, s, []string{office}, nil)
 	r2 := write(t, s, []string{home}, nil)
 	r3 := write(t, s, []string{bare}, nil)
 	r4 := write(t, s, []string{plain}, nil)
 	for rev, w := range map[rebac.Revision]string{r1: office, rSame: office, r2: home, r3: bare, r4: plain} {
-		alice := rebac.Sub("user", "alice")
+		alice := rebac.Sub("person", "alice")
 		if got := readAt(t, s, rev, rebac.Filter{Subject: &alice}); !slices.Equal(got, []string{w}) {
 			t.Errorf("Read at %d = %q, want %q", rev, got, w)
 		}
@@ -582,7 +581,7 @@ func testCaveats(t *testing.T, s rebac.TupleStore) {
 	// A delete names the tuple without its caveat.
 	r5 := write(t, s, nil, []string{plain})
 	r6 := write(t, s, []string{home}, nil)
-	r7 := write(t, s, nil, []string{"doc:a#viewer@user:alice"})
+	r7 := write(t, s, nil, []string{"doc:a#viewer@person:alice"})
 	wantChanges := []string{
 		fmt.Sprintf("%d delete %s", r2, office), fmt.Sprintf("%d write %s", r2, home),
 		fmt.Sprintf("%d delete %s", r3, home), fmt.Sprintf("%d write %s", r3, bare),
