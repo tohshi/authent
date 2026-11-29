@@ -74,6 +74,13 @@ func metadataTransport(t *http.Transport) *http.Transport {
 	t.DialTLS = nil //nolint:staticcheck // Clear the legacy TLS dial hook to require public-IP dialing.
 	t.DialTLSContext = nil
 	t.DialContext = dialPublicMetadata
+	t.TLSNextProto = nil
+	if t.TLSClientConfig != nil {
+		t.TLSClientConfig = t.TLSClientConfig.Clone()
+		// The metadata origin must authenticate as the requested hostname.
+		t.TLSClientConfig.InsecureSkipVerify = false
+		t.TLSClientConfig.ServerName = ""
+	}
 	t.MaxResponseHeaderBytes = metadataBodyMax
 	t.MaxIdleConns = 16
 	t.IdleConnTimeout = time.Minute

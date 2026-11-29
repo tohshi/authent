@@ -2,7 +2,9 @@ package authent
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -41,5 +43,20 @@ func TestMetadataFreshness(t *testing.T) {
 		if got := metadataFreshness(h, time.Now()); got != tc.want {
 			t.Errorf("Cache-Control %q, Age %q: got %v, want %v", tc.control, tc.age, got, tc.want)
 		}
+	}
+}
+
+func TestMetadataTransportChecksTheDialedAddress(t *testing.T) {
+	var served atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		served.Store(true)
+	}))
+	defer server.Close()
+	metadata := newMetadataClients(server.Client())
+	// Exercise the guarded transport directly so the URL parser's literal
+	// IP check cannot mask a regression in connection-time validation.
+	_, _, err := metadata.fetch(t.Context(), server.URL+"/client.json")
+	if CodeOf(err) != CodeInvalidClient || served.Load() {
+		t.Fatalf("private connection reached the HTTP server, or returned an unexpected error: served=%t, err=%v", served.Load(), err)
 	}
 }
