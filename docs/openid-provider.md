@@ -86,3 +86,5 @@ same-origin POST to end its browser session.
 - [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
 - [RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
 - [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)
+
+For public OAuth clients and resource audiences, see [MCP authorization](mcp.md).

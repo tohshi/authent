@@ -54,6 +54,13 @@ const (
 	OpCompleteSocial     Op = "complete_social"
 	OpCheckPermission    Op = "check_permission"
 	OpDeleteUser         Op = "delete_user"
+	OpAuthorize          Op = "authorize"
+	OpOAuthConsent       Op = "oauth_consent"
+	OpOAuthToken         Op = "oauth_token"
+	OpOAuthIntrospect    Op = "oauth_introspect"
+	OpOAuthRevoke        Op = "oauth_revoke"
+	OpUserInfo           Op = "userinfo"
+	OpEndSession         Op = "end_session"
 )
 
 // Outcome is how a flow ended.

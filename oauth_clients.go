@@ -6,8 +6,10 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tohshi/authent/internal/core"
@@ -15,9 +17,11 @@ import (
 	"github.com/tohshi/authent/store"
 )
 
-// OAuthClient describes a registered confidential client of the tenant.
-// A secret or public JWKS is required. Scopes defaults to ["openid"].
+// OAuthClient describes a registered OAuth client of the tenant.
+// Confidential clients use a secret or public JWKS. Scopes defaults to ["openid"].
 type OAuthClient struct {
+	// Public enables PKCE without client authentication.
+	Public                 bool
 	ID                     string
 	RedirectURIs           []string
 	PostLogoutRedirectURIs []string
@@ -28,8 +32,11 @@ type OAuthClient struct {
 
 type registeredClient struct {
 	OAuthClient
-	SecretHash []byte `json:",omitempty"`
-	Revision   string
+	SecretHash   []byte `json:",omitempty"`
+	Revision     string
+	Metadata     bool
+	AllowRefresh bool
+	DisplayName  string
 }
 
 type OAuthClients struct{ t *Tenant }
@@ -37,7 +44,7 @@ type OAuthClients struct{ t *Tenant }
 // Clients returns the tenant's OAuth client manager.
 func (t *Tenant) Clients() *OAuthClients { return &OAuthClients{t} }
 
-// Set registers or replaces a confidential OAuth client. Replacing a
+// Set registers or replaces an OAuth client. Replacing a
 // registration invalidates grants and consents from that registration.
 func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
 	if !validClient(c) {
@@ -54,7 +61,7 @@ func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
 		return err
 	}
 	c.Scopes = oauthScopes(c.Scopes)
-	reg := registeredClient{OAuthClient: c, Revision: revision}
+	reg := registeredClient{OAuthClient: c, Revision: revision, AllowRefresh: true}
 	if c.Secret != "" {
 		sum := sha256.Sum256([]byte(c.Secret))
 		reg.SecretHash = sum[:]
@@ -66,7 +73,7 @@ func validClient(c OAuthClient) bool {
 	if !visibleOAuth(c.ID, 128) || strings.Contains(c.ID, "://") || len(c.RedirectURIs) == 0 || len(c.RedirectURIs) > 32 || len(c.PostLogoutRedirectURIs) > 32 || len(c.Scopes) > 64 {
 		return false
 	}
-	if (c.Secret == "") == (len(c.JWKS) == 0) || c.Secret != "" && (len(c.Secret) < 32 || !visibleOAuth(c.Secret, 1024)) {
+	if c.Public && (c.Secret != "" || len(c.JWKS) != 0) || !c.Public && (c.Secret == "") == (len(c.JWKS) == 0) || c.Secret != "" && (len(c.Secret) < 32 || !visibleOAuth(c.Secret, 1024)) {
 		return false
 	}
 	if len(c.JWKS) != 0 {
@@ -83,7 +90,7 @@ func validClient(c OAuthClient) bool {
 		}
 	}
 	for _, scope := range c.Scopes {
-		if !visibleOAuth(scope, 128) || strings.ContainsAny(scope, "\\\"") {
+		if !validOAuthScope(scope) {
 			return false
 		}
 	}
@@ -105,7 +112,10 @@ func (m *OAuthClients) Delete(ctx context.Context, id string) error {
 
 func (t *Tenant) oauthClient(ctx context.Context, id string) (registeredClient, error) {
 	var c registeredClient
-	if !visibleOAuth(id, 128) {
+	if t.settings.ClientMetadataDocuments && validMetadataURL(id) {
+		return t.a.metadataClients.client(ctx, id)
+	}
+	if !visibleOAuth(id, 128) || strings.Contains(id, "://") {
 		return c, oauthError(CodeInvalidClient)
 	}
 	r, err := t.a.core.OAuth(ctx, t.id, "client", pendingHash(id))
@@ -127,6 +137,9 @@ func (t *Tenant) authenticateOAuthClient(ctx context.Context, a OAuthClientAuth,
 	c, err := t.oauthClient(ctx, a.ID)
 	if err != nil {
 		return c, err
+	}
+	if c.Public && a.Secret == "" && a.Assertion == "" && endpoint != "/introspect" {
+		return c, nil
 	}
 	if len(c.SecretHash) != 0 && a.Assertion == "" {
 		got := sha256.Sum256([]byte(a.Secret))
@@ -164,13 +177,10 @@ func (t *Tenant) verifyClientAssertion(ctx context.Context, c registeredClient, 
 	}
 	key := pendingHash("op-assertion\x00" + pendingHash(c.ID) + claims.ID)
 	err = t.a.pending.PutPending(ctx, t.id, key, store.Pending{Kind: "op-assertion", ExpiresAt: claims.ExpiresAt.Time})
-	if err != nil {
-		if _, lookupErr := t.a.pending.PeekPending(ctx, t.id, key); lookupErr == nil {
-			return false, nil
-		}
-		return false, err
+	if errors.Is(err, store.ErrConflict) {
+		return false, nil
 	}
-	return true, nil
+	return err == nil, err
 }
 
 func oauthScopes(in []string) []string {
@@ -202,4 +212,31 @@ func visibleOAuth(s string, maxLen int) bool {
 
 func (t *Tenant) oauthEndpoint(path string) string {
 	return strings.TrimSuffix(t.settings.Issuer, "/") + path
+}
+
+func validOAuthScope(s string) bool {
+	return visibleOAuth(s, 128) && !strings.ContainsRune(s, 92) && !strings.ContainsRune(s, 34)
+}
+
+func (c registeredClient) redirectURI(raw string) (string, bool) {
+	if i := slices.Index(c.RedirectURIs, raw); i >= 0 {
+		return c.RedirectURIs[i], true
+	}
+	if !c.Public || !validOAuthRedirect(raw) {
+		return "", false
+	}
+	u, _ := url.Parse(raw)
+	host := u.Hostname()
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if u.Scheme != "http" || host != "127.0.0.1" && host != "::1" || err != nil || port == 0 || strconv.FormatUint(port, 10) != u.Port() {
+		return "", false
+	}
+	for _, registered := range c.RedirectURIs {
+		r, _ := url.Parse(registered)
+		if r.Scheme == u.Scheme && r.Hostname() == host && r.EscapedPath() == u.EscapedPath() && r.RawQuery == u.RawQuery && r.ForceQuery == u.ForceQuery {
+			r.Host = net.JoinHostPort(r.Hostname(), strconv.FormatUint(port, 10))
+			return r.String(), true
+		}
+	}
+	return "", false
 }

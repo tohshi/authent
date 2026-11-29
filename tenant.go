@@ -44,6 +44,10 @@ type TenantSettings struct {
 	// Use absolute paths on the issuer origin, or URLs on that origin.
 	LoginURL   string
 	ConsentURL string
+	// ClientMetadataDocuments enables public clients identified by HTTPS metadata URLs.
+	ClientMetadataDocuments bool
+	// OAuthResources lists the resource indicators this tenant issues tokens for.
+	OAuthResources []OAuthResource
 	// Origins are the web origins of the tenant's application, such as
 	// "https://acme.example.com". Passkeys work only on these origins, and
 	// only if Config.Passkey is set. An Android app is listed as
@@ -108,6 +112,7 @@ func (t *Tenant) ID() string { return t.id }
 func (t *Tenant) Settings() TenantSettings {
 	s := t.settings
 	s.Origins = slices.Clone(s.Origins)
+	s.OAuthResources, _ = normalizeResources(s.OAuthResources)
 	s.Providers = slices.Clone(s.Providers)
 	for i := range s.Providers {
 		s.Providers[i].Scopes = slices.Clone(s.Providers[i].Scopes)
@@ -338,6 +343,9 @@ func normalizeSettings(s TenantSettings) (TenantSettings, error) {
 			return s, errors.New("invalid OpenID interaction page URL")
 		}
 	}
+	if s.OAuthResources, err = normalizeResources(s.OAuthResources); err != nil {
+		return s, err
+	}
 	if s.Session.IdleTimeout < 0 || s.Session.AbsoluteTimeout < 0 {
 		return s, errors.New("negative session timeout")
 	}
@@ -426,15 +434,17 @@ func isLoopback(host string) bool {
 // storedSettings are the settings kept in core.Tenant.Settings. The ID,
 // domain and state have columns of their own.
 type storedSettings struct {
-	Name            string           `json:"name,omitempty"`
-	Issuer          string           `json:"issuer,omitempty"`
-	LoginURL        string           `json:"login_url,omitempty"`
-	ConsentURL      string           `json:"consent_url,omitempty"`
-	Origins         []string         `json:"origins,omitempty"`
-	RPID            string           `json:"rp_id,omitempty"`
-	IdleTimeout     time.Duration    `json:"idle_timeout,omitempty"`
-	AbsoluteTimeout time.Duration    `json:"absolute_timeout,omitempty"`
-	Providers       []storedProvider `json:"providers,omitempty"`
+	Name                    string           `json:"name,omitempty"`
+	Issuer                  string           `json:"issuer,omitempty"`
+	LoginURL                string           `json:"login_url,omitempty"`
+	ConsentURL              string           `json:"consent_url,omitempty"`
+	ClientMetadataDocuments bool             `json:"client_metadata_documents,omitempty"`
+	OAuthResources          []OAuthResource  `json:"oauth_resources,omitempty"`
+	Origins                 []string         `json:"origins,omitempty"`
+	RPID                    string           `json:"rp_id,omitempty"`
+	IdleTimeout             time.Duration    `json:"idle_timeout,omitempty"`
+	AbsoluteTimeout         time.Duration    `json:"absolute_timeout,omitempty"`
+	Providers               []storedProvider `json:"providers,omitempty"`
 }
 
 // storedProvider is a Provider with its client secret sealed.
@@ -463,6 +473,7 @@ func clientSecretAAD(tenant string, p storedProvider) []byte {
 func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
 	st := storedSettings{
 		Name: s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, Origins: s.Origins, RPID: s.RPID,
+		ClientMetadataDocuments: s.ClientMetadataDocuments, OAuthResources: s.OAuthResources,
 		IdleTimeout: s.Session.IdleTimeout, AbsoluteTimeout: s.Session.AbsoluteTimeout,
 	}
 	for _, p := range s.Providers {
@@ -495,6 +506,7 @@ func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 	}
 	s := TenantSettings{
 		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, Origins: st.Origins, RPID: st.RPID,
+		ClientMetadataDocuments: st.ClientMetadataDocuments, OAuthResources: st.OAuthResources,
 		Session:  SessionPolicy{IdleTimeout: st.IdleTimeout, AbsoluteTimeout: st.AbsoluteTimeout},
 		Disabled: c.Disabled,
 	}

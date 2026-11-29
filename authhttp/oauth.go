@@ -27,6 +27,8 @@ func (h *Handler) registerOpenID() {
 	h.mux.HandleFunc("POST /end-session", h.endSession)
 	h.mux.HandleFunc("GET /jwks", h.jwks)
 	h.mux.HandleFunc("GET /.well-known/openid-configuration", h.openIDConfiguration)
+	h.mux.HandleFunc("GET /.well-known/oauth-authorization-server", h.authorizationServerMetadata)
+	h.mux.HandleFunc("OPTIONS /token", h.oauthTokenOptions)
 }
 
 func oauthJSON(w http.ResponseWriter, status int, body any) {
@@ -195,7 +197,15 @@ func oauthAuthenticatedForm(w http.ResponseWriter, r *http.Request) (url.Values,
 	return v, client, err
 }
 
+func (h *Handler) oauthTokenOptions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "POST")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) oauthToken(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	v, client, err := oauthAuthenticatedForm(w, r)
 	if err != nil {
 		oauthFail(w, err)
@@ -204,7 +214,7 @@ func (h *Handler) oauthToken(w http.ResponseWriter, r *http.Request) {
 	out, err := h.tenant(r).Token(r.Context(), authent.OAuthTokenRequest{
 		Client: client, GrantType: v.Get("grant_type"), Code: v.Get("code"),
 		RedirectURI: v.Get("redirect_uri"), CodeVerifier: v.Get("code_verifier"),
-		RefreshToken: v.Get("refresh_token"), Scope: v.Get("scope"),
+		RefreshToken: v.Get("refresh_token"), Scope: v.Get("scope"), Resource: v.Get("resource"),
 	})
 	if err != nil {
 		oauthFail(w, err)
@@ -318,5 +328,40 @@ func (h *Handler) openIDConfiguration(w http.ResponseWriter, r *http.Request) {
 		oauthFail(w, err)
 		return
 	}
+	oauthJSON(w, http.StatusOK, out)
+}
+
+// AuthorizationServerMetadata returns a handler to mount at the absolute
+// path of Tenant.AuthorizationServerMetadataURL for path-based issuers.
+// The normal authhttp mount serves metadata for a root issuer.
+func (h *Handler) AuthorizationServerMetadata() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		r, err := h.prepare(r)
+		if err != nil {
+			oauthFail(w, err)
+			return
+		}
+		h.authorizationServerMetadata(w, r)
+	})
+}
+
+func (h *Handler) authorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
+	t := h.tenant(r)
+	u, _ := url.Parse(t.AuthorizationServerMetadataURL())
+	if r.URL.EscapedPath() != u.EscapedPath() {
+		http.NotFound(w, r)
+		return
+	}
+	out, err := t.AuthorizationServerMetadata()
+	if err != nil {
+		oauthFail(w, err)
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	oauthJSON(w, http.StatusOK, out)
 }

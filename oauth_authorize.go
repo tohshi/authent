@@ -45,12 +45,24 @@ func (t *Tenant) openID() error {
 }
 
 // OAuthRedirect is a validated redirect to an application screen or client.
-type OAuthRedirect struct{ URL string }
+type OAuthRedirect struct {
+	URL  string
+	code Code
+}
+
+func (o *observation) oauthRedirect(ctx context.Context, r *OAuthRedirect, subject string, err error) {
+	if r != nil && r.code != "" {
+		err = oauthError(r.code)
+	}
+	_ = o.done(ctx, subject, err)
+}
 
 type authorizationRequest struct {
 	ClientID, Revision, RedirectURI, State, Nonce, Challenge, Audience string
+	ClientName                                                         string
 	Scopes, Prompt, ACR                                                []string
 	MaxAge                                                             *int64
+	Resource, Metadata                                                 bool
 }
 
 type authorizationInteraction struct {
@@ -63,9 +75,10 @@ type authorizationInteraction struct {
 
 // ConsentRequest is the client and permissions to show on a consent page.
 type ConsentRequest struct {
-	ClientID string   `json:"client_id"`
-	Audience string   `json:"audience"`
-	Scopes   []string `json:"scopes"`
+	ClientName string   `json:"client_name,omitempty"`
+	ClientID   string   `json:"client_id"`
+	Audience   string   `json:"audience"`
+	Scopes     []string `json:"scopes"`
 }
 
 func validInteractionPage(issuer, raw string) bool {
@@ -97,7 +110,11 @@ func (t *Tenant) authorizationSession(ctx context.Context, token string) (*Sessi
 
 // Authorize validates an authorization code request and begins login or
 // consent when needed. Invalid clients and redirect URIs never redirect.
-func (t *Tenant) Authorize(ctx context.Context, token string, v url.Values) (*OAuthRedirect, error) {
+func (t *Tenant) Authorize(ctx context.Context, token string, v url.Values) (out *OAuthRedirect, err error) {
+	o := t.observe(OpAuthorize)
+	var subject string
+	defer func() { o.oauthRedirect(ctx, out, subject, err) }()
+
 	if err := t.openID(); err != nil {
 		return nil, err
 	}
@@ -110,15 +127,18 @@ func (t *Tenant) Authorize(ctx context.Context, token string, v url.Values) (*OA
 	if err != nil {
 		return nil, err
 	}
-	index := slices.Index(c.RedirectURIs, v.Get("redirect_uri"))
-	if index < 0 {
+	redirectURI, ok := c.redirectURI(v.Get("redirect_uri"))
+	if !ok {
 		return nil, oauthError(CodeInvalidRequest)
 	}
-	req := authorizationRequest{ClientID: c.ID, Revision: c.Revision, RedirectURI: c.RedirectURIs[index], Audience: c.ID}
+	req := authorizationRequest{ClientID: c.ID, Revision: c.Revision, RedirectURI: redirectURI, Audience: c.ID, Metadata: c.Metadata, ClientName: c.DisplayName}
 	if state := v.Get("state"); visibleOAuth(state, 1024) && len(v["state"]) == 1 {
 		req.State = state
 	}
-	if failure := req.parse(v, c); failure != "" {
+	if failure := req.parse(v); failure != "" {
+		return t.authorizationResponse(req, "error", failure), nil
+	}
+	if failure := t.authorizeScopes(&req, c, v.Get("scope"), v["resource"]); failure != "" {
 		return t.authorizationResponse(req, "error", failure), nil
 	}
 	s, err := t.authorizationSession(ctx, token)
@@ -135,10 +155,11 @@ func (t *Tenant) Authorize(ctx context.Context, token string, v url.Values) (*OA
 		}
 		return t.startInteraction(ctx, req, "login", "", sid, t.settings.LoginURL)
 	}
+	subject = s.Subject
 	return t.afterAuthorizationLogin(ctx, req, s)
 }
 
-func (r *authorizationRequest) parse(v url.Values, c registeredClient) string {
+func (r *authorizationRequest) parse(v url.Values) string {
 	for _, key := range []string{"response_type", "response_mode", "scope", "state", "nonce", "code_challenge", "code_challenge_method", "prompt", "max_age", "acr_values", "request", "request_uri"} {
 		if len(v[key]) > 1 {
 			return "invalid_request"
@@ -155,16 +176,6 @@ func (r *authorizationRequest) parse(v url.Values, c registeredClient) string {
 	if err != nil || len(r.Challenge) != 43 || len(b) != sha256.Size || v.Get("code_challenge_method") != "S256" ||
 		v.Has("nonce") && !visibleOAuth(r.Nonce, 1024) || v.Has("state") && r.State == "" {
 		return "invalid_request"
-	}
-	scope := v.Get("scope")
-	if len(scope) > 2048 || !slices.Contains(strings.Split(scope, " "), "openid") {
-		return "invalid_scope"
-	}
-	r.Scopes = oauthScopes(strings.Split(scope, " "))
-	for _, s := range r.Scopes {
-		if !slices.Contains(c.Scopes, s) {
-			return "invalid_scope"
-		}
 	}
 	if len(v.Get("prompt")) > 64 || len(v.Get("acr_values")) > 512 {
 		return "invalid_request"
@@ -204,7 +215,11 @@ func (t *Tenant) authorizationResponse(r authorizationRequest, key, value string
 		q.Set("state", r.State)
 	}
 	u.RawQuery = q.Encode()
-	return &OAuthRedirect{u.String()}
+	out := &OAuthRedirect{URL: u.String()}
+	if key == "error" {
+		out.code = Code(value)
+	}
+	return out
 }
 
 func (t *Tenant) startInteraction(ctx context.Context, r authorizationRequest, step, subject, sid, page string) (*OAuthRedirect, error) {
@@ -223,7 +238,7 @@ func (t *Tenant) startInteraction(ctx context.Context, r authorizationRequest, s
 	q := u.Query()
 	q.Set("interaction", id)
 	u.RawQuery = q.Encode()
-	return &OAuthRedirect{u.String()}, nil
+	return &OAuthRedirect{URL: u.String()}, nil
 }
 
 func (t *Tenant) readInteraction(ctx context.Context, id, step string) (authorizationInteraction, error) {
@@ -252,7 +267,7 @@ func (t *Tenant) readInteraction(ctx context.Context, id, step string) (authoriz
 	if err != nil {
 		return in, err
 	}
-	if c.Revision != in.Request.Revision {
+	if c.Revision != in.Request.Revision || t.validateOAuthScopes(&in.Request, c, "") != "" {
 		return in, invalid
 	}
 	return in, nil
@@ -277,7 +292,11 @@ func (t *Tenant) AuthorizationReturnTo(ctx context.Context, id string, result *R
 
 // ResumeAuthorization consumes a login interaction using a newly
 // authenticated session and continues with consent or the client.
-func (t *Tenant) ResumeAuthorization(ctx context.Context, id, token string) (*OAuthRedirect, error) {
+func (t *Tenant) ResumeAuthorization(ctx context.Context, id, token string) (out *OAuthRedirect, err error) {
+	o := t.observe(OpAuthorize)
+	var subject string
+	defer func() { o.oauthRedirect(ctx, out, subject, err) }()
+
 	if err := t.openID(); err != nil {
 		return nil, err
 	}
@@ -298,6 +317,7 @@ func (t *Tenant) ResumeAuthorization(ctx context.Context, id, token string) (*OA
 	if len(in.Request.ACR) > 0 && !slices.Contains(in.Request.ACR, s.ACR) {
 		return t.authorizationResponse(in.Request, "error", "unmet_authentication_requirements"), nil
 	}
+	subject = s.Subject
 	return t.afterAuthorizationLogin(ctx, in.Request, s)
 }
 
@@ -307,7 +327,7 @@ func (t *Tenant) afterAuthorizationLogin(ctx context.Context, r authorizationReq
 	if err != nil && !errors.Is(err, core.ErrNotFound) {
 		return nil, err
 	}
-	if errors.Is(err, core.ErrNotFound) || slices.Contains(r.Prompt, "consent") {
+	if r.Metadata || errors.Is(err, core.ErrNotFound) || slices.Contains(r.Prompt, "consent") {
 		if slices.Contains(r.Prompt, "none") || t.settings.ConsentURL == "" {
 			return t.authorizationResponse(r, "error", "consent_required"), nil
 		}
@@ -326,7 +346,7 @@ func (t *Tenant) AuthorizationConsent(ctx context.Context, id, token string) (*C
 	if err != nil {
 		return nil, err
 	}
-	return &ConsentRequest{ClientID: in.Request.ClientID, Audience: in.Request.Audience, Scopes: in.Request.Scopes}, nil
+	return &ConsentRequest{ClientID: in.Request.ClientID, ClientName: in.Request.ClientName, Audience: in.Request.Audience, Scopes: in.Request.Scopes}, nil
 }
 
 func (t *Tenant) consentInteraction(ctx context.Context, id, token string) (authorizationInteraction, *Session, error) {
@@ -345,7 +365,11 @@ func (t *Tenant) consentInteraction(ctx context.Context, id, token string) (auth
 }
 
 // CompleteConsent consumes the interaction and redirects to the client.
-func (t *Tenant) CompleteConsent(ctx context.Context, id, token string, approve bool) (*OAuthRedirect, error) {
+func (t *Tenant) CompleteConsent(ctx context.Context, id, token string, approve bool) (out *OAuthRedirect, err error) {
+	o := t.observe(OpOAuthConsent)
+	var subject string
+	defer func() { o.oauthRedirect(ctx, out, subject, err) }()
+
 	in, s, err := t.consentInteraction(ctx, id, token)
 	if err != nil {
 		return nil, err
@@ -357,9 +381,12 @@ func (t *Tenant) CompleteConsent(ctx context.Context, id, token string, approve 
 	if !approve {
 		return t.authorizationResponse(r, "error", "access_denied"), nil
 	}
-	record := core.OAuthRecord{Kind: "consent", Key: r.consentKey(s.Subject), Subject: s.Subject, Data: []byte("true")}
-	if err := t.a.core.WriteOAuth(ctx, t.id, record); err != nil && !errors.Is(err, core.ErrOAuthChanged) {
-		return nil, err
+	subject = s.Subject
+	if !r.Metadata {
+		record := core.OAuthRecord{Kind: "consent", Key: r.consentKey(s.Subject), Subject: s.Subject, Data: []byte("true")}
+		if err := t.a.core.WriteOAuth(ctx, t.id, record); err != nil && !errors.Is(err, core.ErrOAuthChanged) {
+			return nil, err
+		}
 	}
 	return t.issueCode(ctx, r, s)
 }
