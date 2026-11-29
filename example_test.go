@@ -55,3 +55,42 @@ func ExampleNormalizeEmail() {
 	// bob@xn--bcher-kva.example
 	// invalid_email
 }
+
+// Keep two tenants in one store. The same email address is a different
+// user in each, and a session of one tenant is unknown in the other.
+func ExampleAuth_CreateTenant() {
+	a, err := authent.New(authent.Config{
+		Store:    authent.NewMemoryStore(),
+		Password: &authent.PasswordPolicy{},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, id := range []string{"acme", "globex"} {
+		if _, err := a.CreateTenant(ctx, id, authent.TenantSettings{Domain: id + ".example.com"}); err != nil {
+			log.Fatal(err)
+		}
+	}
+
+	// Per request, find the tenant, for example by the host.
+	acme, err := a.TenantByDomain(ctx, "acme.example.com")
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := acme.SignUp(ctx, authent.SignUp{Email: "alice@example.com", Password: "correct horse battery staple"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	globex, err := a.Tenant(ctx, "globex")
+	if err != nil {
+		log.Fatal(err)
+	}
+	_, err = globex.Session(ctx, res.Session.Token)
+	fmt.Println(authent.CodeOf(err))
+	_, err = a.Tenant(ctx, "initech")
+	fmt.Println(authent.CodeOf(err))
+	// Output:
+	// invalid_session
+	// tenant_not_found
+}

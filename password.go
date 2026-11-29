@@ -50,6 +50,9 @@ func (t *Tenant) SignUp(ctx context.Context, in SignUp) (*Result, error) {
 
 func (t *Tenant) signUp(ctx context.Context, in SignUp) (*Result, string, error) {
 	a := t.a
+	if err := t.usable(); err != nil {
+		return nil, "", err
+	}
 	if a.hasher == nil {
 		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
@@ -139,6 +142,9 @@ func (a *Auth) coreHooks() core.Hooks {
 // current one after a successful sign-in.
 func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	o := t.observe(OpSignIn)
+	if err := t.usable(); err != nil {
+		return nil, o.done(ctx, "", err)
+	}
 	var (
 		res     *Result
 		subject string

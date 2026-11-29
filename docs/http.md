@@ -2,9 +2,15 @@
 
 [← authent README](../README.md)
 
-`authhttp` serves the flows of authent over `net/http`.
+`authhttp` serves the flows of authent over `net/http`. A request is for
+the tenant whose `TenantSettings.Domain` is its host, so a single-tenant
+application sets the domain of the default tenant:
 
 ```go
+a, err := authent.New(authent.Config{
+	...
+	Tenant: &authent.TenantSettings{Domain: "example.com"}, // "localhost" in development
+})
 h := authhttp.New(a, authhttp.Options{})
 mux.Handle("/auth/", http.StripPrefix("/auth", h))
 mux.Handle("/app/", h.Require(app))   // or h.Optional(app)
@@ -52,10 +58,12 @@ Signing in while the request carries a session ends that session.
 | `Codec` | `JSON{}` | How bodies are decoded and encoded |
 | `ErrorMapper` | `DefaultErrorMapper` | How errors become responses; wrap it to log server errors |
 | `Limiter` | nil | Called before POST bodies are decoded; return false for 429, or an error for 500. Use shared atomic counters across server processes. |
+| `TenantResolver` | `Host(a)` | Which tenant a request is for; see [tenants](#tenants) |
 | `CrossOrigin` | `http.NewCrossOriginProtection()` | Cross-origin checks for cookie carriers |
 
 - `Cookie` sets a `__Host-` cookie that is `Secure`, `HttpOnly`,
-  host-only, for the path `/` and `SameSite=Lax`. Chrome and Firefox treat
+  host-only, for the path `/` and `SameSite=Lax`, named after the tenant
+  (see [tenants](#tenants)). Chrome and Firefox treat
   `http://localhost` as secure, so it works there in development; other
   browsers may need HTTPS. A request with several such cookies is
   rejected.
@@ -64,6 +72,36 @@ Signing in while the request carries a session ends that session.
   browsers.
 - `JSON` accepts only `application/json` bodies of up to 64 KiB, and
   rejects duplicate members.
+
+## Tenants
+
+By default, `authhttp.Host` finds the tenant whose
+`TenantSettings.Domain` is the request's host, without its port. The
+default tenant is found by the domain in `Config.Tenant`; without one, it
+serves no host. A host that no tenant has gets 404 `tenant_not_found`, so
+a request is never served by a tenant that nothing chose. To find tenants
+otherwise, set `Options.TenantResolver`:
+
+```go
+// By path: the tenant ID is a path value of the application's mux.
+h := authhttp.New(a, authhttp.Options{TenantResolver: authhttp.PathValue(a, "tenant")})
+mux.HandleFunc("/t/{tenant}/auth/", func(w http.ResponseWriter, r *http.Request) {
+	http.StripPrefix("/t/"+r.PathValue("tenant")+"/auth", h).ServeHTTP(w, r)
+})
+```
+
+Any `func(*http.Request) (*authent.Tenant, error)` can be a resolver. The
+Handler, `Require` and `Optional` resolve the tenant before anything else
+reads the request, and store it for `authhttp.TenantFrom`; a custom
+`Limiter` can use it to count per tenant. An unknown tenant is answered
+with 404 `tenant_not_found`, and a disabled one with 403
+`tenant_disabled`. Resolving reads the tenant from the store, once per
+request.
+
+The `Cookie` carrier names the cookie after the tenant ID, as in
+`__Host-authent_session.acme` or `__Host-authent_session.default`.
+Tenants on one host, as with `PathValue`, then keep separate sessions, and
+signing in to one does not sign the browser out of another.
 
 ## Cross-site requests
 

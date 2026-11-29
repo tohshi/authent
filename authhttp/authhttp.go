@@ -15,15 +15,21 @@
 // it is in the result as "token" and comes back in the Authorization
 // header. Errors are {"code": ...} with the authent.Code of the error.
 //
-// Mount the Handler under a prefix with http.StripPrefix:
+// By default, a request is for the tenant whose domain is its host. Mount
+// the Handler under a prefix with http.StripPrefix:
 //
+//	a, err := authent.New(authent.Config{
+//		...
+//		Tenant: &authent.TenantSettings{Domain: "example.com"},
+//	})
 //	h := authhttp.New(a, authhttp.Options{})
 //	mux.Handle("/auth/", http.StripPrefix("/auth", h))
 //	mux.Handle("/app/", h.Require(app))
 //
-// Every part that touches HTTP can be replaced through Options: how the
-// token travels (Carrier), how bodies are encoded (Codec), and how errors
-// become responses (ErrorMapper). With a cookie carrier, state-changing
+// Every part that touches HTTP can be replaced through Options: which
+// tenant a request is for (TenantResolver), how the token travels
+// (Carrier), how bodies are encoded (Codec), and how errors become
+// responses (ErrorMapper). With a cookie carrier, state-changing
 // requests are checked with http.CrossOriginProtection, which rejects
 // cross-origin requests from browsers.
 //
@@ -53,6 +59,11 @@ type Options struct {
 	// ErrorMapper turns errors into responses. The default is
 	// DefaultErrorMapper.
 	ErrorMapper ErrorMapper
+	// TenantResolver decides which tenant a request is for. The default
+	// is Host, so a single-tenant application sets the Domain of
+	// Config.Tenant; a request for another host fails with
+	// CodeTenantNotFound.
+	TenantResolver TenantResolver
 	// CrossOrigin checks requests that carry a cookie carrier's session.
 	// The default is a new http.CrossOriginProtection; set one to add
 	// trusted origins. It is not used with the Header carrier, whose
@@ -70,6 +81,7 @@ type Handler struct {
 	cross   *http.CrossOriginProtection
 	mux     *http.ServeMux
 	limiter Limiter
+	tenants TenantResolver
 }
 
 // Limiter is a caller supplied rate limit policy. It should use a shared,
@@ -82,7 +94,10 @@ type Limiter interface {
 
 // New returns a Handler for a.
 func New(a *authent.Auth, o Options) *Handler {
-	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter}
+	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter, tenants: o.TenantResolver}
+	if h.tenants == nil {
+		h.tenants = Host(a)
+	}
 	if h.carrier == nil {
 		h.carrier = Cookie{}
 	}
@@ -119,7 +134,8 @@ func New(a *authent.Auth, o Options) *Handler {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if err := h.checkOrigin(r); err != nil {
+	r, err := h.prepare(r)
+	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -137,6 +153,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
 }
 
+// prepare checks the origin of r and returns r with its tenant, for
+// TenantFrom.
+func (h *Handler) prepare(r *http.Request) (*http.Request, error) {
+	if err := h.checkOrigin(r); err != nil {
+		return r, err
+	}
+	t, err := h.tenants(r)
+	if err != nil {
+		return r, err
+	}
+	return r.WithContext(context.WithValue(r.Context(), tenantKey{}, t)), nil
+}
+
 func (h *Handler) checkOrigin(r *http.Request) error {
 	if h.cross == nil {
 		return nil
@@ -147,8 +176,11 @@ func (h *Handler) checkOrigin(r *http.Request) error {
 	return nil
 }
 
-// tenant returns the tenant of r.
-func (h *Handler) tenant(*http.Request) *authent.Tenant { return h.a.Default() }
+// tenant returns the tenant of r, which prepare resolved.
+func (h *Handler) tenant(r *http.Request) *authent.Tenant {
+	t, _ := TenantFrom(r.Context())
+	return t
+}
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, authent.ErrUnauthenticated) && authent.CodeOf(err) == authent.CodeInvalidSession {
@@ -319,11 +351,13 @@ func SessionFrom(ctx context.Context) (*authent.Session, bool) {
 }
 
 // Require returns middleware that lets a request through only with a valid
-// session, which next reads with SessionFrom. Other requests get the
-// response of the ErrorMapper, 401 by default.
+// session of the request's tenant, which next reads with SessionFrom and
+// TenantFrom. Other requests get the response of the ErrorMapper, 401 by
+// default.
 func (h *Handler) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := h.checkOrigin(r); err != nil {
+		r, err := h.prepare(r)
+		if err != nil {
 			h.fail(w, r, err)
 			return
 		}
@@ -340,12 +374,14 @@ func (h *Handler) Require(next http.Handler) http.Handler {
 }
 
 // Optional returns middleware that stores the session of a request, if it
-// has a valid one, for next to read with SessionFrom. A request without a
+// has a valid one, for next to read with SessionFrom. It stores the
+// request's tenant for TenantFrom in any case. A request without a
 // session, or with one that is no longer valid, goes through without it;
 // an invalid session cookie is cleared.
 func (h *Handler) Optional(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := h.checkOrigin(r); err != nil {
+		r, err := h.prepare(r)
+		if err != nil {
 			h.fail(w, r, err)
 			return
 		}

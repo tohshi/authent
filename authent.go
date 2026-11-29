@@ -21,9 +21,11 @@
 // to return to clients. They wrap one of the error kinds, such as
 // ErrUnauthenticated. Failures of the store wrap none of them.
 //
-// Each tenant has its own users and sessions; the same email address can
-// belong to different people in different tenants. This version has only
-// the default tenant.
+// Each tenant has its own users, sessions and settings; the same email
+// address can belong to different people in different tenants. A
+// single-tenant application uses the default tenant, configured with
+// Config.Tenant. Others create tenants with Auth.CreateTenant and get one
+// per request with Auth.Tenant or Auth.TenantByDomain.
 package authent
 
 import (
@@ -36,8 +38,6 @@ import (
 	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/password"
-	"github.com/tohshi/authent/internal/session"
-	"github.com/tohshi/authent/internal/webauthn"
 	"github.com/tohshi/authent/store"
 )
 
@@ -56,6 +56,7 @@ type Auth struct {
 	maxBytes  int
 	pending   store.PendingStore
 	totp      *TOTPPolicy
+	secrets   Secrets
 	mailer    Mailer
 	passkey   *PasskeyPolicy
 
@@ -74,6 +75,7 @@ func New(c Config) (*Auth, error) {
 		hooks:     c.Hooks,
 		mailer:    c.Mailer,
 		passkey:   c.Passkey,
+		secrets:   c.Secrets,
 		now:       c.now,
 	}
 	if a.ephemeral == nil {
@@ -87,16 +89,10 @@ func New(c Config) (*Auth, error) {
 		}
 	}
 	if c.TOTP != nil {
-		if configured, ok := c.Store.(interface{ ValidateTOTPConfig() error }); ok {
-			if err := configured.ValidateTOTPConfig(); err != nil {
-				return nil, err
-			}
+		if c.Secrets == nil {
+			return nil, errors.New("authent: TOTP requires Config.Secrets")
 		}
-		policy := *c.TOTP
-		if policy.Issuer == "" {
-			policy.Issuer = "authent"
-		}
-		a.totp = &policy
+		a.totp = c.TOTP
 	}
 	if a.now == nil {
 		a.now = time.Now
@@ -109,6 +105,10 @@ func New(c Config) (*Auth, error) {
 	settings := TenantSettings{}
 	if c.Tenant != nil {
 		settings = *c.Tenant
+	}
+	settings, err := normalizeSettings(settings)
+	if err != nil {
+		return nil, fmt.Errorf("authent: Config.Tenant: %w", err)
 	}
 	t, err := a.newTenant(DefaultTenantID, settings)
 	if err != nil {
@@ -179,52 +179,6 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 type noBreaches struct{}
 
 func (noBreaches) Breached(context.Context, string) (bool, error) { return false, nil }
-
-// Default returns the default tenant, whose ID is DefaultTenantID.
-func (a *Auth) Default() *Tenant { return a.def }
-
-// Tenant runs flows for one tenant. Every flow is a method of Tenant, so
-// that a request cannot act on the wrong tenant by passing the wrong ID.
-type Tenant struct {
-	a        *Auth
-	id       string
-	sessions *session.Manager
-	absolute time.Duration
-	rp       *webauthn.RelyingParty
-}
-
-func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
-	idle, absolute := s.Session.IdleTimeout, s.Session.AbsoluteTimeout
-	if idle == 0 {
-		idle = defaultIdleTimeout
-	}
-	if absolute == 0 {
-		absolute = defaultAbsoluteTimeout
-	}
-	if idle < 0 || absolute < 0 {
-		return nil, errors.New("authent: negative session timeout")
-	}
-	m, err := session.NewManager(session.Scoped(a.ephemeral, id),
-		session.WithIdleTimeout(idle),
-		session.WithAbsoluteTimeout(absolute),
-		session.WithClock(a.now),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("authent: %w", err)
-	}
-	t := &Tenant{a: a, id: id, sessions: m, absolute: absolute}
-	if a.passkey != nil {
-		rp, err := webauthn.New(webauthn.Config{RPID: a.passkey.RPID, RPName: a.passkey.RPName, Origins: a.passkey.Origins, UserVerification: webauthn.UserVerificationRequired, ResidentKey: webauthn.ResidentKeyRequired}, passkeyAdapter{t}, webauthn.WithClock(a.now))
-		if err != nil {
-			return nil, fmt.Errorf("authent: passkey: %w", err)
-		}
-		t.rp = rp
-	}
-	return t, nil
-}
-
-// ID returns the tenant's ID.
-func (t *Tenant) ID() string { return t.id }
 
 // Step is what a flow needs next.
 type Step string

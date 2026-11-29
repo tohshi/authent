@@ -20,12 +20,14 @@ type MemoryStore struct {
 	identities map[tenantKey]core.Identity // by ID
 	emails     map[tenantKey]string        // ID by email; "" while being created
 	passwords  map[tenantKey]string        // by ID
-	totp       map[tenantKey]totp.Credential
+	totp       map[tenantKey]core.TOTP
 	recovery   map[tenantKey]map[totp.RecoveryCodeHash]struct{}
 	sessions   map[string]*session.MemoryStore
 	pending    map[tenantKey]store.Pending
 	flowTokens map[string]flowToken
 	passkeys   map[tenantKey]webauthn.Credential
+	tenants    map[string]core.Tenant
+	domains    map[string]string // tenant ID by domain
 }
 
 type tenantKey struct{ tenant, key string }
@@ -36,12 +38,14 @@ func NewMemoryStore() *MemoryStore {
 		identities: map[tenantKey]core.Identity{},
 		emails:     map[tenantKey]string{},
 		passwords:  map[tenantKey]string{},
-		totp:       map[tenantKey]totp.Credential{},
+		totp:       map[tenantKey]core.TOTP{},
 		recovery:   map[tenantKey]map[totp.RecoveryCodeHash]struct{}{},
 		sessions:   map[string]*session.MemoryStore{},
 		pending:    map[tenantKey]store.Pending{},
 		flowTokens: map[string]flowToken{},
 		passkeys:   map[tenantKey]webauthn.Credential{},
+		tenants:    map[string]core.Tenant{},
+		domains:    map[string]string{},
 	}
 }
 

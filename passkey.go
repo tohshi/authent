@@ -79,6 +79,9 @@ func (t *Tenant) BeginPasskeyRegistration(ctx context.Context, sessionToken stri
 // FinishPasskeyRegistration verifies the browser response and stores the
 // credential for future sign-ins.
 func (t *Tenant) FinishPasskeyRegistration(ctx context.Context, pending string, response []byte) error {
+	if err := t.usable(); err != nil {
+		return err
+	}
 	if t.rp == nil {
 		return reject(ErrInvalidInput, CodeMethodDisabled)
 	}
@@ -137,6 +140,9 @@ type passkeyLoginState struct {
 }
 
 func (t *Tenant) PasskeyOptions(ctx context.Context, in PasskeyOptionsRequest) (*PasskeyOptions, error) {
+	if err := t.usable(); err != nil {
+		return nil, err
+	}
 	if t.rp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}

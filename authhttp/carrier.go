@@ -21,27 +21,36 @@ type Carrier interface {
 	Clear(w http.ResponseWriter, r *http.Request)
 }
 
-// DefaultCookieName is the name of the session cookie. The __Host- prefix
+// DefaultCookieName starts the name of the session cookie. The __Host- prefix
 // makes browsers accept it only if it is Secure, host-only and for the
 // path "/", so that no other host or path can set it.
 const DefaultCookieName = "__Host-authent_session"
 
 // Cookie carries the session token in a cookie that is Secure, HttpOnly,
-// host-only and for the path "/". Chrome and Firefox treat
-// http://localhost as secure, so it also works there in development.
+// host-only and for the path "/". Its name is Name, followed by a dot and
+// the tenant ID, as in "__Host-authent_session.default". Chrome and
+// Firefox treat http://localhost as secure, so it also works there in
+// development.
 type Cookie struct {
-	// Name is the cookie name. The default is DefaultCookieName.
+	// Name starts the cookie name. The default is DefaultCookieName.
 	Name string
 	// SameSite is the SameSite attribute. The default is Lax, which keeps
 	// users signed in when they follow a link from another site.
 	SameSite http.SameSite
 }
 
-func (c Cookie) name() string {
-	if c.Name == "" {
-		return DefaultCookieName
+// name returns the cookie name for the tenant of r. It ends with the
+// tenant ID, so that tenants on the same host, as with PathValue, keep
+// their sessions apart.
+func (c Cookie) name(r *http.Request) string {
+	name := c.Name
+	if name == "" {
+		name = DefaultCookieName
 	}
-	return c.Name
+	if t, ok := TenantFrom(r.Context()); ok {
+		name += "." + t.ID()
+	}
+	return name
 }
 
 var errDuplicateCookie = errors.New("authhttp: several session cookies")
@@ -49,7 +58,7 @@ var errDuplicateCookie = errors.New("authhttp: several session cookies")
 // Token rejects a request with several cookies of the name, which another
 // host or path could have planted.
 func (c Cookie) Token(r *http.Request) (string, error) {
-	cookies := r.CookiesNamed(c.name())
+	cookies := r.CookiesNamed(c.name(r))
 	switch len(cookies) {
 	case 0:
 		return "", nil
@@ -64,21 +73,21 @@ func (c Cookie) Issue(w http.ResponseWriter, r *http.Request, s *authent.IssuedS
 	if maxAge < 1 {
 		maxAge = -1
 	}
-	http.SetCookie(w, c.cookie(s.Token, maxAge))
+	http.SetCookie(w, c.cookie(r, s.Token, maxAge))
 	return false
 }
 
 func (c Cookie) Clear(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, c.cookie("", -1))
+	http.SetCookie(w, c.cookie(r, "", -1))
 }
 
-func (c Cookie) cookie(value string, maxAge int) *http.Cookie {
+func (c Cookie) cookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	sameSite := c.SameSite
 	if sameSite == 0 || sameSite == http.SameSiteDefaultMode {
 		sameSite = http.SameSiteLaxMode
 	}
 	return &http.Cookie{ //nolint:gosec // G124: SameSite is Lax unless the caller sets another mode
-		Name:     c.name(),
+		Name:     c.name(r),
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,

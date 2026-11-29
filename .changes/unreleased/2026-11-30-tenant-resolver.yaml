@@ -1,0 +1,3 @@
+kind: Added
+body: '`authhttp` finds the tenant of a request by its host, with `authhttp.Host`, unless `authhttp.Options.TenantResolver` chooses otherwise, such as `authhttp.PathValue`; a host that no tenant has gets 404 `tenant_not_found`. A single-tenant application sets `Config.Tenant.Domain`. `authhttp.TenantFrom` returns the tenant of a request, and the session cookie is named after the tenant ID.'
+time: 2026-11-30T12:00:02.000000+09:00

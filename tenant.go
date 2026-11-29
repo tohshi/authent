@@ -1,0 +1,431 @@
+package authent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
+
+	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/internal/session"
+	"github.com/tohshi/authent/internal/webauthn"
+)
+
+// DefaultTenantID is the ID of the default tenant, the one Auth.Default
+// returns. Rows that belong to it, such as users, carry this tenant ID.
+const DefaultTenantID = "default"
+
+// TenantSettings are the settings of a tenant. The zero value is valid:
+// a tenant without origins has no passkeys, and one without a domain is
+// found by ID only.
+type TenantSettings struct {
+	// Name is the display name of the tenant. Passkey and authenticator
+	// apps show it to users; without it, they show the RP ID and
+	// "authent". It is at most 200 bytes of UTF-8 without
+	// control characters.
+	Name string
+	// Domain is the host name of the tenant, such as "acme.example.com".
+	// Auth.TenantByDomain, and so authhttp.Host, find the tenant by it.
+	// No two tenants have the same domain. An internationalized domain is
+	// stored as its A-labels ("xn--").
+	Domain string
+	// Issuer is the URL that identifies the tenant in the tokens it will
+	// issue as an OpenID Provider: https, or http on a loopback host, with
+	// no query or fragment. authent does not issue tokens yet.
+	Issuer string
+	// Origins are the web origins of the tenant's application, such as
+	// "https://acme.example.com". Passkeys work only on these origins, and
+	// only if Config.Passkey is set. An Android app is listed as
+	// "android:apk-key-hash:" followed by the base64url SHA-256
+	// fingerprint of its signing certificate.
+	Origins []string
+	// RPID is the relying party ID of passkeys, a domain that the host of
+	// every web origin equals or is a subdomain of. Passkeys are bound to
+	// it, so changing it makes registered passkeys unusable. The default
+	// is the host of the first web origin.
+	RPID string
+	// Session sets how long sessions last.
+	Session SessionPolicy
+	// Disabled stops the tenant: its flows fail with CodeTenantDisabled
+	// and its sessions are not accepted. Signing out and management still
+	// work.
+	Disabled bool
+}
+
+// SessionPolicy sets how long sessions last.
+type SessionPolicy struct {
+	// IdleTimeout is how long a session survives without activity. The
+	// default is 30 minutes.
+	IdleTimeout time.Duration
+	// AbsoluteTimeout is the longest a session lasts regardless of
+	// activity. The default is 24 hours.
+	AbsoluteTimeout time.Duration
+}
+
+const (
+	defaultIdleTimeout     = 30 * time.Minute
+	defaultAbsoluteTimeout = 24 * time.Hour
+)
+
+// Tenant runs flows for one tenant. Every flow is a method of Tenant, so
+// that a request cannot act on the wrong tenant by passing the wrong ID.
+//
+// A Tenant holds the settings it was loaded with. Get a Tenant for each
+// request, with Auth.Tenant or Auth.TenantByDomain, rather than keeping
+// one, so that changed settings take effect.
+type Tenant struct {
+	a        *Auth
+	id       string
+	settings TenantSettings
+	sessions *session.Manager
+	absolute time.Duration
+	rp       *webauthn.RelyingParty
+	// totpIssuer is shown in authenticator apps.
+	totpIssuer string
+}
+
+// ID returns the tenant's ID.
+func (t *Tenant) ID() string { return t.id }
+
+// Settings returns the settings the Tenant was loaded with, normalized.
+func (t *Tenant) Settings() TenantSettings {
+	s := t.settings
+	s.Origins = slices.Clone(s.Origins)
+	return s
+}
+
+// Default returns the default tenant, whose ID is DefaultTenantID. Its
+// settings are Config.Tenant; they are never stored.
+func (a *Auth) Default() *Tenant { return a.def }
+
+// Tenant returns the tenant with the given ID, which is DefaultTenantID
+// or the ID of a tenant from CreateTenant. An unknown ID fails with
+// CodeTenantNotFound. Other than for the default tenant, it reads the
+// settings from the Store.
+//
+// A disabled tenant is returned too, so that it can be managed; its
+// flows fail.
+func (a *Auth) Tenant(ctx context.Context, id string) (*Tenant, error) {
+	if id == DefaultTenantID {
+		return a.def, nil
+	}
+	if !validTenantID(id) {
+		return nil, reject(ErrNotFound, CodeTenantNotFound)
+	}
+	return a.loadTenant(a.core.Tenant(ctx, id))
+}
+
+// TenantByDomain returns the tenant whose TenantSettings.Domain is
+// domain, compared after the normalization that Domain gets. A domain
+// that no tenant has fails with CodeTenantNotFound.
+func (a *Auth) TenantByDomain(ctx context.Context, domain string) (*Tenant, error) {
+	d, err := normalizeDomain(domain)
+	if err != nil || d == "" {
+		return nil, reject(ErrNotFound, CodeTenantNotFound)
+	}
+	if d == a.def.settings.Domain {
+		return a.def, nil
+	}
+	return a.loadTenant(a.core.TenantByDomain(ctx, d))
+}
+
+func (a *Auth) loadTenant(c core.Tenant, err error) (*Tenant, error) {
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return nil, reject(ErrNotFound, CodeTenantNotFound)
+	case err != nil:
+		return nil, fmt.Errorf("authent: loading tenant: %w", err)
+	}
+	s, err := decodeSettings(c)
+	if err != nil {
+		return nil, fmt.Errorf("authent: settings of tenant %q: %w", c.ID, err)
+	}
+	return a.newTenant(c.ID, s)
+}
+
+// CreateTenant stores a new tenant and returns it.
+//
+// The ID is 1 to 64 lowercase ASCII letters, digits, hyphens and
+// underscores, and is never DefaultTenantID; otherwise CreateTenant fails
+// with CodeInvalidTenantID. It cannot be changed later, and it is kept
+// with every row of the tenant. A taken ID fails with CodeTenantExists,
+// and a taken domain with CodeDomainInUse. Invalid settings fail with
+// CodeInvalidTenantSettings.
+func (a *Auth) CreateTenant(ctx context.Context, id string, s TenantSettings) (*Tenant, error) {
+	if id == DefaultTenantID || !validTenantID(id) {
+		return nil, reject(ErrInvalidInput, CodeInvalidTenantID)
+	}
+	t, c, err := a.prepareTenant(id, s)
+	if err != nil {
+		return nil, err
+	}
+	switch err := a.core.CreateTenant(ctx, c); {
+	case errors.Is(err, core.ErrExists):
+		return nil, a.whichTaken(ctx, id)
+	case err != nil:
+		return nil, fmt.Errorf("authent: creating tenant: %w", err)
+	}
+	return t, nil
+}
+
+// UpdateSettings replaces the settings of the tenant and returns the
+// tenant with them; t keeps its old settings. A domain that another
+// tenant has fails with CodeDomainInUse, and invalid settings with
+// CodeInvalidTenantSettings. The settings of the default tenant are
+// Config.Tenant, so for it UpdateSettings fails with CodeDefaultTenant.
+//
+// Sessions of the tenant stay valid. To end them, disable the tenant.
+func (t *Tenant) UpdateSettings(ctx context.Context, s TenantSettings) (*Tenant, error) {
+	a := t.a
+	if t.id == DefaultTenantID {
+		return nil, reject(ErrInvalidInput, CodeDefaultTenant)
+	}
+	updated, c, err := a.prepareTenant(t.id, s)
+	if err != nil {
+		return nil, err
+	}
+	switch err := a.core.UpdateTenant(ctx, c); {
+	case errors.Is(err, core.ErrExists):
+		return nil, reject(ErrConflict, CodeDomainInUse)
+	case errors.Is(err, core.ErrNotFound):
+		return nil, reject(ErrNotFound, CodeTenantNotFound)
+	case err != nil:
+		return nil, fmt.Errorf("authent: updating tenant: %w", err)
+	}
+	return updated, nil
+}
+
+// prepareTenant checks s and returns the tenant to store and its handle.
+func (a *Auth) prepareTenant(id string, s TenantSettings) (*Tenant, core.Tenant, error) {
+	s, err := normalizeSettings(s)
+	if err != nil {
+		return nil, core.Tenant{}, &Error{Code: CodeInvalidTenantSettings, Kind: ErrInvalidInput, Err: err}
+	}
+	if s.Domain != "" && s.Domain == a.def.settings.Domain {
+		return nil, core.Tenant{}, reject(ErrConflict, CodeDomainInUse)
+	}
+	t, err := a.newTenant(id, s)
+	if err != nil {
+		return nil, core.Tenant{}, &Error{Code: CodeInvalidTenantSettings, Kind: ErrInvalidInput, Err: err}
+	}
+	c, err := encodeSettings(id, s)
+	if err != nil {
+		return nil, core.Tenant{}, err
+	}
+	return t, c, nil
+}
+
+// whichTaken tells a taken ID from a taken domain.
+func (a *Auth) whichTaken(ctx context.Context, id string) error {
+	switch _, err := a.core.Tenant(ctx, id); {
+	case err == nil:
+		return reject(ErrConflict, CodeTenantExists)
+	case errors.Is(err, core.ErrNotFound):
+		return reject(ErrConflict, CodeDomainInUse)
+	default:
+		return fmt.Errorf("authent: creating tenant: %w", err)
+	}
+}
+
+// usable rejects flows of a disabled tenant.
+func (t *Tenant) usable() error {
+	if t.settings.Disabled {
+		return reject(ErrForbidden, CodeTenantDisabled)
+	}
+	return nil
+}
+
+// newTenant returns the handle of a tenant with normalized settings s.
+func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
+	idle, absolute := s.Session.IdleTimeout, s.Session.AbsoluteTimeout
+	if idle == 0 {
+		idle = defaultIdleTimeout
+	}
+	if absolute == 0 {
+		absolute = defaultAbsoluteTimeout
+	}
+	m, err := session.NewManager(session.Scoped(a.ephemeral, id),
+		session.WithIdleTimeout(idle),
+		session.WithAbsoluteTimeout(absolute),
+		session.WithClock(a.now),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("authent: %w", err)
+	}
+	t := &Tenant{a: a, id: id, settings: s, sessions: m, absolute: absolute}
+	t.totpIssuer = s.Name
+	if t.totpIssuer == "" {
+		t.totpIssuer = "authent"
+	}
+	if a.passkey != nil && len(s.Origins) > 0 {
+		t.rp, err = newRelyingParty(s, passkeyAdapter{t}, a.now)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
+}
+
+func newRelyingParty(s TenantSettings, store webauthn.CredentialStore, now func() time.Time) (*webauthn.RelyingParty, error) {
+	rp, err := webauthn.New(webauthn.Config{
+		RPID: s.RPID, RPName: s.Name, Origins: s.Origins,
+		UserVerification: webauthn.UserVerificationRequired,
+		ResidentKey:      webauthn.ResidentKeyRequired,
+	}, store, webauthn.WithClock(now))
+	if err != nil {
+		return nil, fmt.Errorf("authent: passkey: %w", err)
+	}
+	return rp, nil
+}
+
+// validTenantID reports whether id can be the ID of a tenant.
+func validTenantID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizeSettings checks s and returns it in normal form.
+func normalizeSettings(s TenantSettings) (TenantSettings, error) {
+	if len(s.Name) > 200 || !utf8.ValidString(s.Name) || strings.ContainsFunc(s.Name, isControl) {
+		return s, errors.New("invalid name")
+	}
+	var err error
+	if s.Domain, err = normalizeDomain(s.Domain); err != nil {
+		return s, err
+	}
+	if s.Issuer != "" {
+		if err := checkIssuer(s.Issuer); err != nil {
+			return s, err
+		}
+	}
+	if s.Session.IdleTimeout < 0 || s.Session.AbsoluteTimeout < 0 {
+		return s, errors.New("negative session timeout")
+	}
+	s.Origins = slices.Clone(s.Origins)
+	if len(s.Origins) == 0 {
+		if s.RPID != "" {
+			return s, errors.New("RPID is set without origins")
+		}
+		s.Origins = nil
+		return s, nil
+	}
+	if s.RPID == "" {
+		for _, o := range s.Origins {
+			if u, err := url.Parse(o); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
+				s.RPID = u.Hostname()
+				break
+			}
+		}
+	}
+	// The relying party checks the origins against the RP ID.
+	if _, err := newRelyingParty(s, nopCredentials{}, time.Now); err != nil {
+		return s, err
+	}
+	return s, nil
+}
+
+func isControl(r rune) bool { return r < 0x20 || r == 0x7f || 0x80 <= r && r < 0xa0 }
+
+type nopCredentials struct{}
+
+func (nopCredentials) LookupCredential(context.Context, []byte) (webauthn.Credential, error) {
+	return webauthn.Credential{}, webauthn.ErrCredentialNotFound
+}
+
+func (nopCredentials) UpdateCredential(context.Context, webauthn.Credential) error { return nil }
+
+// normalizeDomain returns domain in lowercase A-labels, or "" for "".
+func normalizeDomain(domain string) (string, error) {
+	if domain == "" {
+		return "", nil
+	}
+	invalid := fmt.Errorf("invalid domain %q", domain)
+	if len(domain) > 4*253 {
+		return "", invalid
+	}
+	if !isASCII(domain) {
+		a, err := idna.Lookup.ToASCII(domain)
+		if err != nil {
+			return "", invalid
+		}
+		domain = a
+	}
+	domain = strings.ToLower(domain)
+	if len(domain) > 253 {
+		return "", invalid
+	}
+	for label := range strings.SplitSeq(domain, ".") {
+		if !isDomainLabel(label) {
+			return "", invalid
+		}
+	}
+	return domain, nil
+}
+
+func checkIssuer(issuer string) error {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(issuer, "#") {
+		return fmt.Errorf("invalid issuer %q", issuer)
+	}
+	switch {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && isLoopback(u.Hostname()):
+	default:
+		return fmt.Errorf("issuer %q is not https", issuer)
+	}
+	return nil
+}
+
+func isLoopback(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+// storedSettings are the settings kept in core.Tenant.Settings. The ID,
+// domain and state have columns of their own.
+type storedSettings struct {
+	Name            string        `json:"name,omitempty"`
+	Issuer          string        `json:"issuer,omitempty"`
+	Origins         []string      `json:"origins,omitempty"`
+	RPID            string        `json:"rp_id,omitempty"`
+	IdleTimeout     time.Duration `json:"idle_timeout,omitempty"`
+	AbsoluteTimeout time.Duration `json:"absolute_timeout,omitempty"`
+}
+
+func encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
+	raw, err := json.Marshal(storedSettings{
+		Name: s.Name, Issuer: s.Issuer, Origins: s.Origins, RPID: s.RPID,
+		IdleTimeout: s.Session.IdleTimeout, AbsoluteTimeout: s.Session.AbsoluteTimeout,
+	})
+	if err != nil {
+		return core.Tenant{}, fmt.Errorf("authent: encoding tenant settings: %w", err)
+	}
+	return core.Tenant{ID: id, Domain: s.Domain, Disabled: s.Disabled, Settings: raw}, nil
+}
+
+func decodeSettings(c core.Tenant) (TenantSettings, error) {
+	var st storedSettings
+	if err := json.Unmarshal(c.Settings, &st); err != nil {
+		return TenantSettings{}, err
+	}
+	s := TenantSettings{
+		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, Origins: st.Origins, RPID: st.RPID,
+		Session:  SessionPolicy{IdleTimeout: st.IdleTimeout, AbsoluteTimeout: st.AbsoluteTimeout},
+		Disabled: c.Disabled,
+	}
+	return normalizeSettings(s)
+}

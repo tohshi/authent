@@ -23,7 +23,11 @@ go get github.com/tohshi/authent
 ```go
 st, err := sqlstore.New(db, sqlstore.Config{Dialect: sqlstore.Postgres})
 // Add st.Schema() to your migrations, and call st.Check(ctx) at startup.
-a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{}})
+a, err := authent.New(authent.Config{
+	Store:    st,
+	Password: &authent.PasswordPolicy{},
+	Tenant:   &authent.TenantSettings{Domain: "example.com"}, // the host it serves
+})
 
 h := authhttp.New(a, authhttp.Options{})
 mux.Handle("/auth/", http.StripPrefix("/auth", h)) // POST /auth/sign-up, /auth/sign-in, ...
@@ -40,13 +44,16 @@ s, err := a.Default().Session(ctx, res.Session.Token)
 ## Guides
 
 - [Getting started](docs/getting-started.md): flows, errors and hooks
+- [Tenants](docs/tenants.md): tenants as data, settings, isolation and
+  secrets
 - [Storage](docs/storage.md): mapping your users table, schema,
   transactions, and adopting authent in an existing application
 - [Passwords](docs/passwords.md): policy, peppers, and importing hashes
 - [MFA](docs/mfa.md): TOTP enrollment, recovery codes, and sign-in continuation
 - [Passkeys](docs/passkeys.md): WebAuthn registration, sign-in, and step-up
 - [Email recovery](docs/email-recovery.md): verification and password reset
-- [HTTP](docs/http.md): endpoints, cookies and headers, cross-site requests
+- [HTTP](docs/http.md): endpoints, cookies and headers, tenant resolution,
+  cross-site requests
 - [Observability](docs/observability.md)
 - [ReBAC](docs/rebac.md): relationship-based authorization schemas
 
@@ -57,7 +64,7 @@ what is out of scope.
 
 | Package | Purpose |
 |---|---|
-| `authent` | `New`, `Config`, `Tenant` and its flows, errors and codes, `Observer` |
+| `authent` | `New`, `Config`, `Tenant` and its flows, tenant management, `Secrets`, errors and codes, `Observer` |
 | `authent/authhttp` | `net/http` endpoints and middleware |
 | `authent/sqlstore` | Storage in PostgreSQL, MySQL or SQLite through `database/sql` |
 | `authent/rebac` | Relationship-based authorization |

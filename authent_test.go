@@ -23,6 +23,8 @@ var cheap = &password.Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLeng
 
 const pw = "correct horse battery staple"
 
+var testSecrets, _ = AESGCM(Key{ID: "test", Bytes: make([]byte, 32)})
+
 type clock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -74,6 +76,7 @@ func newFixture(t *testing.T, edit func(*Config)) *fixture {
 	c := Config{
 		Store:    f.store,
 		Password: &PasswordPolicy{},
+		Secrets:  testSecrets,
 		Observer: f.obs,
 		argon2:   cheap,
 		now:      f.clock.now,

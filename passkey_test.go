@@ -9,7 +9,8 @@ import (
 
 func TestPasskeyOptionsAndSecondFactor(t *testing.T) {
 	f := newFixture(t, func(c *Config) {
-		c.Passkey = &PasskeyPolicy{RPID: "example.com", RPName: "Example", Origins: []string{"https://example.com"}}
+		c.Passkey = &PasskeyPolicy{}
+		c.Tenant = &TenantSettings{Name: "Example", Origins: []string{"https://example.com"}}
 	})
 	id, s := f.signUp(t, "alice@example.com")
 	reg, err := f.t.BeginPasskeyRegistration(ctx, s.Token)

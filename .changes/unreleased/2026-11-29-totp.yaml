@@ -1,3 +1,3 @@
 kind: Added
-body: 'TOTP enrollment and second-factor continuation with single-use recovery codes, encrypted SQL TOTP secrets, and short-lived pending challenges. Enrollment needs a session that authenticated in the last 10 minutes, with a second factor if the user has one.'
+body: 'TOTP enrollment and second-factor continuation with single-use recovery codes and short-lived pending challenges. TOTP keys are encrypted with `Config.Secrets` before they are stored. Enrollment needs a session that authenticated in the last 10 minutes, with a second factor if the user has one.'
 time: 2026-11-29T23:50:00.000000+09:00

@@ -40,6 +40,7 @@ func (s *Store) Check(ctx context.Context) error {
 	e := &CheckError{}
 	db := s.conn(ctx)
 	for _, t := range []struct{ name, cols string }{
+		{"tenants", "tenant_id, domain, disabled, settings, updated_at"},
 		{"passwords", "tenant_id, user_id, hash, updated_at"},
 		{"totp", "tenant_id, user_id, secret, last_counter"},
 		{"recovery_codes", "tenant_id, user_id, hash"},

@@ -24,12 +24,15 @@ func TestMain(m *testing.M) {
 
 const pw = "correct horse battery staple"
 
+// sessionCookie is the name of the default tenant's session cookie.
+const sessionCookie = authhttp.DefaultCookieName + ".default"
+
 func newAuth(t *testing.T, st authent.Store) *authent.Auth {
 	t.Helper()
 	if st == nil {
 		st = authent.NewMemoryStore()
 	}
-	a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{}})
+	a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{}, Tenant: &authent.TenantSettings{Domain: "app.example"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +125,7 @@ func TestCookieFlow(t *testing.T) {
 		t.Fatalf("cookies = %v", cookies)
 	}
 	ck := cookies[0]
-	if ck.Name != authhttp.DefaultCookieName || !ck.Secure || !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode ||
+	if ck.Name != sessionCookie || !ck.Secure || !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode ||
 		ck.Path != "/" || ck.Domain != "" || ck.MaxAge < 86000 || ck.MaxAge > 86400 {
 		t.Errorf("cookie = %+v", ck)
 	}
@@ -144,7 +147,7 @@ func TestCookieFlow(t *testing.T) {
 	if c.cookies[0].Value == old {
 		t.Error("sign-in kept the old session token")
 	}
-	stale := &client{t: t, h: h, cookies: []*http.Cookie{{Name: authhttp.DefaultCookieName, Value: old}}}
+	stale := &client{t: t, h: h, cookies: []*http.Cookie{{Name: sessionCookie, Value: old}}}
 	stale.do("GET", "/session", "").want(t, http.StatusUnauthorized, authent.CodeInvalidSession)
 	if len(stale.cookies) != 0 {
 		t.Error("an invalid session cookie was not cleared")
@@ -205,8 +208,8 @@ func TestErrors(t *testing.T) {
 		{"cross-site", "POST", "/sign-in", signUpBody("alice@example.com"), func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, 403, authent.CodeForbidden},
 		{"foreign origin", "POST", "/sign-up", signUpBody("eve@example.com"), func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, 403, authent.CodeForbidden},
 		{"two cookies", "GET", "/session", "", func(r *http.Request) {
-			r.AddCookie(&http.Cookie{Name: authhttp.DefaultCookieName, Value: "a"})
-			r.AddCookie(&http.Cookie{Name: authhttp.DefaultCookieName, Value: "b"})
+			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: "a"})
+			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: "b"})
 		}, 401, authent.CodeInvalidSession},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -281,12 +284,12 @@ func TestMiddleware(t *testing.T) {
 
 	// An invalid session is rejected by Require, ignored and cleared by
 	// Optional.
-	bad := &client{t: t, h: mux, cookies: []*http.Cookie{{Name: authhttp.DefaultCookieName, Value: "stale"}}}
+	bad := &client{t: t, h: mux, cookies: []*http.Cookie{{Name: sessionCookie, Value: "stale"}}}
 	seen = nil
 	if res := bad.do("GET", "/public", ""); res.Code != http.StatusTeapot || seen != nil || len(bad.cookies) != 0 {
 		t.Fatalf("/public with a stale cookie = %d, session %v, cookies %v", res.Code, seen, bad.cookies)
 	}
-	bad.cookies = []*http.Cookie{{Name: authhttp.DefaultCookieName, Value: "stale"}}
+	bad.cookies = []*http.Cookie{{Name: sessionCookie, Value: "stale"}}
 	bad.do("GET", "/private", "").want(t, http.StatusUnauthorized, authent.CodeInvalidSession)
 }
 

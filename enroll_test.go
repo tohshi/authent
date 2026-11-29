@@ -10,7 +10,8 @@ import (
 )
 
 func passkeyConfig(c *Config) {
-	c.Passkey = &PasskeyPolicy{RPID: "example.com", RPName: "Example", Origins: []string{"https://example.com"}}
+	c.Passkey = &PasskeyPolicy{}
+	c.Tenant = &TenantSettings{Name: "Example", Origins: []string{"https://example.com"}}
 }
 
 // registerPasskey registers a new authenticator with the session token,

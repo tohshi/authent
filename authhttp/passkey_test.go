@@ -13,7 +13,7 @@ import (
 )
 
 func TestPasskeyChallengeRoutes(t *testing.T) {
-	a, err := authent.New(authent.Config{Store: authent.NewMemoryStore(), Passkey: &authent.PasskeyPolicy{RPID: "example.com", RPName: "Example", Origins: []string{"https://example.com"}}})
+	a, err := authent.New(authent.Config{Store: authent.NewMemoryStore(), Passkey: &authent.PasskeyPolicy{}, Tenant: &authent.TenantSettings{Domain: "app.example", Origins: []string{"https://example.com"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,8 @@ func TestPasskeyRegistrationEndsSession(t *testing.T) {
 	a, err := authent.New(authent.Config{
 		Store:    authent.NewMemoryStore(),
 		Password: &authent.PasswordPolicy{},
-		Passkey:  &authent.PasskeyPolicy{RPID: "example.com", RPName: "Example", Origins: []string{"https://example.com"}},
+		Passkey:  &authent.PasskeyPolicy{},
+		Tenant:   &authent.TenantSettings{Domain: "app.example", Origins: []string{"https://example.com"}},
 	})
 	if err != nil {
 		t.Fatal(err)
