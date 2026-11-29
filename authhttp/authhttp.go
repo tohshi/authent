@@ -5,10 +5,12 @@
 //
 //	POST /sign-up   {"email", "password"}  -> 200 result
 //	POST /sign-in   {"email", "password"}  -> 200 result
+//	POST /continue   {"pending", "totp"}    -> 200 result
 //	POST /sign-out                         -> 204
 //	GET  /session                          -> 200 session
 //
-// A result is {"next": "done", "session": {"expires_at": ...}}. The
+// A completed result is {"next": "done", "session": {"expires_at": ...}}.
+// A result needing MFA carries "pending" and "factors" instead. The
 // session token travels in a cookie by default; with the Header carrier
 // it is in the result as "token" and comes back in the Authorization
 // header. Errors are {"code": ...} with the authent.Code of the error.
@@ -40,6 +42,9 @@ import (
 
 // Options configures a Handler. The zero value is safe.
 type Options struct {
+	// Limiter decides whether a request may enter an authentication flow.
+	// It is called before the request body is decoded. Nil permits all requests.
+	Limiter Limiter
 	// Carrier carries the session token. The default is Cookie{}.
 	Carrier Carrier
 	// Codec decodes request bodies and encodes responses. The default is
@@ -64,11 +69,20 @@ type Handler struct {
 	errs    ErrorMapper
 	cross   *http.CrossOriginProtection
 	mux     *http.ServeMux
+	limiter Limiter
+}
+
+// Limiter is a caller supplied rate limit policy. It should use a shared,
+// atomic counter when the application has more than one server process.
+// Returning false rejects the request with a 429 response. An error is a
+// server failure and is never treated as a rejected credential.
+type Limiter interface {
+	Allow(ctx context.Context, r *http.Request) (bool, error)
 }
 
 // New returns a Handler for a.
 func New(a *authent.Auth, o Options) *Handler {
-	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin}
+	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter}
 	if h.carrier == nil {
 		h.carrier = Cookie{}
 	}
@@ -86,6 +100,19 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux = http.NewServeMux()
 	h.mux.HandleFunc("POST /sign-up", h.signUp)
 	h.mux.HandleFunc("POST /sign-in", h.signIn)
+	h.mux.HandleFunc("POST /step-up", h.stepUp)
+	h.mux.HandleFunc("POST /continue", h.continueSignIn)
+	h.mux.HandleFunc("POST /totp/begin", h.beginTOTP)
+	h.mux.HandleFunc("POST /totp/confirm", h.confirmTOTP)
+	h.mux.HandleFunc("POST /password-reset/request", h.requestPasswordReset)
+	h.mux.HandleFunc("POST /password-reset/complete", h.resetPassword)
+	h.mux.HandleFunc("POST /email-verification/request", h.requestEmailVerification)
+	h.mux.HandleFunc("POST /email-verification/complete", h.verifyEmail)
+	h.mux.HandleFunc("POST /passkey/options", h.passkeyOptions)
+	h.mux.HandleFunc("POST /passkey/sign-in", h.passkeySignIn)
+	h.mux.HandleFunc("POST /passkey/register/begin", h.passkeyRegisterBegin)
+	h.mux.HandleFunc("POST /passkey/register/finish", h.passkeyRegisterFinish)
+	h.mux.HandleFunc("POST /passkey/step-up", h.passkeyStepUp)
 	h.mux.HandleFunc("POST /sign-out", h.signOut)
 	h.mux.HandleFunc("GET /session", h.session)
 	return h
@@ -95,6 +122,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := h.checkOrigin(r); err != nil {
 		h.fail(w, r, err)
 		return
+	}
+	if h.limiter != nil && r.Method == http.MethodPost {
+		allowed, err := h.limiter.Allow(r.Context(), r)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		if !allowed {
+			h.fail(w, r, &authent.Error{Code: authent.CodeRateLimited, Kind: authent.ErrRateLimited})
+			return
+		}
 	}
 	h.mux.ServeHTTP(w, r)
 }
@@ -151,9 +189,46 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	h.result(w, r, res, err)
 }
 
+func (h *Handler) stepUp(w http.ResponseWriter, r *http.Request) {
+	token, err := h.carrier.Token(r)
+	if err != nil {
+		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidSession, Kind: authent.ErrUnauthenticated, Err: err})
+		return
+	}
+	if token == "" {
+		h.fail(w, r, &authent.Error{Code: authent.CodeUnauthenticated, Kind: authent.ErrUnauthenticated})
+		return
+	}
+	var in struct {
+		Email        string `json:"email"`
+		Password     string `json:"password"`
+		TOTP         string `json:"totp"`
+		RecoveryCode string `json:"recovery_code"`
+	}
+	if !h.decode(w, r, &in) {
+		return
+	}
+	var credential authent.Credential
+	switch {
+	case in.Password != "" && in.TOTP == "" && in.RecoveryCode == "":
+		credential = authent.Password{Email: in.Email, Password: in.Password}
+	case in.TOTP != "" && in.Password == "" && in.RecoveryCode == "":
+		credential = authent.TOTPCode(in.TOTP)
+	case in.RecoveryCode != "" && in.Password == "" && in.TOTP == "":
+		credential = authent.RecoveryCode(in.RecoveryCode)
+	default:
+		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidRequest, Kind: authent.ErrInvalidInput})
+		return
+	}
+	res, err := h.tenant(r).StepUp(r.Context(), token, credential)
+	h.result(w, r, res, err)
+}
+
 type resultBody struct {
-	Next    authent.Step `json:"next"`
-	Session *issuedBody  `json:"session,omitempty"`
+	Next    authent.Step         `json:"next"`
+	Session *issuedBody          `json:"session,omitempty"`
+	Pending string               `json:"pending,omitempty"`
+	Factors []authent.FactorKind `json:"factors,omitempty"`
 }
 
 type issuedBody struct {
@@ -169,7 +244,7 @@ func (h *Handler) result(w http.ResponseWriter, r *http.Request, res *authent.Re
 		h.fail(w, r, err)
 		return
 	}
-	body := resultBody{Next: res.Next}
+	body := resultBody{Next: res.Next, Pending: res.Pending, Factors: res.Factors}
 	if res.Session != nil {
 		if old, err := h.carrier.Token(r); err == nil && old != "" {
 			// Best effort: the old session expires on its own.
@@ -202,6 +277,7 @@ type sessionBody struct {
 	Subject   string    `json:"subject"`
 	AuthTime  time.Time `json:"auth_time"`
 	AMR       []string  `json:"amr"`
+	ACR       string    `json:"acr"`
 	CreatedAt time.Time `json:"created_at"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
@@ -218,7 +294,7 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 	}
 	h.codec.Encode(w, r, http.StatusOK, sessionBody{
 		ID: s.ID, Tenant: s.Tenant, Subject: s.Subject, AuthTime: s.AuthTime,
-		AMR: s.AMR, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt,
+		AMR: s.AMR, ACR: s.ACR, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt,
 	})
 }
 

@@ -1,0 +1,279 @@
+package authent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/tohshi/authent/internal/authn"
+	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/internal/session"
+	"github.com/tohshi/authent/internal/webauthn"
+	"github.com/tohshi/authent/store"
+)
+
+type passkeyAdapter struct{ t *Tenant }
+
+func (a passkeyAdapter) LookupCredential(ctx context.Context, id []byte) (webauthn.Credential, error) {
+	c, err := a.t.a.core.Passkey(ctx, a.t.id, id)
+	if errors.Is(err, core.ErrNotFound) {
+		return c, webauthn.ErrCredentialNotFound
+	}
+	return c, err
+}
+func (a passkeyAdapter) UpdateCredential(ctx context.Context, c webauthn.Credential) error {
+	return a.t.a.core.UpdatePasskey(ctx, a.t.id, c)
+}
+
+// PasskeyRegistration gives the browser creation options and a pending ID.
+type PasskeyRegistration struct {
+	Pending string                   `json:"pending"`
+	Options webauthn.CreationOptions `json:"options"`
+}
+
+// BeginPasskeyRegistration starts enrollment for a signed-in user. The
+// session must have authenticated within the last 10 minutes, with a
+// second factor if the user has one; otherwise it fails with
+// CodeReauthenticationRequired.
+func (t *Tenant) BeginPasskeyRegistration(ctx context.Context, sessionToken string) (*PasskeyRegistration, error) {
+	if t.rp == nil {
+		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	s, err := t.recentSession(ctx, sessionToken)
+	if err != nil {
+		return nil, err
+	}
+	user, err := t.a.core.Identity(ctx, t.id, s.Subject)
+	if err != nil {
+		return nil, err
+	}
+	creds, err := t.a.core.ListPasskeys(ctx, t.id, s.Subject)
+	if err != nil {
+		return nil, err
+	}
+	var handle []byte
+	if len(creds) > 0 {
+		handle = creds[0].UserHandle
+	} else {
+		handle, err = webauthn.NewUserHandle()
+		if err != nil {
+			return nil, err
+		}
+	}
+	opts, ch, err := t.rp.BeginRegistration(webauthn.User{Subject: s.Subject, Handle: handle, Name: user.Email, DisplayName: user.Email}, creds)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(ch)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := t.newPending(ctx, "passkey_register", s.Subject, data)
+	if err != nil {
+		return nil, err
+	}
+	return &PasskeyRegistration{Pending: pending, Options: opts}, nil
+}
+
+// FinishPasskeyRegistration verifies the browser response and stores the
+// credential for future sign-ins.
+func (t *Tenant) FinishPasskeyRegistration(ctx context.Context, pending string, response []byte) error {
+	if t.rp == nil {
+		return reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	p, err := t.takePending(ctx, pending, "passkey_register")
+	if err != nil {
+		return err
+	}
+	var ch webauthn.Challenge
+	if err = json.Unmarshal(p.Data, &ch); err != nil {
+		return err
+	}
+	if ch.Subject != p.Subject {
+		return reject(ErrUnauthenticated, CodeInvalidPending)
+	}
+	reg, err := t.rp.FinishRegistration(ctx, ch, response)
+	switch {
+	case errors.Is(err, webauthn.ErrCredentialExists):
+		return reject(ErrConflict, CodeFactorAlreadyEnrolled)
+	case errors.Is(err, webauthn.ErrVerificationFailed):
+		return reject(ErrUnauthenticated, CodeInvalidCredentials)
+	case err != nil:
+		return err
+	}
+	switch err := t.a.core.SavePasskey(ctx, t.id, reg.Credential); {
+	case errors.Is(err, core.ErrExists):
+		// The credential is registered, or another registration of
+		// the user finished first with a different user handle.
+		return reject(ErrConflict, CodeFactorAlreadyEnrolled)
+	case errors.Is(err, core.ErrNotFound):
+		return reject(ErrUnauthenticated, CodeInvalidPending)
+	case err != nil:
+		return fmt.Errorf("authent: saving passkey: %w", err)
+	}
+	if err := t.sessions.RevokeAll(ctx, p.Subject); err != nil {
+		return fmt.Errorf("authent: revoking sessions after passkey enrollment: %w", err)
+	}
+	return nil
+}
+
+// PasskeyOptionsRequest starts a discoverable login when empty, a second
+// factor with Pending, or step-up with SessionToken.
+type PasskeyOptionsRequest struct {
+	Pending      string
+	SessionToken string
+}
+
+// PasskeyOptions carries request options and a single-use challenge ID.
+type PasskeyOptions struct {
+	Pending string                  `json:"pending"`
+	Options webauthn.RequestOptions `json:"options"`
+}
+type passkeyLoginState struct {
+	Challenge webauthn.Challenge
+	MFA       string
+	StepUp    bool
+}
+
+func (t *Tenant) PasskeyOptions(ctx context.Context, in PasskeyOptionsRequest) (*PasskeyOptions, error) {
+	if t.rp == nil {
+		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	var opts webauthn.RequestOptions
+	var ch webauthn.Challenge
+	var err error
+	switch {
+	case in.SessionToken != "":
+		if in.Pending != "" {
+			return nil, reject(ErrInvalidInput, CodeInvalidRequest)
+		}
+		s, e := t.Session(ctx, in.SessionToken)
+		if e != nil {
+			return nil, e
+		}
+		creds, e := t.a.core.ListPasskeys(ctx, t.id, s.Subject)
+		if e != nil {
+			return nil, e
+		}
+		if len(creds) == 0 {
+			return nil, reject(ErrInvalidInput, CodeMethodDisabled)
+		}
+		opts, ch, err = t.rp.BeginLogin(creds)
+	case in.Pending != "":
+		if len(in.Pending) != 43 {
+			return nil, reject(ErrUnauthenticated, CodeInvalidPending)
+		}
+		p, e := t.a.pending.PeekPending(ctx, t.id, pendingHash(in.Pending))
+		if errors.Is(e, store.ErrNotFound) {
+			return nil, reject(ErrUnauthenticated, CodeInvalidPending)
+		}
+		if e != nil {
+			return nil, e
+		}
+		if p.Kind != "mfa" || !p.ExpiresAt.After(t.a.now()) {
+			return nil, reject(ErrUnauthenticated, CodeInvalidPending)
+		}
+		creds, e := t.a.core.ListPasskeys(ctx, t.id, p.Subject)
+		if e != nil {
+			return nil, e
+		}
+		if len(creds) == 0 {
+			return nil, reject(ErrInvalidInput, CodeMethodDisabled)
+		}
+		opts, ch, err = t.rp.BeginLogin(creds)
+	default:
+		opts, ch, err = t.rp.BeginDiscoverableLogin()
+	}
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(passkeyLoginState{Challenge: ch, MFA: in.Pending, StepUp: in.SessionToken != ""})
+	if err != nil {
+		return nil, err
+	}
+	pending, err := t.newPending(ctx, "passkey_login", ch.Subject, raw)
+	if err != nil {
+		return nil, err
+	}
+	return &PasskeyOptions{Pending: pending, Options: opts}, nil
+}
+
+// PasskeyAssertion is the browser response to PasskeyOptions.
+type PasskeyAssertion struct {
+	Pending  string
+	Response []byte
+}
+
+func (PasskeyAssertion) credential() {}
+func (t *Tenant) signInPasskey(ctx context.Context, c PasskeyAssertion) (*Result, string, error) {
+	return t.finishPasskey(ctx, c, "", "")
+}
+func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expectedMFA, stepUpToken string) (*Result, string, error) {
+	if t.rp == nil {
+		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	p, err := t.takePending(ctx, c.Pending, "passkey_login")
+	if err != nil {
+		return nil, "", err
+	}
+	var state passkeyLoginState
+	if err = json.Unmarshal(p.Data, &state); err != nil {
+		return nil, "", err
+	}
+	if state.MFA != expectedMFA || state.StepUp != (stepUpToken != "") {
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidPending)
+	}
+	if stepUpToken != "" {
+		s, err := t.Session(ctx, stepUpToken)
+		if err != nil {
+			return nil, "", err
+		}
+		if s.Subject != state.Challenge.Subject {
+			return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
+		}
+	}
+	login, err := t.rp.FinishLogin(ctx, state.Challenge, c.Response)
+	if errors.Is(err, webauthn.ErrVerificationFailed) {
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	id, err := t.a.core.Identity(ctx, t.id, login.Principal.Subject)
+	if errors.Is(err, core.ErrNotFound) {
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if id.Disabled || t.a.mailer != nil && !id.EmailVerified {
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
+	}
+	if stepUpToken != "" {
+		newToken, s, err := t.sessions.StepUp(ctx, stepUpToken, login.Principal)
+		switch {
+		case errors.Is(err, session.ErrInvalidSession):
+			return nil, "", reject(ErrUnauthenticated, CodeInvalidSession)
+		case err != nil:
+			return nil, "", fmt.Errorf("authent: stepping up session: %w", err)
+		}
+		return &Result{Next: StepDone, Session: &IssuedSession{Token: newToken, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, id.ID, nil
+	}
+	principals := []authn.Principal{{Subject: id.ID, Method: authn.MethodWebAuthn, AuthTime: t.a.now()}}
+	if expectedMFA != "" {
+		mfa, err := t.takePending(ctx, expectedMFA, "mfa")
+		if err != nil {
+			return nil, "", err
+		}
+		if mfa.Subject != id.ID {
+			return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
+		}
+		principals = append([]authn.Principal{{Subject: id.ID, Method: authn.MethodPassword, AuthTime: t.a.now()}}, principals...)
+	}
+	token, s, err := t.sessions.CreateFactors(ctx, principals...)
+	if err != nil {
+		return nil, "", fmt.Errorf("authent: creating passkey session: %w", err)
+	}
+	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, id.ID, nil
+}

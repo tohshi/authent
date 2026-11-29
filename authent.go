@@ -37,6 +37,7 @@ import (
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/password"
 	"github.com/tohshi/authent/internal/session"
+	"github.com/tohshi/authent/internal/webauthn"
 	"github.com/tohshi/authent/store"
 )
 
@@ -53,6 +54,10 @@ type Auth struct {
 	policy    *password.Policy
 	dummyHash string
 	maxBytes  int
+	pending   store.PendingStore
+	totp      *TOTPPolicy
+	mailer    Mailer
+	passkey   *PasskeyPolicy
 
 	def *Tenant
 }
@@ -67,10 +72,31 @@ func New(c Config) (*Auth, error) {
 		ephemeral: c.Ephemeral,
 		observer:  c.Observer,
 		hooks:     c.Hooks,
+		mailer:    c.Mailer,
+		passkey:   c.Passkey,
 		now:       c.now,
 	}
 	if a.ephemeral == nil {
 		a.ephemeral = c.Store.Ephemeral()
+	}
+	if c.TOTP != nil || c.Passkey != nil {
+		var ok bool
+		a.pending, ok = a.ephemeral.(store.PendingStore)
+		if !ok {
+			return nil, errors.New("authent: MFA requires a PendingStore")
+		}
+	}
+	if c.TOTP != nil {
+		if configured, ok := c.Store.(interface{ ValidateTOTPConfig() error }); ok {
+			if err := configured.ValidateTOTPConfig(); err != nil {
+				return nil, err
+			}
+		}
+		policy := *c.TOTP
+		if policy.Issuer == "" {
+			policy.Issuer = "authent"
+		}
+		a.totp = &policy
 	}
 	if a.now == nil {
 		a.now = time.Now
@@ -164,6 +190,7 @@ type Tenant struct {
 	id       string
 	sessions *session.Manager
 	absolute time.Duration
+	rp       *webauthn.RelyingParty
 }
 
 func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
@@ -185,7 +212,15 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 	if err != nil {
 		return nil, fmt.Errorf("authent: %w", err)
 	}
-	return &Tenant{a: a, id: id, sessions: m, absolute: absolute}, nil
+	t := &Tenant{a: a, id: id, sessions: m, absolute: absolute}
+	if a.passkey != nil {
+		rp, err := webauthn.New(webauthn.Config{RPID: a.passkey.RPID, RPName: a.passkey.RPName, Origins: a.passkey.Origins, UserVerification: webauthn.UserVerificationRequired, ResidentKey: webauthn.ResidentKeyRequired}, passkeyAdapter{t}, webauthn.WithClock(a.now))
+		if err != nil {
+			return nil, fmt.Errorf("authent: passkey: %w", err)
+		}
+		t.rp = rp
+	}
+	return t, nil
 }
 
 // ID returns the tenant's ID.
@@ -196,7 +231,9 @@ type Step string
 
 const (
 	// StepDone means the flow is complete and Result.Session is set.
-	StepDone Step = "done"
+	StepDone         Step = "done"
+	StepSecondFactor Step = "second_factor"
+	StepVerifyEmail  Step = "verify_email"
 )
 
 // Result is the outcome of a flow that may sign a user in.
@@ -205,7 +242,18 @@ type Result struct {
 	Next Step
 	// Session is the new session when Next is StepDone.
 	Session *IssuedSession
+	Pending string
+	Factors []FactorKind
 }
+
+// FactorKind names an available second factor.
+type FactorKind string
+
+const (
+	FactorTOTP     FactorKind = "totp"
+	FactorRecovery FactorKind = "recovery_code"
+	FactorPasskey  FactorKind = "passkey"
+)
 
 // IssuedSession is a new session for the client.
 type IssuedSession struct {

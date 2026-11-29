@@ -43,6 +43,9 @@ s, err := a.Default().Session(ctx, res.Session.Token)
 - [Storage](docs/storage.md): mapping your users table, schema,
   transactions, and adopting authent in an existing application
 - [Passwords](docs/passwords.md): policy, peppers, and importing hashes
+- [MFA](docs/mfa.md): TOTP enrollment, recovery codes, and sign-in continuation
+- [Passkeys](docs/passkeys.md): WebAuthn registration, sign-in, and step-up
+- [Email recovery](docs/email-recovery.md): verification and password reset
 - [HTTP](docs/http.md): endpoints, cookies and headers, cross-site requests
 - [Observability](docs/observability.md)
 - [ReBAC](docs/rebac.md): relationship-based authorization schemas

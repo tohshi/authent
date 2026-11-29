@@ -14,9 +14,11 @@ your choice.
   The users table can be the application's own; the profile stays with the
   application.
 - **Its own tables**, named with a prefix (`authent_` by default):
-  `authent_passwords` for password hashes and `authent_sessions` for
-  sessions. Their columns are fixed and not meant to be joined by the
-  application.
+  `passwords`, `sessions`, `totp`, `recovery_codes`, `pending`,
+  `flow_tokens`, and `passkeys`. Their columns are fixed and not meant
+  to be joined by the application. Set `sqlstore.Config.CredentialKey`
+  to a stable 32-byte key before enrolling TOTP; it encrypts TOTP secrets
+  at rest.
 
 ## Mapping an existing users table
 
@@ -72,6 +74,9 @@ and emails that are not in normal form (see below).
 There are no migrations between versions of authent. When a release
 changes authent's tables, drop and recreate them; this signs every user
 out. Upgrades are announced in the release notes.
+
+Call `st.DeleteExpired(ctx)` periodically to remove expired sessions,
+pending authentication challenges, and reset or verification tokens.
 
 ## Transactions
 

@@ -16,8 +16,7 @@ type SignUp struct {
 	Password string
 }
 
-// Credential is something a user signs in with. Password is the only
-// Credential in this version.
+// Credential is a closed set of authentication proofs.
 type Credential interface {
 	credential()
 }
@@ -27,6 +26,16 @@ type Password struct {
 	Email    string
 	Password string
 }
+
+// TOTPCode is a code from an authenticator app.
+type TOTPCode string
+
+func (TOTPCode) credential() {}
+
+// RecoveryCode is a single-use fallback code.
+type RecoveryCode string
+
+func (RecoveryCode) credential() {}
 
 func (Password) credential() {}
 
@@ -59,6 +68,9 @@ func (t *Tenant) signUp(ctx context.Context, in SignUp) (*Result, string, error)
 	id, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email}, hash, a.coreHooks())
 	switch {
 	case errors.Is(err, core.ErrExists):
+		if a.mailer != nil {
+			return &Result{Next: StepVerifyEmail}, "", nil
+		}
 		return nil, "", reject(ErrConflict, CodeAccountExists)
 	case err != nil:
 		return nil, "", fmt.Errorf("authent: creating user: %w", err)
@@ -66,6 +78,12 @@ func (t *Tenant) signUp(ctx context.Context, in SignUp) (*Result, string, error)
 	// A reused ID must not inherit sessions of a deleted user.
 	if err := a.ephemeral.DeleteSessions(ctx, t.id, id.ID); err != nil {
 		return nil, "", fmt.Errorf("authent: clearing sessions of new user: %w", err)
+	}
+	if a.mailer != nil {
+		if err := t.sendFlowToken(ctx, id.ID, id.Email, "verify"); err != nil {
+			return nil, "", err
+		}
+		return &Result{Next: StepVerifyEmail}, id.ID, nil
 	}
 	res, err := t.issue(ctx, id.ID, authn.MethodPassword)
 	if err != nil {
@@ -129,6 +147,8 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	switch c := c.(type) {
 	case Password:
 		res, subject, o.code, err = t.signInPassword(ctx, c)
+	case PasskeyAssertion:
+		res, subject, err = t.signInPasskey(ctx, c)
 	default:
 		err = reject(ErrInvalidInput, CodeInvalidRequest)
 	}
@@ -138,18 +158,69 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 // signInPassword returns, besides the result, a more specific Code for
 // the Event than the error carries.
 func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, string, Code, error) {
+	subject, code, err := t.authenticatePassword(ctx, c)
+	if err != nil {
+		return nil, "", code, err
+	}
+	mfa, err := t.secondFactorResult(ctx, subject)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if mfa != nil {
+		return mfa, subject, code, nil
+	}
+	res, err := t.issue(ctx, subject, authn.MethodPassword)
+	return res, subject, code, err
+}
+
+func (t *Tenant) secondFactorResult(ctx context.Context, subject string) (*Result, error) {
+	var factors []FactorKind
+	_, lookupErr := t.a.core.TOTP(ctx, t.id, subject)
+	switch {
+	case lookupErr == nil:
+		if t.a.totp == nil {
+			return nil, errors.New("authent: TOTP is enrolled but not configured")
+		}
+		factors = append(factors, FactorTOTP, FactorRecovery)
+	case errors.Is(lookupErr, core.ErrNotFound):
+	default:
+		return nil, fmt.Errorf("authent: checking second factor: %w", lookupErr)
+	}
+	creds, err := t.a.core.ListPasskeys(ctx, t.id, subject)
+	if err != nil {
+		return nil, err
+	}
+	if len(creds) > 0 {
+		if t.rp == nil {
+			return nil, errors.New("authent: passkey is enrolled but not configured")
+		}
+		factors = append(factors, FactorPasskey)
+	}
+	if len(factors) > 0 {
+		pending, err := t.newPending(ctx, "mfa", subject, nil)
+		if err != nil {
+			return nil, err
+		}
+		return &Result{Next: StepSecondFactor, Pending: pending, Factors: factors}, nil
+	}
+	return nil, nil
+}
+
+// authenticatePassword checks a password without issuing a session. It is
+// shared by sign-in and step-up, so a failed step-up never creates a session.
+func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, Code, error) {
 	a := t.a
 	if a.hasher == nil {
-		return nil, "", "", reject(ErrInvalidInput, CodeMethodDisabled)
+		return "", "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	invalid := reject(ErrUnauthenticated, CodeInvalidCredentials)
 	if len(c.Password) > a.maxBytes {
 		// Longer than any password the policy allows.
-		return nil, "", "", invalid
+		return "", "", invalid
 	}
-	unknown := func() (*Result, string, Code, error) {
+	unknown := func() (string, Code, error) {
 		_ = a.hasher.Verify(c.Password, a.dummyHash)
-		return nil, "", CodeUnknownUser, invalid
+		return "", CodeUnknownUser, invalid
 	}
 	email, err := NormalizeEmail(c.Email)
 	if err != nil {
@@ -160,26 +231,25 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, strin
 	case errors.Is(err, core.ErrNotFound):
 		return unknown()
 	case err != nil:
-		return nil, "", "", fmt.Errorf("authent: looking up password: %w", err)
+		return "", "", fmt.Errorf("authent: looking up password: %w", err)
 	}
 	rehash, err := a.hasher.Upgrade(c.Password, hash)
 	switch {
 	case errors.Is(err, password.ErrMismatch):
-		return nil, "", "", invalid
+		return "", "", invalid
 	case err != nil:
-		return nil, "", "", fmt.Errorf("authent: stored password hash of user %q: %w", id.ID, err)
+		return "", "", fmt.Errorf("authent: stored password hash of user %q: %w", id.ID, err)
 	}
 	if id.Disabled {
-		return nil, "", CodeAccountDisabled, invalid
+		return "", CodeAccountDisabled, invalid
+	}
+	if a.mailer != nil && !id.EmailVerified {
+		return "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
 	if rehash != "" {
 		if _, err := a.core.ReplacePassword(ctx, t.id, id.ID, hash, rehash); err != nil {
-			return nil, "", "", fmt.Errorf("authent: upgrading password hash: %w", err)
+			return "", "", fmt.Errorf("authent: upgrading password hash: %w", err)
 		}
 	}
-	res, err := t.issue(ctx, id.ID, authn.MethodPassword)
-	if err != nil {
-		return nil, "", "", err
-	}
-	return res, id.ID, "", nil
+	return id.ID, "", nil
 }

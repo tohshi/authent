@@ -41,11 +41,12 @@ decides when to release.
 | Importing hashes from another system | ✅ | `Users.ImportPasswordHash`: Argon2id, bcrypt, Werkzeug scrypt, Django PBKDF2-SHA256, with bounded costs; replaced by Argon2id on the next sign-in |
 | Disabled users | ✅ | Mapped to a boolean or timestamp column; rejected at sign-in and on every session use |
 | Hooks for creating users | ✅ | `InsertUser` and `UserCreated` run in the creating transaction |
-| Sign-up that does not reveal existing accounts | ⬜ | Stage 2, with email verification; sign-up now fails with `account_exists` |
-| Password reset and email verification | ⬜ | Stage 2 |
-| TOTP, recovery codes and passkeys | ⬜ | Stage 2 |
-| Step-up authentication | ⬜ | Stage 2 |
-| Rate limiting | ⬜ | Stage 2 adds a `Limiter` hook to `authhttp` |
+| Sign-up that does not reveal existing accounts | ✅ | With `Mailer` configured, existing and new accounts both return `verify_email` |
+| Password reset and email verification | ✅ | Single-use, 30-minute tokens; password reset revokes sessions |
+| TOTP and recovery codes | ✅ | Enrollment confirmation, single-use codes, MFA continuation |
+| Passkeys | ✅ | WebAuthn registration, discoverable sign-in, and password second factor |
+| Step-up authentication | ✅ | Password, TOTP, recovery code, and passkey reauthentication rotate the session |
+| Rate limiting | ✅ | `authhttp.Options.Limiter` hook; application supplies its policy and counters |
 | Social login (generic OIDC, Google, GitHub) | ⬜ | Stage 4 |
 | Account lockout | ➖ | Lets an attacker lock users out; rate limiting covers guessing |
 

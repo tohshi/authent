@@ -41,6 +41,12 @@ const (
 	// CodeForbidden is a request refused without a more specific reason,
 	// such as a cross-origin request.
 	CodeForbidden Code = "forbidden"
+	// CodeRateLimited means the configured limiter refused a request.
+	CodeRateLimited Code = "rate_limited"
+	// CodeReauthenticationRequired is a request to enroll a factor from a
+	// session that did not authenticate recently enough. StepUp makes it
+	// recent.
+	CodeReauthenticationRequired Code = "reauthentication_required"
 	// CodeMethodDisabled is a request for an authentication method that
 	// is not configured, such as a password sign-in without
 	// Config.Password.
@@ -50,7 +56,15 @@ const (
 	CodeInvalidCredentials Code = "invalid_credentials"
 	// CodeInvalidSession is a session token that is malformed, unknown,
 	// expired, or whose user no longer exists or is disabled.
-	CodeInvalidSession Code = "invalid_session"
+	CodeInvalidSession      Code = "invalid_session"
+	CodeInvalidPending      Code = "invalid_pending"
+	CodeInvalidSecondFactor Code = "invalid_second_factor"
+	CodeInvalidFlowToken    Code = "invalid_flow_token"
+	CodeEmailNotVerified    Code = "email_not_verified"
+	// CodeFactorAlreadyEnrolled is an enrollment of a TOTP key while one
+	// is enrolled, or of a passkey that is already registered or that
+	// conflicts with one registered meanwhile.
+	CodeFactorAlreadyEnrolled Code = "factor_already_enrolled"
 
 	// CodeInvalidEmail is an email address that NormalizeEmail rejects.
 	CodeInvalidEmail Code = "invalid_email"

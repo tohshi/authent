@@ -1,0 +1,212 @@
+package authent
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type testMailer struct{ sent []Mail }
+
+func (m *testMailer) Send(_ context.Context, mail Mail) error {
+	m.sent = append(m.sent, mail)
+	return nil
+}
+
+func TestResetTokenExpiryAndConcurrentUse(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.VerifyEmail(ctx, m.sent[0].Token); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	expired := m.sent[1].Token
+	f.clock.advance(flowTokenTTL + time.Second)
+	if _, err := f.t.ResetPassword(ctx, expired, "another correct horse battery staple"); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("expired reset: %v", err)
+	}
+	if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	token := m.sent[2].Token
+	var wg sync.WaitGroup
+	results := make(chan error, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := f.t.ResetPassword(ctx, token, "another correct horse battery staple")
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+	success, rejected := 0, 0
+	for err := range results {
+		switch {
+		case err == nil:
+			success++
+		case errors.Is(err, ErrUnauthenticated):
+			rejected++
+		default:
+			t.Fatalf("reset error: %v", err)
+		}
+	}
+	if success != 1 || rejected != 1 {
+		t.Fatalf("success=%d rejected=%d", success, rejected)
+	}
+}
+func TestEmailVerificationAndPasswordReset(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	res, err := f.t.SignUp(ctx, SignUp{Email: "Alice@example.com", Password: pw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Next != StepVerifyEmail || res.Session != nil || len(m.sent) != 1 {
+		t.Fatalf("signup = %+v; mails = %d", res, len(m.sent))
+	}
+	res, err = f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw})
+	if err != nil || res.Next != StepVerifyEmail {
+		t.Fatalf("repeat signup = %+v, %v", res, err)
+	}
+	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw}); CodeOf(err) != CodeEmailNotVerified {
+		t.Fatalf("unverified sign in: %v", err)
+	}
+	if err := f.t.VerifyEmail(ctx, m.sent[0].Token); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.VerifyEmail(ctx, m.sent[0].Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("reused verify token: %v", err)
+	}
+	res, err = f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := res.Session.Token
+	if err := f.t.RequestPasswordReset(ctx, "missing@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.sent) != 1 {
+		t.Fatal("unknown account got mail")
+	}
+	if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	res, err = f.t.ResetPassword(ctx, m.sent[1].Token, "another correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Session == nil {
+		t.Fatal("missing session")
+	}
+	if _, err := f.t.Session(ctx, old); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("old session: %v", err)
+	}
+	if _, err := f.t.ResetPassword(ctx, m.sent[1].Token, "another correct horse battery staple"); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("reused reset token: %v", err)
+	}
+	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw}); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("old password: %v", err)
+	}
+}
+
+func TestResetPasswordChecksTokenBeforeHashing(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	guessed := strings.Repeat("A", 43)
+	// A password the policy rejects shows whether the token was checked
+	// first.
+	_, err := f.t.ResetPassword(ctx, guessed, "short")
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+}
+
+func TestResetPasswordRejectsTooManyBytes(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) {
+		c.Mailer = m
+		c.Password = &PasswordPolicy{MaxLength: 64}
+	})
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	token := m.sent[1].Token
+	// 64 Hangul syllables in NFD: 64 code points after normalization,
+	// which the policy accepts, but 576 bytes, which sign-in rejects.
+	long := strings.Repeat("각", 64)
+	_, err := f.t.ResetPassword(ctx, token, long)
+	wantReject(t, err, ErrInvalidInput, CodePasswordTooLong)
+	if _, err := f.t.ResetPassword(ctx, token, "another correct horse battery staple"); err != nil {
+		t.Fatalf("token unusable after a rejected password: %v", err)
+	}
+}
+
+func TestResetPasswordEndsOtherResetTokens(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.t.ResetPassword(ctx, m.sent[2].Token, "another correct horse battery staple"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.t.ResetPassword(ctx, m.sent[1].Token, "attacker correct horse battery")
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+	// The verification token is of another kind and still works.
+	if err := f.t.VerifyEmail(ctx, m.sent[0].Token); err != nil {
+		t.Fatalf("verification token after reset: %v", err)
+	}
+}
+
+func TestResetPasswordVerifiesEmail(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.t.ResetPassword(ctx, m.sent[1].Token, "another correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Next != StepDone || res.Session == nil {
+		t.Fatalf("reset of an unverified user = %+v", res)
+	}
+	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: "another correct horse battery staple"}); err != nil {
+		t.Fatalf("sign-in after reset: %v", err)
+	}
+}
+
+func TestVerifyEmailWithSecondToken(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.RequestEmailVerification(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	for _, mail := range m.sent {
+		if err := f.t.VerifyEmail(ctx, mail.Token); err != nil {
+			t.Fatalf("VerifyEmail: %v", err)
+		}
+	}
+}
