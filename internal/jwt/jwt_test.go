@@ -338,7 +338,7 @@ func TestRejections(t *testing.T) {
 		{"expired", rs(payloadWith(func(p map[string]any) { p["exp"] = testNow.Unix() })), ErrExpired},
 		{"missing exp", rs(payloadWith(func(p map[string]any) { delete(p, "exp") })), ErrMissingClaim},
 		{"exp as string", rs(payloadWith(func(p map[string]any) { p["exp"] = "4102444800" })), ErrMalformed},
-		{"exp case variant", rs(payloadWith(func(p map[string]any) { delete(p, "exp"); p["EXP"] = 4102444800 })), ErrMissingClaim},
+		{"exp case variant", rs(payloadWith(func(p map[string]any) { delete(p, "exp"); p["EXP"] = int64(4102444800) })), ErrMissingClaim},
 		{"duplicate exp", rs(`{"iss":"https://issuer.example","aud":"api","exp":1,"exp":4102444800}`), ErrMalformed},
 		{"not yet valid", rs(payloadWith(func(p map[string]any) { p["nbf"] = testNow.Add(time.Minute).Unix() })), ErrNotYetValid},
 		{"issued in future", rs(payloadWith(func(p map[string]any) { p["iat"] = testNow.Add(time.Minute).Unix() })), ErrIssuedInFuture},

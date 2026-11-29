@@ -45,12 +45,16 @@ library, so changes are reviewed with correctness and safety first.
 Requires the Go version declared in `go.mod`.
 
 ```
-gofmt -l .                # must print nothing
-go vet ./...
+go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
 go test -race ./...
+GOARCH=386 go test ./...  # 32-bit int; needs linux or windows
 scripts/fuzz.sh           # every fuzz target, FUZZTIME each (default 15s)
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
+
+When you change a workflow, also run
+`go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12` and
+`pipx run zizmor==1.32.0 .github/workflows`.
 
 `sqlstore` is tested against real databases from the `integration/`
 module, so the drivers stay out of the root module. SQLite runs in

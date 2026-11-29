@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Nightly: picks up new vulnerabilities and fuzzes for longer.
+    - cron: "17 3 * * *"
   workflow_call:
 
 permissions:
@@ -12,6 +15,11 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  GOLANGCI_LINT_VERSION: "v2.15.0"
+  ACTIONLINT_VERSION: "v1.7.12"
+  ZIZMOR_VERSION: "1.32.0"
 
 jobs:
   test:
@@ -22,36 +30,51 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - run: go test -race ./...
+      - run: go test -race -shuffle=on ./...
+
+  test-32bit:
+    name: Test (linux/386)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      # int is 32 bits here, which catches overflow in size and cost bounds.
+      - run: go test -shuffle=on ./...
+        env:
+          GOARCH: "386"
 
   lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - name: gofmt
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "These files are not gofmt-ed:"
-            echo "$unformatted"
-            exit 1
-          fi
-      - name: go vet
-        run: go vet ./...
+      # Runs gofmt, go vet, staticcheck and the linters in .golangci.yml.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
       - name: Release tooling tests
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: go mod tidy
         run: |
           go mod tidy
           git diff --exit-code go.mod go.sum
+      - name: go mod verify
+        run: go mod verify
       - name: Dependency policy (stdlib and golang.org/x only)
         run: |
           disallowed=$(go list -deps -test -f '{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}' ./... | sort -u | grep -v '^golang\.org/x/' || true)
@@ -65,17 +88,43 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+  workflows:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: actionlint
+        run: go run "github.com/rhysd/actionlint/cmd/actionlint@$ACTIONLINT_VERSION"
+      - name: zizmor
+        run: pipx run "zizmor==$ZIZMOR_VERSION" --format=github .github/workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   fuzz:
     name: Fuzz
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
       - run: scripts/fuzz.sh
         env:
-          FUZZTIME: 15s
+          FUZZTIME: ${{ github.event_name == 'schedule' && '2m' || '15s' }}
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failures
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
 
   integration:
     name: Integration
@@ -104,20 +153,27 @@ jobs:
       AUTHENT_POSTGRES_DSN: postgres://postgres:authent@localhost:5432/authent?sslmode=disable
       AUTHENT_MYSQL_DSN: root:authent@tcp(localhost:3306)/authent?parseTime=true
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          install-only: true
       - name: Nested modules
         run: |
           for mod in $(find . -mindepth 2 -name go.mod -not -path './.git/*' | sort); do
             dir=$(dirname "$mod")
             echo "::group::$dir"
             (cd "$dir" &&
-              go vet ./... &&
+              golangci-lint run ./... &&
               go mod tidy &&
               git diff --exit-code -- go.mod go.sum &&
+              go mod verify &&
               go run golang.org/x/vuln/cmd/govulncheck@latest ./... &&
-              go test -race -count=1 ./...) || exit 1
+              go test -race -shuffle=on -count=1 ./...) || exit 1
             echo "::endgroup::"
           done
