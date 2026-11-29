@@ -27,7 +27,8 @@ const DefaultTenantID = "default"
 // found by ID only.
 type TenantSettings struct {
 	// Name is the display name of the tenant. Passkey and authenticator
-	// apps show it to users. It is at most 200 bytes of UTF-8 without
+	// apps show it to users; without it, they show the RP ID and
+	// "authent". It is at most 200 bytes of UTF-8 without
 	// control characters.
 	Name string
 	// Domain is the host name of the tenant, such as "acme.example.com".
@@ -259,11 +260,9 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 		return nil, fmt.Errorf("authent: %w", err)
 	}
 	t := &Tenant{a: a, id: id, settings: s, sessions: m, absolute: absolute}
-	if a.totp != nil {
-		t.totpIssuer = s.Name
-		if t.totpIssuer == "" {
-			t.totpIssuer = a.totp.Issuer
-		}
+	t.totpIssuer = s.Name
+	if t.totpIssuer == "" {
+		t.totpIssuer = "authent"
 	}
 	if a.passkey != nil && len(s.Origins) > 0 {
 		t.rp, err = newRelyingParty(s, passkeyAdapter{t}, a.now)

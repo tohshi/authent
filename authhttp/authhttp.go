@@ -15,8 +15,13 @@
 // it is in the result as "token" and comes back in the Authorization
 // header. Errors are {"code": ...} with the authent.Code of the error.
 //
-// Mount the Handler under a prefix with http.StripPrefix:
+// By default, a request is for the tenant whose domain is its host. Mount
+// the Handler under a prefix with http.StripPrefix:
 //
+//	a, err := authent.New(authent.Config{
+//		...
+//		Tenant: &authent.TenantSettings{Domain: "example.com"},
+//	})
 //	h := authhttp.New(a, authhttp.Options{})
 //	mux.Handle("/auth/", http.StripPrefix("/auth", h))
 //	mux.Handle("/app/", h.Require(app))
@@ -55,8 +60,9 @@ type Options struct {
 	// DefaultErrorMapper.
 	ErrorMapper ErrorMapper
 	// TenantResolver decides which tenant a request is for. The default
-	// is the default tenant; use Host or PathValue for applications with
-	// several tenants.
+	// is Host, so a single-tenant application sets the Domain of
+	// Config.Tenant; a request for another host fails with
+	// CodeTenantNotFound.
 	TenantResolver TenantResolver
 	// CrossOrigin checks requests that carry a cookie carrier's session.
 	// The default is a new http.CrossOriginProtection; set one to add
@@ -90,7 +96,7 @@ type Limiter interface {
 func New(a *authent.Auth, o Options) *Handler {
 	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter, tenants: o.TenantResolver}
 	if h.tenants == nil {
-		h.tenants = func(*http.Request) (*authent.Tenant, error) { return a.Default(), nil }
+		h.tenants = Host(a)
 	}
 	if h.carrier == nil {
 		h.carrier = Cookie{}

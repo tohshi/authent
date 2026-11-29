@@ -84,11 +84,11 @@ decides when to release.
 |---|---|---|
 | Endpoints for sign-up, sign-in, sign-out and the session | ✅ | `authhttp.New` |
 | `Require` and `Optional` middleware | ✅ | The session in the context; an invalid session cookie is cleared |
-| Session cookies | ✅ | `__Host-` prefix, `Secure`, `HttpOnly`, `SameSite=Lax`; several cookies of the name are rejected |
+| Session cookies | ✅ | `__Host-` prefix, `Secure`, `HttpOnly`, `SameSite=Lax`, named after the tenant; several cookies of the name are rejected |
 | Bearer tokens | ✅ | `Header` carrier for clients that are not browsers |
 | Cross-site request protection | ✅ | `http.CrossOriginProtection` on state-changing requests with cookies; JSON bodies only |
 | Replaceable carrier, codec and error mapping | ✅ | Errors are `{"code"}`; server errors never reveal their cause |
-| Tenant resolution from the host or path | ✅ | `authhttp.Host`, `authhttp.PathValue` or any function; a session cookie per tenant |
+| Tenant resolution from the host or path | ✅ | By host by default, failing with `tenant_not_found` for unknown hosts; `authhttp.PathValue` or any function; a session cookie per tenant |
 | Other frameworks and gRPC | ➖ | They call `authent.Tenant` directly; adapters would add dependencies |
 
 ## Multi-tenancy

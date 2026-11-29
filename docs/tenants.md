@@ -18,11 +18,15 @@ a, err := authent.New(authent.Config{
 	Password: &authent.PasswordPolicy{},
 	Tenant: &authent.TenantSettings{
 		Name:    "Example",
+		Domain:  "example.com",
 		Origins: []string{"https://example.com"},
 	},
 })
 t := a.Default()
 ```
+
+`authhttp` finds the tenant of a request by its host, so the default
+tenant needs the `Domain` it is served on.
 
 ## Tenants as data
 
@@ -46,7 +50,8 @@ acme, err := a.CreateTenant(ctx, "acme", authent.TenantSettings{
   `Config.Passkey` set, passkeys work on them, with `RPID` as relying
   party ID (by default the host of the first origin). A tenant without
   origins has no passkeys.
-- `Name` is shown by passkey and authenticator apps.
+- `Name` is shown by passkey and authenticator apps; without it, they
+  show the RP ID and `authent`.
 - `Issuer` is reserved for the OpenID Provider of a later version.
 - `Session` sets the session timeouts of the tenant.
 

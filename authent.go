@@ -92,11 +92,7 @@ func New(c Config) (*Auth, error) {
 		if c.Secrets == nil {
 			return nil, errors.New("authent: TOTP requires Config.Secrets")
 		}
-		policy := *c.TOTP
-		if policy.Issuer == "" {
-			policy.Issuer = "authent"
-		}
-		a.totp = &policy
+		a.totp = c.TOTP
 	}
 	if a.now == nil {
 		a.now = time.Now

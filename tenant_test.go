@@ -439,7 +439,7 @@ func TestPasskeysPerTenant(t *testing.T) {
 }
 
 func TestTOTPPerTenant(t *testing.T) {
-	f := newFixture(t, func(c *Config) { c.TOTP = &TOTPPolicy{Issuer: "Fallback"} })
+	f := newFixture(t, func(c *Config) { c.TOTP = &TOTPPolicy{} })
 	a := f.createTenant(t, "tenant-a", TenantSettings{Name: "Acme"})
 	b := f.createTenant(t, "tenant-b", TenantSettings{})
 	aliceA, sA := signUpIn(t, a, "alice@example.com")
@@ -455,7 +455,7 @@ func TestTOTPPerTenant(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		uri, issuer string
-	}{{enrollA.URI, "Acme"}, {enrollB.URI, "Fallback"}} {
+	}{{enrollA.URI, "Acme"}, {enrollB.URI, "authent"}} {
 		u, err := url.Parse(tc.uri)
 		if err != nil || u.Query().Get("issuer") != tc.issuer {
 			t.Errorf("URI %s: issuer is not %s", tc.uri, tc.issuer)

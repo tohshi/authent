@@ -13,6 +13,8 @@ func Example() {
 	a, err := authent.New(authent.Config{
 		Store:    authent.NewMemoryStore(),
 		Password: &authent.PasswordPolicy{},
+		// Requests are for the tenant whose domain is their host.
+		Tenant: &authent.TenantSettings{Domain: "localhost"},
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -28,8 +30,8 @@ func Example() {
 	// http.ListenAndServe(":8080", mux)
 }
 
-// Serve every tenant from one handler, choosing the tenant by the host of
-// the request.
+// Serve the tenants created with authent.Auth.CreateTenant from one
+// handler, choosing the tenant by the host of the request.
 func ExampleHost() {
 	a, err := authent.New(authent.Config{
 		Store:    authent.NewMemoryStore(),
@@ -38,6 +40,7 @@ func ExampleHost() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// Host is the default; it is named here for clarity.
 	h := authhttp.New(a, authhttp.Options{TenantResolver: authhttp.Host(a)})
 
 	mux := http.NewServeMux()

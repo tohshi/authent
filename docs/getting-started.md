@@ -34,8 +34,9 @@ t := a.Default()
 handle bound to one tenant, so a request cannot act on the wrong tenant by
 passing the wrong ID. A single-tenant application uses the default tenant,
 `a.Default()`, whose ID is `authent.DefaultTenantID` and whose settings
-are `Config.Tenant`. Applications with several tenants create them and get
-one per request; see [tenants](tenants.md).
+are `Config.Tenant`; give it the `Domain` it is served on, since `authhttp`
+finds the tenant of a request by its host. Applications with several
+tenants create them and get one per request; see [tenants](tenants.md).
 
 For tests and development, `authent.NewMemoryStore()` replaces the SQL
 store.

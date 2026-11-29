@@ -24,7 +24,7 @@ func (l *testLimiter) Allow(_ context.Context, _ *http.Request) (bool, error) {
 
 func TestLimiterRejectsBeforeSignUp(t *testing.T) {
 	st := authent.NewMemoryStore()
-	a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{}})
+	a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{}, Tenant: &authent.TenantSettings{Domain: "example.com"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestLimiterRejectsBeforeSignUp(t *testing.T) {
 }
 
 func TestLimiterFailureIsServerError(t *testing.T) {
-	a, err := authent.New(authent.Config{Store: authent.NewMemoryStore()})
+	a, err := authent.New(authent.Config{Store: authent.NewMemoryStore(), Tenant: &authent.TenantSettings{Domain: "example.com"}})
 	if err != nil {
 		t.Fatal(err)
 	}

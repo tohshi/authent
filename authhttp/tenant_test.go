@@ -59,7 +59,7 @@ func TestHostResolver(t *testing.T) {
 		want(t, 401, authent.CodeInvalidSession)
 	c.do("GET", "/app", "", host("tenant-b.example.com")).want(t, 401, authent.CodeUnauthenticated)
 
-	for _, unknown := range []string{"example.com", "other.example.com", "app.example"} {
+	for _, unknown := range []string{"example.com", "other.example.com"} {
 		c.do("GET", "/auth/session", "", host(unknown)).want(t, 404, authent.CodeTenantNotFound)
 		c.do("GET", "/app", "", host(unknown)).want(t, 404, authent.CodeTenantNotFound)
 	}
@@ -100,15 +100,15 @@ func TestPathValueResolver(t *testing.T) {
 	c.do("GET", "/t/tenant-b/auth/session", "").want(t, 200, "")
 
 	c.do("GET", "/t/nope/auth/session", "").want(t, 404, authent.CodeTenantNotFound)
-	// The default tenant is reachable by its ID, with the cookie name
-	// of the default tenant.
+	// The default tenant is reachable by its ID, with a cookie of its
+	// own.
 	c.do("POST", "/t/default/auth/sign-up", signUpBody("alice@example.com")).want(t, 200, "")
 	found := false
 	for _, ck := range c.cookies {
-		found = found || ck.Name == authhttp.DefaultCookieName
+		found = found || ck.Name == sessionCookie
 	}
-	if !found {
-		t.Errorf("cookies = %v, want %s", c.cookies, authhttp.DefaultCookieName)
+	if !found || len(c.cookies) != 2 {
+		t.Errorf("cookies = %v, want those of tenant-b and %s", c.cookies, sessionCookie)
 	}
 }
 
@@ -133,4 +133,29 @@ func TestDisabledTenantHTTP(t *testing.T) {
 	c.do("GET", "/session", "", host("tenant-a.example.com"), bearer).want(t, 403, authent.CodeTenantDisabled)
 	c.do("POST", "/sign-in", signUpBody("alice@example.com"), host("tenant-a.example.com")).want(t, 403, authent.CodeTenantDisabled)
 	c.do("POST", "/sign-out", "", host("tenant-a.example.com"), bearer).want(t, http.StatusNoContent, "")
+}
+
+// TestDefaultResolverIsHost checks that a zero Options resolves tenants
+// by host, so that a request is never served by the default tenant just
+// because nothing chose another one.
+func TestDefaultResolverIsHost(t *testing.T) {
+	a := newTenants(t)
+	c := &client{t: t, h: authhttp.New(a, authhttp.Options{})}
+	res := c.do("POST", "/sign-up", signUpBody("alice@example.com"), host("tenant-a.example.com"))
+	res.want(t, 200, "")
+	if len(c.cookies) != 1 || c.cookies[0].Name != authhttp.DefaultCookieName+".tenant-a" {
+		t.Fatalf("cookies = %v", c.cookies)
+	}
+	c.do("GET", "/session", "", host("tenant-a.example.com")).want(t, 200, "")
+	c.do("GET", "/session", "", host("unknown.example.com")).want(t, 404, authent.CodeTenantNotFound)
+
+	// A default tenant without a domain serves no host.
+	noDomain, err := authent.New(authent.Config{Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = &client{t: t, h: authhttp.New(noDomain, authhttp.Options{})}
+	for _, h := range []string{"app.example", "localhost:8080", "127.0.0.1", ""} {
+		c.do("POST", "/sign-up", signUpBody("alice@example.com"), host(h)).want(t, 404, authent.CodeTenantNotFound)
+	}
 }

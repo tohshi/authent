@@ -21,33 +21,33 @@ type Carrier interface {
 	Clear(w http.ResponseWriter, r *http.Request)
 }
 
-// DefaultCookieName is the name of the session cookie. The __Host- prefix
+// DefaultCookieName starts the name of the session cookie. The __Host- prefix
 // makes browsers accept it only if it is Secure, host-only and for the
 // path "/", so that no other host or path can set it.
 const DefaultCookieName = "__Host-authent_session"
 
 // Cookie carries the session token in a cookie that is Secure, HttpOnly,
 // host-only and for the path "/". Its name is Name, followed by a dot and
-// the tenant ID for tenants other than the default one. Chrome and
+// the tenant ID, as in "__Host-authent_session.default". Chrome and
 // Firefox treat http://localhost as secure, so it also works there in
 // development.
 type Cookie struct {
-	// Name is the cookie name. The default is DefaultCookieName.
+	// Name starts the cookie name. The default is DefaultCookieName.
 	Name string
 	// SameSite is the SameSite attribute. The default is Lax, which keeps
 	// users signed in when they follow a link from another site.
 	SameSite http.SameSite
 }
 
-// name returns the cookie name for the tenant of r. Tenants other than
-// the default one add their ID, so that tenants on the same host, as with
-// PathValue, keep their sessions apart.
+// name returns the cookie name for the tenant of r. It ends with the
+// tenant ID, so that tenants on the same host, as with PathValue, keep
+// their sessions apart.
 func (c Cookie) name(r *http.Request) string {
 	name := c.Name
 	if name == "" {
 		name = DefaultCookieName
 	}
-	if t, ok := TenantFrom(r.Context()); ok && t.ID() != authent.DefaultTenantID {
+	if t, ok := TenantFrom(r.Context()); ok {
 		name += "." + t.ID()
 	}
 	return name

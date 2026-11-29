@@ -1,6 +1,6 @@
 # TOTP and recovery codes
 
-Set `Config.TOTP = &authent.TOTPPolicy{Issuer: "Example"}` to enable TOTP. Authenticator apps show the tenant's `TenantSettings.Name`, or `Issuer` for tenants without a name. A `store.PendingStore` implementation is required for the ephemeral store; the built-in memory and SQL stores provide one.
+Set `Config.TOTP = &authent.TOTPPolicy{}` to enable TOTP. Authenticator apps show the tenant's `TenantSettings.Name`, or `authent` for a tenant without a name. A `store.PendingStore` implementation is required for the ephemeral store; the built-in memory and SQL stores provide one.
 
 TOTP needs `Config.Secrets`, such as `authent.AESGCM(key)` with a stable 32-byte key kept outside the database. authent encrypts each TOTP key before it is stored, both while the enrollment waits for its confirmation code and once it is enrolled, and binds the ciphertext to the tenant and user. See [tenants](tenants.md#secrets) for rotating the key.
 

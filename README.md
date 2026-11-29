@@ -23,7 +23,11 @@ go get github.com/tohshi/authent
 ```go
 st, err := sqlstore.New(db, sqlstore.Config{Dialect: sqlstore.Postgres})
 // Add st.Schema() to your migrations, and call st.Check(ctx) at startup.
-a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{}})
+a, err := authent.New(authent.Config{
+	Store:    st,
+	Password: &authent.PasswordPolicy{},
+	Tenant:   &authent.TenantSettings{Domain: "example.com"}, // the host it serves
+})
 
 h := authhttp.New(a, authhttp.Options{})
 mux.Handle("/auth/", http.StripPrefix("/auth", h)) // POST /auth/sign-up, /auth/sign-in, ...

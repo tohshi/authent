@@ -86,12 +86,10 @@ type PasswordPolicy struct {
 }
 
 // TOTPPolicy enables TOTP. It requires Config.Secrets, which encrypts the
-// keys of users. A configured HTTP limiter is strongly recommended.
-type TOTPPolicy struct {
-	// Issuer is shown in authenticator apps for tenants without a
-	// TenantSettings.Name. The default is "authent".
-	Issuer string
-}
+// keys of users. Authenticator apps show the TenantSettings.Name of the
+// tenant, or "authent" for a tenant without one. A configured HTTP
+// limiter is strongly recommended.
+type TOTPPolicy struct{}
 
 // PasskeyPolicy enables passkeys. Each tenant names its relying party
 // with TenantSettings.Origins and RPID; a tenant without origins has no
