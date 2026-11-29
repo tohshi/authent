@@ -41,6 +41,8 @@ const (
 	// CodeForbidden is a request refused without a more specific reason,
 	// such as a cross-origin request.
 	CodeForbidden Code = "forbidden"
+	// CodeRateLimited means the configured limiter refused a request.
+	CodeRateLimited Code = "rate_limited"
 	// CodeMethodDisabled is a request for an authentication method that
 	// is not configured, such as a password sign-in without
 	// Config.Password.

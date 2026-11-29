@@ -40,6 +40,9 @@ import (
 
 // Options configures a Handler. The zero value is safe.
 type Options struct {
+	// Limiter decides whether a request may enter an authentication flow.
+	// It is called before the request body is decoded. Nil permits all requests.
+	Limiter Limiter
 	// Carrier carries the session token. The default is Cookie{}.
 	Carrier Carrier
 	// Codec decodes request bodies and encodes responses. The default is
@@ -64,11 +67,20 @@ type Handler struct {
 	errs    ErrorMapper
 	cross   *http.CrossOriginProtection
 	mux     *http.ServeMux
+	limiter Limiter
+}
+
+// Limiter is a caller supplied rate limit policy. It should use a shared,
+// atomic counter when the application has more than one server process.
+// Returning false rejects the request with a 429 response. An error is a
+// server failure and is never treated as a rejected credential.
+type Limiter interface {
+	Allow(ctx context.Context, r *http.Request) (bool, error)
 }
 
 // New returns a Handler for a.
 func New(a *authent.Auth, o Options) *Handler {
-	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin}
+	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter}
 	if h.carrier == nil {
 		h.carrier = Cookie{}
 	}
@@ -95,6 +107,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := h.checkOrigin(r); err != nil {
 		h.fail(w, r, err)
 		return
+	}
+	if h.limiter != nil && r.Method == http.MethodPost {
+		allowed, err := h.limiter.Allow(r.Context(), r)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		if !allowed {
+			h.fail(w, r, &authent.Error{Code: authent.CodeRateLimited, Kind: authent.ErrRateLimited})
+			return
+		}
 	}
 	h.mux.ServeHTTP(w, r)
 }

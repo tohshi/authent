@@ -38,6 +38,7 @@ Signing in while the request carries a session ends that session.
 | `Carrier` | `Cookie{}` | How the session token travels |
 | `Codec` | `JSON{}` | How bodies are decoded and encoded |
 | `ErrorMapper` | `DefaultErrorMapper` | How errors become responses; wrap it to log server errors |
+| `Limiter` | nil | Called before POST bodies are decoded; return false for 429, or an error for 500. Use shared atomic counters across server processes. |
 | `CrossOrigin` | `http.NewCrossOriginProtection()` | Cross-origin checks for cookie carriers |
 
 - `Cookie` sets a `__Host-` cookie that is `Secure`, `HttpOnly`,
