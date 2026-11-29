@@ -47,7 +47,12 @@ decides when to release.
 | Passkeys | ✅ | WebAuthn registration, discoverable sign-in, and password second factor |
 | Step-up authentication | ✅ | Password, TOTP, recovery code, and passkey reauthentication rotate the session |
 | Rate limiting | ✅ | `authhttp.Options.Limiter` hook; application supplies its policy and counters |
-| Social login (generic OIDC, Google, GitHub) | ⬜ | Stage 4 |
+| Social login with OpenID Providers, Google and GitHub | ✅ | `Tenant.StartSocial` and `CompleteSocial`: authorization code with PKCE, state and nonce kept single-use in the ephemeral store, ID tokens verified; GitHub through its API |
+| Linking social accounts | ✅ | Automatic only for providers with `TrustEmail` and verified addresses on both sides; otherwise `account_exists` or `link_required` and linking from a recent session; `Users.Links` and `Unlink` |
+| Social login that does not reveal existing accounts | ✅ | With `Mailer`, an address no trusted provider vouches for gets `link_required` whether or not it has an account |
+| Pre-hijacking protection | ✅ | Unverified addresses are never linked automatically; verifying an address by mail removes links made before |
+| Apple and Microsoft multi-tenant sign-in | ➖ | Not in this redesign; a later candidate |
+| Storing provider tokens | ➖ | Not stored; encrypted storage is a later candidate |
 | Account lockout | ➖ | Lets an attacker lock users out; rate limiting covers guessing |
 
 ## Sessions
@@ -88,6 +93,7 @@ decides when to release.
 | Bearer tokens | ✅ | `Header` carrier for clients that are not browsers |
 | Cross-site request protection | ✅ | `http.CrossOriginProtection` on state-changing requests with cookies; JSON bodies only |
 | Replaceable carrier, codec and error mapping | ✅ | Errors are `{"code"}`; server errors never reveal their cause |
+| Social login endpoints | ✅ | `/social/{provider}/start` and `/callback`; the flow is bound to the browser with a `__Host-` cookie; replaceable response with `Options.SocialResponse` |
 | Tenant resolution from the host or path | ✅ | By host by default, failing with `tenant_not_found` for unknown hosts; `authhttp.PathValue` or any function; a session cookie per tenant |
 | Other frameworks and gRPC | ➖ | They call `authent.Tenant` directly; adapters would add dependencies |
 
@@ -101,7 +107,8 @@ decides when to release.
 | Disabling a tenant | ✅ | Its flows and sessions are rejected; its data is kept |
 | Per-tenant passkey relying parties and TOTP issuer | ✅ | From the tenant's origins, RP ID and name |
 | Encrypted secrets | ✅ | `Config.Secrets`: AES-256-GCM with key IDs and rotation, bound to the tenant, purpose and user |
-| Signing keys, social login providers and OAuth clients per tenant | ⬜ | Stages 4 and 6 |
+| Social login providers per tenant | ✅ | In `TenantSettings.Providers`; client secrets encrypted with `Config.Secrets`, bound to the provider |
+| Signing keys and OAuth clients per tenant | ⬜ | Stage 6 |
 | Organizations inside a tenant | ➖ | Not in this redesign; a later candidate |
 
 ## Authorization (`rebac`)
@@ -150,7 +157,7 @@ Kept under `internal/` with their tests, vectors and fuzz targets:
 | JWS and JWK | RS, PS, ES and EdDSA; algorithm allow-lists and key binding; strict parsing; RSA keys from 2048 to 8192 bits; remote key sets; `x5c` validation |
 | WebAuthn | Registration and assertion, CBOR and COSE, attestation (`packed`, `tpm`, `android-key`, `apple`, `fido-u2f`), FIDO Metadata Service |
 | TOTP and HOTP | RFC 4226 and RFC 6238 vectors, replay protection, recovery codes |
-| OpenID Connect relying party | PKCE, PAR, JAR, DPoP, `private_key_jwt`, logout |
+| OpenID Connect relying party | PKCE, PAR, JAR, DPoP, `private_key_jwt`, logout; social login uses it with PKCE and client secrets, and PAR when a provider requires it |
 | DPoP | Proofs and verification |
 | OpenID Connect Provider core | Authorization codes and tokens |
 | Sessions, password hashing, API keys | Used by the flows; API keys are not public |

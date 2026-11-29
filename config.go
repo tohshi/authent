@@ -34,6 +34,9 @@ type Config struct {
 	Mailer Mailer
 	// Passkey enables passkeys, in tenants that have origins.
 	Passkey *PasskeyPolicy
+	// HTTPClient sends the requests to social login providers. The
+	// default is a client that times out after 10 seconds.
+	HTTPClient *http.Client
 	// Hooks let the application take part in flows.
 	Hooks Hooks
 	// Observer, if set, receives an Event for every flow.
@@ -43,9 +46,10 @@ type Config struct {
 	// change them.
 	Tenant *TenantSettings
 
-	// Tests can make hashing cheap and move the clock.
-	argon2 *password.Params
-	now    func() time.Time
+	// Tests can make hashing cheap and move the clock, and serve GitHub.
+	argon2               *password.Params
+	now                  func() time.Time
+	githubWeb, githubAPI string
 }
 
 // Store keeps the durable data of authent: users and their credentials,

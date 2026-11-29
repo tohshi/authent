@@ -22,7 +22,8 @@ type Session struct {
 	// AuthTime is when the user last authenticated in this session.
 	AuthTime time.Time
 	// AMR lists the authentication methods the user passed in this
-	// session, as the values of RFC 8176, such as "pwd".
+	// session, as the values of RFC 8176, such as "pwd", and "fed" for
+	// a social login provider.
 	AMR []string
 	// ACR is "urn:authent:acr:mfa" when the session has two distinct
 	// authentication methods, otherwise "urn:authent:acr:single".
@@ -38,6 +39,8 @@ var amrValues = map[authn.Method]string{
 	authn.MethodTOTP:     "otp",
 	authn.MethodRecovery: "rcc",
 	authn.MethodWebAuthn: "hwk",
+	// Not in RFC 8176; Microsoft Entra ID uses it for federated sign-in.
+	authn.MethodSocial: "fed",
 }
 
 // Session returns the session for token. A token that is malformed,

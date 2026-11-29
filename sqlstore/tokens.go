@@ -98,8 +98,16 @@ func (s *Store) ResetWithToken(ctx context.Context, tenant, hash, newHash string
 			return err
 		}
 		// The token was delivered to the address, which proves it.
-		if err := s.markVerified(ctx, tx, tenant, id); err != nil {
+		changed, err := s.markVerified(ctx, tx, tenant, id)
+		if err != nil {
 			return err
+		}
+		if changed {
+			// Whoever registered the unverified address may have
+			// linked an account of their own.
+			if err := s.removeLinks(ctx, tx, tenant, arg); err != nil {
+				return err
+			}
 		}
 		return s.DeleteSessions(ctx, tenant, id)
 	})
@@ -107,17 +115,28 @@ func (s *Store) ResetWithToken(ctx context.Context, tenant, hash, newHash string
 
 func (s *Store) VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error {
 	_, err := s.consumeFlowToken(ctx, tenant, hash, "verify", now, func(ctx context.Context, tx DBTX, id string) error {
-		return s.markVerified(ctx, tx, tenant, id)
+		changed, err := s.markVerified(ctx, tx, tenant, id)
+		if err != nil || !changed {
+			return err
+		}
+		arg, err := s.idArg(id)
+		if err != nil {
+			return core.ErrNotFound
+		}
+		// As for a reset: links made before the address was proven may
+		// be anyone's.
+		return s.removeLinks(ctx, tx, tenant, arg)
 	})
 	return err
 }
 
 // markVerified sets the email verified flag of a user unless it is set,
-// so that a time column keeps the first verification.
-func (s *Store) markVerified(ctx context.Context, tx DBTX, tenant, id string) error {
+// so that a time column keeps the first verification. It reports whether
+// it set the flag.
+func (s *Store) markVerified(ctx context.Context, tx DBTX, tenant, id string) (bool, error) {
 	arg, err := s.idArg(id)
 	if err != nil {
-		return core.ErrNotFound
+		return false, core.ErrNotFound
 	}
 	q := s.stmt.userByID
 	if s.dialect != SQLite {
@@ -125,15 +144,15 @@ func (s *Store) markVerified(ctx context.Context, tx DBTX, tenant, id string) er
 	}
 	user, err := scanUser(tx.QueryRowContext(ctx, q, tenant, arg), tenant, s.hasID(id))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if user.EmailVerified {
-		return nil
+		return false, nil
 	}
 	u := s.users
 	q = s.rebind("UPDATE " + s.usersTable() + " SET " + s.quote(u.verified.Column) + " = ? WHERE " + s.quote(u.tenant) + " = ? AND " + s.quote(u.id) + " = ?")
 	if _, err := tx.ExecContext(ctx, q, s.flagArg(u.verified, true), tenant, arg); err != nil {
-		return fmt.Errorf("sqlstore: marking email verified: %w", err)
+		return false, fmt.Errorf("sqlstore: marking email verified: %w", err)
 	}
-	return nil
+	return true, nil
 }

@@ -62,6 +62,19 @@ type Identity struct {
 type NewIdentity struct {
 	Email         string
 	EmailVerified bool
+	// Link, if set, links the new identity to an external account in the
+	// same transaction.
+	Link *Link
+}
+
+// Link connects an identity to an account at an external provider, such
+// as a social login provider. The account is identified by the issuer of
+// the provider and the subject the provider gives it; an account is
+// linked to at most one identity of a tenant.
+type Link struct {
+	Issuer    string
+	Subject   string
+	CreatedAt time.Time
 }
 
 // Hooks let the application take part in creating an identity. Both run
@@ -94,8 +107,9 @@ type Store interface {
 	UpdateTenant(ctx context.Context, t Tenant) error
 
 	// CreateIdentity creates an identity and, if passwordHash is not
-	// empty, its password, in one transaction. It returns ErrExists if
-	// the tenant has an identity with the same email.
+	// empty, its password, and its link, in one transaction. It returns
+	// ErrExists if the tenant has an identity with the same email, or if
+	// the account of the link is linked already.
 	CreateIdentity(ctx context.Context, tenant string, n NewIdentity, passwordHash string, h Hooks) (Identity, error)
 	// Identity returns the identity with the given ID.
 	Identity(ctx context.Context, tenant, id string) (Identity, error)
@@ -131,16 +145,34 @@ type Store interface {
 	FlowToken(ctx context.Context, tenant, hash, kind string, now time.Time) (string, error)
 	// ResetWithToken atomically consumes a reset token, deletes the
 	// other reset tokens of its identity, changes the password, marks the
-	// email verified, and deletes the identity's sessions. It returns
+	// email verified, and deletes the identity's sessions. If the email
+	// was not verified, it also deletes the identity's links, which
+	// whoever registered the address may have made. It returns
 	// ErrNotFound for a token that is unknown, expired or already used.
 	ResetWithToken(ctx context.Context, tenant, hash, newPasswordHash string, now time.Time) (string, error)
 	// VerifyWithToken atomically consumes a verification token and marks
-	// the email verified. An email that is already verified stays so.
+	// the email verified. An email that is already verified stays so; if
+	// it was not, the identity's links are deleted, as by ResetWithToken.
 	VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error
 	ListPasskeys(ctx context.Context, tenant, id string) ([]webauthn.Credential, error)
 	Passkey(ctx context.Context, tenant string, credentialID []byte) (webauthn.Credential, error)
 	SavePasskey(ctx context.Context, tenant string, c webauthn.Credential) error
 	UpdatePasskey(ctx context.Context, tenant string, c webauthn.Credential) error
+	// IdentityByLink returns the identity linked to the account subject
+	// at issuer, or ErrNotFound.
+	IdentityByLink(ctx context.Context, tenant, issuer, subject string) (Identity, error)
+	// AddLink links an external account to identity id. It returns
+	// ErrExists if the account is linked to an identity of the tenant,
+	// and ErrNotFound if the identity does not exist. A link to an
+	// identity that no longer exists is replaced, here and in
+	// CreateIdentity.
+	AddLink(ctx context.Context, tenant, id string, l Link) error
+	// Links returns the links of identity id, oldest first.
+	Links(ctx context.Context, tenant, id string) ([]Link, error)
+	// RemoveLink removes the link of identity id to the account subject
+	// at issuer, or returns ErrNotFound. The ID must be as the store
+	// returns it.
+	RemoveLink(ctx context.Context, tenant, id, issuer, subject string) error
 	// Ephemeral returns the ephemeral store kept in the same backend.
 	Ephemeral() store.Store
 }

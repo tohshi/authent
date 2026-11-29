@@ -15,7 +15,8 @@ your choice.
   application.
 - **Its own tables**, named with a prefix (`authent_` by default):
   `tenants`, `passwords`, `sessions`, `totp`, `recovery_codes`, `pending`,
-  `flow_tokens`, and `passkeys`. Their columns are fixed and not meant
+  `flow_tokens`, `passkeys`, and `links`, which links users to accounts
+  at social login providers. Their columns are fixed and not meant
   to be joined by the application. Secrets such as TOTP keys are
   encrypted by `authent.Config.Secrets` before they reach the database
   (see [tenants](tenants.md#secrets)).

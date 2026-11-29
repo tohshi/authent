@@ -58,6 +58,9 @@ func (m *MemoryStore) ResetWithToken(ctx context.Context, tenant, hash, newHash 
 		}
 	}
 	m.passwords[k] = newHash
+	if !id.EmailVerified {
+		m.removeLinks(tenant, tok.id)
+	}
 	id.EmailVerified = true
 	m.identities[k] = id
 	if sessions := m.sessions[tenant]; sessions != nil {
@@ -79,6 +82,9 @@ func (m *MemoryStore) VerifyWithToken(_ context.Context, tenant, hash string, no
 	id, ok := m.identities[k]
 	if !ok {
 		return core.ErrNotFound
+	}
+	if !id.EmailVerified {
+		m.removeLinks(tenant, tok.id)
 	}
 	id.EmailVerified = true
 	m.identities[k] = id

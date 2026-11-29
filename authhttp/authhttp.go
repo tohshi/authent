@@ -8,6 +8,8 @@
 //	POST /continue   {"pending", "totp"}    -> 200 result
 //	POST /sign-out                         -> 204
 //	GET  /session                          -> 200 session
+//	GET  /social/{provider}/start          -> 303 to the provider
+//	GET  /social/{provider}/callback       -> 303 to return_to
 //
 // A completed result is {"next": "done", "session": {"expires_at": ...}}.
 // A result needing MFA carries "pending" and "factors" instead. The
@@ -41,6 +43,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/tohshi/authent"
@@ -64,6 +67,9 @@ type Options struct {
 	// Config.Tenant; a request for another host fails with
 	// CodeTenantNotFound.
 	TenantResolver TenantResolver
+	// SocialResponse responds to a browser that returns from a social
+	// login provider. The default is Handler.DefaultSocialResponse.
+	SocialResponse SocialResponse
 	// CrossOrigin checks requests that carry a cookie carrier's session.
 	// The default is a new http.CrossOriginProtection; set one to add
 	// trusted origins. It is not used with the Header carrier, whose
@@ -82,6 +88,8 @@ type Handler struct {
 	mux     *http.ServeMux
 	limiter Limiter
 	tenants TenantResolver
+
+	socialResponse SocialResponse
 }
 
 // Limiter is a caller supplied rate limit policy. It should use a shared,
@@ -94,7 +102,7 @@ type Limiter interface {
 
 // New returns a Handler for a.
 func New(a *authent.Auth, o Options) *Handler {
-	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter, tenants: o.TenantResolver}
+	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter, tenants: o.TenantResolver, socialResponse: o.SocialResponse}
 	if h.tenants == nil {
 		h.tenants = Host(a)
 	}
@@ -128,6 +136,10 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("POST /passkey/register/begin", h.passkeyRegisterBegin)
 	h.mux.HandleFunc("POST /passkey/register/finish", h.passkeyRegisterFinish)
 	h.mux.HandleFunc("POST /passkey/step-up", h.passkeyStepUp)
+	h.mux.HandleFunc("GET /social/{provider}/start", h.socialStartGET)
+	h.mux.HandleFunc("POST /social/{provider}/start", h.socialStartPOST)
+	h.mux.HandleFunc("GET /social/{provider}/callback", h.socialCallbackGET)
+	h.mux.HandleFunc("POST /social/{provider}/callback", h.socialCallbackPOST)
 	h.mux.HandleFunc("POST /sign-out", h.signOut)
 	h.mux.HandleFunc("GET /session", h.session)
 	return h
@@ -139,7 +151,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	if h.limiter != nil && r.Method == http.MethodPost {
+	// The GET endpoints of social login start flows and redeem codes.
+	if h.limiter != nil && (r.Method == http.MethodPost || strings.HasPrefix(r.URL.Path, "/social/")) {
 		allowed, err := h.limiter.Allow(r.Context(), r)
 		if err != nil {
 			h.fail(w, r, err)
@@ -257,10 +270,11 @@ func (h *Handler) stepUp(w http.ResponseWriter, r *http.Request) {
 }
 
 type resultBody struct {
-	Next    authent.Step         `json:"next"`
-	Session *issuedBody          `json:"session,omitempty"`
-	Pending string               `json:"pending,omitempty"`
-	Factors []authent.FactorKind `json:"factors,omitempty"`
+	Next     authent.Step         `json:"next"`
+	Session  *issuedBody          `json:"session,omitempty"`
+	Pending  string               `json:"pending,omitempty"`
+	Factors  []authent.FactorKind `json:"factors,omitempty"`
+	ReturnTo string               `json:"return_to,omitempty"`
 }
 
 type issuedBody struct {
@@ -276,14 +290,25 @@ func (h *Handler) result(w http.ResponseWriter, r *http.Request, res *authent.Re
 		h.fail(w, r, err)
 		return
 	}
-	body := resultBody{Next: res.Next, Pending: res.Pending, Factors: res.Factors}
+	h.writeResult(w, r, res, res.Session != nil && h.issue(w, r, res.Session))
+}
+
+// issue hands a new session to the client and ends the one the request
+// carried. It reports whether the token must be sent in the body.
+func (h *Handler) issue(w http.ResponseWriter, r *http.Request, s *authent.IssuedSession) bool {
+	if old, err := h.carrier.Token(r); err == nil && old != "" {
+		// Best effort: the old session expires on its own.
+		_ = h.tenant(r).SignOut(context.WithoutCancel(r.Context()), old)
+	}
+	return h.carrier.Issue(w, r, s)
+}
+
+// writeResult writes res, with the session token if withToken.
+func (h *Handler) writeResult(w http.ResponseWriter, r *http.Request, res *authent.Result, withToken bool) {
+	body := resultBody{Next: res.Next, Pending: res.Pending, Factors: res.Factors, ReturnTo: res.ReturnTo}
 	if res.Session != nil {
-		if old, err := h.carrier.Token(r); err == nil && old != "" {
-			// Best effort: the old session expires on its own.
-			_ = h.tenant(r).SignOut(context.WithoutCancel(r.Context()), old)
-		}
 		body.Session = &issuedBody{ExpiresAt: res.Session.ExpiresAt}
-		if h.carrier.Issue(w, r, res.Session) {
+		if withToken {
 			body.Session.Token = res.Session.Token
 		}
 	}

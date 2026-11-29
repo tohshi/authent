@@ -8,6 +8,7 @@ import (
 	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/password"
+	"github.com/tohshi/authent/store"
 )
 
 // SignUp is a request to create an account.
@@ -168,7 +169,7 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, strin
 	if err != nil {
 		return nil, "", code, err
 	}
-	mfa, err := t.secondFactorResult(ctx, subject)
+	mfa, err := t.secondFactorResult(ctx, subject, authn.MethodPassword)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -179,7 +180,9 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, strin
 	return res, subject, code, err
 }
 
-func (t *Tenant) secondFactorResult(ctx context.Context, subject string) (*Result, error) {
+// secondFactorResult returns StepSecondFactor if subject has a second
+// factor, after passing first, or nil.
+func (t *Tenant) secondFactorResult(ctx context.Context, subject string, first authn.Method) (*Result, error) {
 	var factors []FactorKind
 	_, lookupErr := t.a.core.TOTP(ctx, t.id, subject)
 	switch {
@@ -203,13 +206,22 @@ func (t *Tenant) secondFactorResult(ctx context.Context, subject string) (*Resul
 		factors = append(factors, FactorPasskey)
 	}
 	if len(factors) > 0 {
-		pending, err := t.newPending(ctx, "mfa", subject, nil)
+		pending, err := t.newPending(ctx, "mfa", subject, []byte(first))
 		if err != nil {
 			return nil, err
 		}
 		return &Result{Next: StepSecondFactor, Pending: pending, Factors: factors}, nil
 	}
 	return nil, nil
+}
+
+// firstFactor returns the method that a user passed before the "mfa"
+// pending flow p.
+func firstFactor(p store.Pending) authn.Method {
+	if authn.Method(p.Data) == authn.MethodSocial {
+		return authn.MethodSocial
+	}
+	return authn.MethodPassword
 }
 
 // authenticatePassword checks a password without issuing a session. It is

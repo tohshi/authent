@@ -54,6 +54,9 @@ acme, err := a.CreateTenant(ctx, "acme", authent.TenantSettings{
   show the RP ID and `authent`.
 - `Issuer` is reserved for the OpenID Provider of a later version.
 - `Session` sets the session timeouts of the tenant.
+- `Providers` are its social login providers; see
+  [social login](social-login.md). Their client secrets are stored
+  encrypted with `Config.Secrets`.
 
 Settings are checked when they are written and again when they are read.
 Invalid settings fail with `invalid_tenant_settings`, a taken ID with
@@ -102,16 +105,20 @@ Changing `RPID` makes the passkeys registered under the old one unusable.
   are unknown outside their tenant.
 - Passkeys are looked up within the tenant, so a credential registered in
   one tenant does not sign in to another, even with the same RP ID.
+- An account at a social login provider is linked within the tenant, so
+  the same account can be a different user in each tenant. A social login
+  flow is unknown outside its tenant.
 - `Mail.Tenant` tells a `Mailer` which tenant a token is for, so that it
   can build the right link.
 - `Event.Tenant` names the tenant of every flow.
 
 ## Secrets
 
-`Config.Secrets` encrypts the secrets authent stores, such as TOTP keys.
-The additional data of each ciphertext names the tenant, the purpose and
-the user, so a ciphertext copied to another tenant or user fails to open
-instead of being used there.
+`Config.Secrets` encrypts the secrets authent stores, such as TOTP keys
+and the client secrets of social login providers. The additional data of
+each ciphertext names the tenant, the purpose, and the user or the
+provider, so a ciphertext copied to another tenant, user or provider fails
+to open instead of being used there.
 
 ```go
 secrets, err := authent.AESGCM(authent.Key{ID: "k2", Bytes: k2}, authent.Key{ID: "k1", Bytes: k1})

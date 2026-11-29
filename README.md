@@ -52,6 +52,8 @@ s, err := a.Default().Session(ctx, res.Session.Token)
 - [MFA](docs/mfa.md): TOTP enrollment, recovery codes, and sign-in continuation
 - [Passkeys](docs/passkeys.md): WebAuthn registration, sign-in, and step-up
 - [Email recovery](docs/email-recovery.md): verification and password reset
+- [Social login](docs/social-login.md): OpenID Providers, Google and
+  GitHub, and linking accounts
 - [HTTP](docs/http.md): endpoints, cookies and headers, tenant resolution,
   cross-site requests
 - [Observability](docs/observability.md)

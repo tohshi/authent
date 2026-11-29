@@ -40,6 +40,10 @@ func app(w http.ResponseWriter, r *http.Request) {
 | `POST /passkey/register/begin` | Recently authenticated session | 200, WebAuthn creation options and challenge ID; 403 `reauthentication_required` otherwise |
 | `POST /passkey/register/finish` | `{"pending", "response"}` | 204; existing sessions revoked and the session cookie cleared; 409 `factor_already_enrolled` for a registered credential |
 | `POST /passkey/step-up` | Current session and `{"pending", "response"}` | 200, rotated session; obtain options with `{"step_up":true}` |
+| `GET /social/{provider}/start?return_to=` | | 303 to the provider; see [social login](#social-login) |
+| `POST /social/{provider}/start` | `{"return_to", "link"}`; with `"link":true`, a recently authenticated session | 200 `{"url"}` to send the browser to |
+| `GET /social/{provider}/callback` | The provider's `state` and `code`, or `error` | 303 to `return_to`, or `/`, with a new session or a linked account |
+| `POST /social/{provider}/callback` | `{"state", "code", "error"}` | 200, as for sign-in, with `return_to`; `"next": "linked"` after linking |
 | `POST /sign-out` | | 204 |
 | `GET /session` | | 200 `{"id", "tenant", "subject", "auth_time", "amr", "created_at", "expires_at"}` |
 
@@ -57,9 +61,10 @@ Signing in while the request carries a session ends that session.
 | `Carrier` | `Cookie{}` | How the session token travels |
 | `Codec` | `JSON{}` | How bodies are decoded and encoded |
 | `ErrorMapper` | `DefaultErrorMapper` | How errors become responses; wrap it to log server errors |
-| `Limiter` | nil | Called before POST bodies are decoded; return false for 429, or an error for 500. Use shared atomic counters across server processes. |
+| `Limiter` | nil | Called before POST bodies are decoded, and for the GET endpoints of social login; return false for 429, or an error for 500. Use shared atomic counters across server processes. |
 | `TenantResolver` | `Host(a)` | Which tenant a request is for; see [tenants](#tenants) |
 | `CrossOrigin` | `http.NewCrossOriginProtection()` | Cross-origin checks for cookie carriers |
+| `SocialResponse` | `Handler.DefaultSocialResponse` | How the browser that a provider sends back is answered |
 
 - `Cookie` sets a `__Host-` cookie that is `Secure`, `HttpOnly`,
   host-only, for the path `/` and `SameSite=Lax`, named after the tenant
@@ -72,6 +77,46 @@ Signing in while the request carries a session ends that session.
   browsers.
 - `JSON` accepts only `application/json` bodies of up to 64 KiB, and
   rejects duplicate members.
+
+## Social login
+
+A link to `/auth/social/google/start?return_to=/home` signs in with the
+provider `google` of the tenant (see [social login](social-login.md)).
+The handler sets the cookie `__Host-authent_social.<tenant>`, which binds
+the flow to the browser for 10 minutes, and redirects to the provider. The
+provider sends the browser back to the provider's `RedirectURL`, which is
+`/auth/social/google/callback` here. The callback ends the flow of the
+cookie, so another browser cannot complete it; the cookie is `SameSite=Lax`
+so that the browser sends it on the provider's redirect, and the callback
+clears it.
+
+On success, the callback issues the session with the `Carrier` and
+redirects with 303 to `return_to`, or to `/`. Other outcomes, such as
+`second_factor`, `account_exists` or `link_required`, are answered as
+`POST /sign-in` is, in JSON. To show them on a page instead, set
+`Options.SocialResponse`:
+
+```go
+var h *authhttp.Handler
+h = authhttp.New(a, authhttp.Options{
+	SocialResponse: func(w http.ResponseWriter, r *http.Request, res *authent.Result, err error) {
+		if err != nil {
+			http.Redirect(w, r, "/sign-in?error="+string(authent.CodeOf(err)), http.StatusSeeOther)
+			return
+		}
+		h.DefaultSocialResponse(w, r, res, err)
+	},
+})
+```
+
+A page of the application can instead be the `RedirectURL`, and post the
+provider's parameters to `POST /social/{provider}/callback`, which answers
+in JSON. Use this with the `Header` carrier: a redirect cannot carry the
+token, so the GET callback answers with the token in JSON.
+
+To link an account, a signed-in page posts `{"link": true}` to
+`POST /social/{provider}/start` and sends the browser to the returned
+`url`. The callback must carry the same session.
 
 ## Tenants
 

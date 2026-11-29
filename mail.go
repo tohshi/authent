@@ -156,7 +156,7 @@ func (t *Tenant) ResetPassword(ctx context.Context, token, newPassword string) (
 	if user.Disabled {
 		return nil, reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
-	mfa, err := t.secondFactorResult(ctx, id)
+	mfa, err := t.secondFactorResult(ctx, id, authn.MethodPassword)
 	if err != nil {
 		return nil, err
 	}
