@@ -16,3 +16,5 @@ func TestMemoryStore(t *testing.T) {
 func TestMemoryStoreEphemeral(t *testing.T) {
 	storetest.Run(t, func(*testing.T) store.Store { return NewMemoryStore().Ephemeral() })
 }
+
+func TestMemoryOAuth(t *testing.T) { coretest.OAuth(t, NewMemoryStore()) }

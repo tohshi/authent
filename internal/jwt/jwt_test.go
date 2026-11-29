@@ -319,7 +319,7 @@ func TestRejections(t *testing.T) {
 		{"four segments", good + ".x", ErrMalformed},
 		{"padding", good + "=", ErrMalformed},
 		{"newline", parts[0] + "\n." + parts[1] + "." + parts[2], ErrMalformed},
-		{"standard base64", strings.ReplaceAll(good, "-", "+"), ErrMalformed},
+		{"standard base64", parts[0] + "." + parts[1] + ".+///", ErrMalformed},
 		{"empty signature", parts[0] + "." + parts[1] + ".", ErrMalformed},
 		{"oversize", strings.Repeat("a", DefaultMaxTokenSize+1), ErrMalformed},
 		{"alg none", encodeSegments(t, map[string]any{"alg": "none"}, validPayload()) + ".c2ln", ErrUnsupportedAlgorithm},

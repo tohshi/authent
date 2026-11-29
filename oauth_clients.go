@@ -1,0 +1,205 @@
+package authent
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/internal/jwt"
+	"github.com/tohshi/authent/store"
+)
+
+// OAuthClient describes a registered confidential client of the tenant.
+// A secret or public JWKS is required. Scopes defaults to ["openid"].
+type OAuthClient struct {
+	ID                     string
+	RedirectURIs           []string
+	PostLogoutRedirectURIs []string
+	Scopes                 []string
+	Secret                 string          `json:"-"`
+	JWKS                   json.RawMessage `json:",omitempty"`
+}
+
+type registeredClient struct {
+	OAuthClient
+	SecretHash []byte `json:",omitempty"`
+	Revision   string
+}
+
+type OAuthClients struct{ t *Tenant }
+
+// Clients returns the tenant's OAuth client manager.
+func (t *Tenant) Clients() *OAuthClients { return &OAuthClients{t} }
+
+// Set registers or replaces a confidential OAuth client. Replacing a
+// registration invalidates grants and consents from that registration.
+func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
+	if !validClient(c) {
+		return reject(ErrInvalidInput, CodeInvalidRequest)
+	}
+	r, err := m.t.a.core.OAuth(ctx, m.t.id, "client", pendingHash(c.ID))
+	if errors.Is(err, core.ErrNotFound) {
+		r = core.OAuthRecord{Kind: "client", Key: pendingHash(c.ID)}
+	} else if err != nil {
+		return err
+	}
+	revision, err := randomToken()
+	if err != nil {
+		return err
+	}
+	c.Scopes = oauthScopes(c.Scopes)
+	reg := registeredClient{OAuthClient: c, Revision: revision}
+	if c.Secret != "" {
+		sum := sha256.Sum256([]byte(c.Secret))
+		reg.SecretHash = sum[:]
+	}
+	return keyChange(oauthWrite(ctx, m.t, r, reg))
+}
+
+func validClient(c OAuthClient) bool {
+	if !visibleOAuth(c.ID, 128) || strings.Contains(c.ID, "://") || len(c.RedirectURIs) == 0 || len(c.RedirectURIs) > 32 || len(c.PostLogoutRedirectURIs) > 32 || len(c.Scopes) > 64 {
+		return false
+	}
+	if (c.Secret == "") == (len(c.JWKS) == 0) || c.Secret != "" && (len(c.Secret) < 32 || !visibleOAuth(c.Secret, 1024)) {
+		return false
+	}
+	if len(c.JWKS) != 0 {
+		keys, err := jwt.ParseJWKSet(c.JWKS)
+		if err != nil || len(c.JWKS) > 64<<10 || len(keys.Keys) == 0 || len(keys.Keys) > 16 {
+			return false
+		}
+	}
+	for _, set := range [][]string{c.RedirectURIs, c.PostLogoutRedirectURIs} {
+		for _, raw := range set {
+			if !validOAuthRedirect(raw) {
+				return false
+			}
+		}
+	}
+	for _, scope := range c.Scopes {
+		if !visibleOAuth(scope, 128) || strings.ContainsAny(scope, "\\\"") {
+			return false
+		}
+	}
+	return true
+}
+
+// Delete removes a registered OAuth client.
+func (m *OAuthClients) Delete(ctx context.Context, id string) error {
+	r, err := m.t.a.core.OAuth(ctx, m.t.id, "client", pendingHash(id))
+	if errors.Is(err, core.ErrNotFound) {
+		return reject(ErrNotFound, CodeInvalidClient)
+	}
+	if err != nil {
+		return err
+	}
+	r.Data = nil
+	return keyChange(m.t.a.core.WriteOAuth(ctx, m.t.id, r))
+}
+
+func (t *Tenant) oauthClient(ctx context.Context, id string) (registeredClient, error) {
+	var c registeredClient
+	if !visibleOAuth(id, 128) {
+		return c, oauthError(CodeInvalidClient)
+	}
+	r, err := t.a.core.OAuth(ctx, t.id, "client", pendingHash(id))
+	if errors.Is(err, core.ErrNotFound) {
+		return c, oauthError(CodeInvalidClient)
+	}
+	if err == nil {
+		err = json.Unmarshal(r.Data, &c)
+	}
+	return c, err
+}
+
+// OAuthClientAuth carries credentials from an OAuth endpoint.
+type OAuthClientAuth struct {
+	ID, Secret, Assertion string
+}
+
+func (t *Tenant) authenticateOAuthClient(ctx context.Context, a OAuthClientAuth, endpoint string) (registeredClient, error) {
+	c, err := t.oauthClient(ctx, a.ID)
+	if err != nil {
+		return c, err
+	}
+	if len(c.SecretHash) != 0 && a.Assertion == "" {
+		got := sha256.Sum256([]byte(a.Secret))
+		if subtle.ConstantTimeCompare(got[:], c.SecretHash) == 1 {
+			return c, nil
+		}
+	}
+	if len(c.JWKS) != 0 && a.Secret == "" && a.Assertion != "" {
+		ok, err := t.verifyClientAssertion(ctx, c, a.Assertion, endpoint)
+		if ok || err != nil {
+			return c, err
+		}
+	}
+	return registeredClient{}, oauthError(CodeInvalidClient)
+}
+
+func (t *Tenant) verifyClientAssertion(ctx context.Context, c registeredClient, assertion, endpoint string) (bool, error) {
+	keys, err := jwt.ParseJWKSet(c.JWKS)
+	if err != nil {
+		return false, err
+	}
+	v, err := jwt.NewVerifier(jwt.NewStaticKeySet(keys.Keys...),
+		jwt.WithAlgorithms(jwt.RS256, jwt.ES256, jwt.PS256, jwt.EdDSA),
+		jwt.WithIssuer(c.ID), jwt.WithAudience(t.settings.Issuer, t.oauthEndpoint(endpoint)),
+		jwt.WithClock(t.a.now))
+	if err != nil {
+		return false, err
+	}
+	claims, err := v.Verify(ctx, assertion)
+	if err != nil || claims.Subject != c.ID || !visibleOAuth(claims.ID, 256) || claims.ExpiresAt.After(t.a.now().Add(oauthTokenTTL)) || len(claims.Audience) != 1 {
+		return false, nil
+	}
+	if t.a.pending == nil {
+		return false, errors.New("authent: private_key_jwt needs a PendingStore")
+	}
+	key := pendingHash("op-assertion\x00" + pendingHash(c.ID) + claims.ID)
+	err = t.a.pending.PutPending(ctx, t.id, key, store.Pending{Kind: "op-assertion", ExpiresAt: claims.ExpiresAt.Time})
+	if err != nil {
+		if _, lookupErr := t.a.pending.PeekPending(ctx, t.id, key); lookupErr == nil {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func oauthScopes(in []string) []string {
+	if len(in) == 0 {
+		return []string{"openid"}
+	}
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func validOAuthRedirect(raw string) bool {
+	if !visibleOAuth(raw, 2048) || strings.ContainsAny(raw, "\\#") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return false
+	}
+	if _, err := url.ParseQuery(u.RawQuery); err != nil {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "http" && isLoopback(u.Hostname())
+}
+
+func visibleOAuth(s string, maxLen int) bool {
+	return s != "" && len(s) <= maxLen && !strings.ContainsFunc(s, func(r rune) bool { return r < 33 || r > 126 })
+}
+
+func (t *Tenant) oauthEndpoint(path string) string {
+	return strings.TrimSuffix(t.settings.Issuer, "/") + path
+}

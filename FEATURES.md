@@ -110,7 +110,7 @@ decides when to release.
 | Per-tenant passkey relying parties and TOTP issuer | ✅ | From the tenant's origins, RP ID and name |
 | Encrypted secrets | ✅ | `Config.Secrets`: AES-256-GCM with key IDs and rotation, bound to the tenant, purpose and user |
 | Social login providers per tenant | ✅ | In `TenantSettings.Providers`; client secrets encrypted with `Config.Secrets`, bound to the provider |
-| Signing keys and OAuth clients per tenant | ⬜ | Stage 6 |
+| Signing keys and OAuth clients per tenant | ✅ | `Tenant.Keys`, `Tenant.Clients`; signing secrets encrypted with `Config.Secrets` |
 | Organizations inside a tenant | ➖ | Not in this redesign; a later candidate |
 
 ## Authorization (`rebac`)
@@ -145,7 +145,7 @@ decides when to release.
 
 | Feature | Status | Notes |
 |---|---|---|
-| OpenID Connect Provider | ⬜ | Stage 6: authorization code with PKCE, refresh tokens, ID tokens, UserInfo, discovery, JWKS with rotation, consent, RP-initiated logout |
+| OpenID Connect Provider | ✅ | Authorization code with S256 PKCE, confidential clients, rotating refresh tokens, RFC 9068 access tokens, ID tokens, UserInfo, introspection, revocation, discovery, JWKS, consent, RP-initiated logout |
 | MCP authorization and resource servers | ⬜ | Stage 7: Client ID Metadata Documents, resource indicators, RFC 9728 metadata |
 
 ## Building blocks

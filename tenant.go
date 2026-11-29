@@ -38,8 +38,12 @@ type TenantSettings struct {
 	Domain string
 	// Issuer is the URL that identifies the tenant in the tokens it will
 	// issue as an OpenID Provider: https, or http on a loopback host, with
-	// no query or fragment. authent does not issue tokens yet.
+	// no query or fragment.
 	Issuer string
+	// LoginURL and ConsentURL are application pages for OpenID interactions.
+	// Use absolute paths on the issuer origin, or URLs on that origin.
+	LoginURL   string
+	ConsentURL string
 	// Origins are the web origins of the tenant's application, such as
 	// "https://acme.example.com". Passkeys work only on these origins, and
 	// only if Config.Passkey is set. An Android app is listed as
@@ -329,6 +333,11 @@ func normalizeSettings(s TenantSettings) (TenantSettings, error) {
 			return s, err
 		}
 	}
+	for _, page := range []string{s.LoginURL, s.ConsentURL} {
+		if page != "" && !validInteractionPage(s.Issuer, page) {
+			return s, errors.New("invalid OpenID interaction page URL")
+		}
+	}
 	if s.Session.IdleTimeout < 0 || s.Session.AbsoluteTimeout < 0 {
 		return s, errors.New("negative session timeout")
 	}
@@ -419,6 +428,8 @@ func isLoopback(host string) bool {
 type storedSettings struct {
 	Name            string           `json:"name,omitempty"`
 	Issuer          string           `json:"issuer,omitempty"`
+	LoginURL        string           `json:"login_url,omitempty"`
+	ConsentURL      string           `json:"consent_url,omitempty"`
 	Origins         []string         `json:"origins,omitempty"`
 	RPID            string           `json:"rp_id,omitempty"`
 	IdleTimeout     time.Duration    `json:"idle_timeout,omitempty"`
@@ -451,7 +462,7 @@ func clientSecretAAD(tenant string, p storedProvider) []byte {
 
 func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
 	st := storedSettings{
-		Name: s.Name, Issuer: s.Issuer, Origins: s.Origins, RPID: s.RPID,
+		Name: s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, Origins: s.Origins, RPID: s.RPID,
 		IdleTimeout: s.Session.IdleTimeout, AbsoluteTimeout: s.Session.AbsoluteTimeout,
 	}
 	for _, p := range s.Providers {
@@ -483,7 +494,7 @@ func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 		return TenantSettings{}, err
 	}
 	s := TenantSettings{
-		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, Origins: st.Origins, RPID: st.RPID,
+		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, Origins: st.Origins, RPID: st.RPID,
 		Session:  SessionPolicy{IdleTimeout: st.IdleTimeout, AbsoluteTimeout: st.AbsoluteTimeout},
 		Disabled: c.Disabled,
 	}

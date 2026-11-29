@@ -17,20 +17,22 @@ import (
 // development. Its data is lost when the process exits. Hooks receive a
 // nil DBTX from it.
 type MemoryStore struct {
-	mu         sync.Mutex
-	identities map[tenantKey]core.Identity // by ID
-	emails     map[tenantKey]string        // ID by email; "" while being created
-	passwords  map[tenantKey]string        // by ID
-	totp       map[tenantKey]core.TOTP
-	recovery   map[tenantKey]map[totp.RecoveryCodeHash]struct{}
-	sessions   map[string]*session.MemoryStore
-	pending    map[tenantKey]store.Pending
-	flowTokens map[string]flowToken
-	passkeys   map[tenantKey]webauthn.Credential
-	tenants    map[string]core.Tenant
-	domains    map[string]string // tenant ID by domain
-	links      map[linkKey]linkRecord
-	tuples     map[string]*rebac.MemoryStore
+	mu          sync.Mutex
+	identities  map[tenantKey]core.Identity // by ID
+	emails      map[tenantKey]string        // ID by email; "" while being created
+	passwords   map[tenantKey]string        // by ID
+	totp        map[tenantKey]core.TOTP
+	recovery    map[tenantKey]map[totp.RecoveryCodeHash]struct{}
+	sessions    map[string]*session.MemoryStore
+	pending     map[tenantKey]store.Pending
+	flowTokens  map[string]flowToken
+	passkeys    map[tenantKey]webauthn.Credential
+	tenants     map[string]core.Tenant
+	domains     map[string]string // tenant ID by domain
+	links       map[linkKey]linkRecord
+	tuples      map[string]*rebac.MemoryStore
+	oauth       map[oauthRowKey]core.OAuthRecord
+	oauthWrites uint64
 }
 
 type tenantKey struct{ tenant, key string }
@@ -51,6 +53,7 @@ func NewMemoryStore() *MemoryStore {
 		domains:    map[string]string{},
 		links:      map[linkKey]linkRecord{},
 		tuples:     map[string]*rebac.MemoryStore{},
+		oauth:      map[oauthRowKey]core.OAuthRecord{},
 	}
 }
 

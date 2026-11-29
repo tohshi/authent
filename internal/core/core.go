@@ -93,6 +93,7 @@ type Hooks struct {
 // Store holds durable data. Implementations must be safe for concurrent
 // use.
 type Store interface {
+	OAuthStore
 	// CreateTenant stores a new tenant. It returns ErrExists if a tenant
 	// has the same ID, or the same non-empty domain.
 	CreateTenant(ctx context.Context, t Tenant) error

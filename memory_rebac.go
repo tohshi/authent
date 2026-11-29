@@ -57,6 +57,11 @@ func (m *MemoryStore) DeleteIdentity(ctx context.Context, tenant, id string) err
 	if tuples := m.tuples[tenant]; tuples != nil {
 		tuples.DeleteReference(rebac.Obj(core.UserType, id))
 	}
+	for k, r := range m.oauth {
+		if k.tenant == tenant && r.Subject == id {
+			delete(m.oauth, k)
+		}
+	}
 	delete(m.identities, key)
 	delete(m.emails, tenantKey{tenant, u.Email})
 	delete(m.passwords, key)
