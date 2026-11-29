@@ -110,10 +110,11 @@ func (t *Tenant) Authorize(ctx context.Context, token string, v url.Values) (*OA
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(c.RedirectURIs, v.Get("redirect_uri")) {
+	index := slices.Index(c.RedirectURIs, v.Get("redirect_uri"))
+	if index < 0 {
 		return nil, oauthError(CodeInvalidRequest)
 	}
-	req := authorizationRequest{ClientID: c.ID, Revision: c.Revision, RedirectURI: v.Get("redirect_uri"), Audience: c.ID}
+	req := authorizationRequest{ClientID: c.ID, Revision: c.Revision, RedirectURI: c.RedirectURIs[index], Audience: c.ID}
 	if state := v.Get("state"); visibleOAuth(state, 1024) && len(v["state"]) == 1 {
 		req.State = state
 	}

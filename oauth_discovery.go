@@ -80,10 +80,11 @@ func (t *Tenant) EndSession(ctx context.Context, token string, in OAuthLogout) (
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Contains(c.PostLogoutRedirectURIs, in.PostLogoutRedirectURI) {
+		index := slices.Index(c.PostLogoutRedirectURIs, in.PostLogoutRedirectURI)
+		if index < 0 {
 			return nil, bad
 		}
-		u, _ := url.Parse(in.PostLogoutRedirectURI)
+		u, _ := url.Parse(c.PostLogoutRedirectURIs[index])
 		q := u.Query()
 		q.Del("state")
 		if in.State != "" {
