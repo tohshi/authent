@@ -83,8 +83,10 @@ jobs:
             echo "$disallowed"
             exit 1
           fi
-      - name: Redis consumer module
-        run: bash .github/scripts/check-redis-consumer.sh
+      - name: Adapter consumer modules
+        run: |
+          bash .github/scripts/check-adapter-consumer.sh redis --local
+          bash .github/scripts/check-adapter-consumer.sh pgx --local
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
@@ -148,8 +150,15 @@ jobs:
         options: >-
           --health-cmd "mysqladmin ping -h 127.0.0.1 -pauthent"
           --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:8
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       AUTHENT_REQUIRE_INTEGRATION: "1"
+      AUTHENT_REDIS_URL: redis://localhost:6379/0
       AUTHENT_POSTGRES_DSN: postgres://postgres:authent@localhost:5432/authent?sslmode=disable
       AUTHENT_MYSQL_DSN: root:authent@tcp(localhost:3306)/authent?parseTime=true
     steps:

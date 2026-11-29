@@ -139,34 +139,11 @@ const (
 	Text
 )
 
-// DBTX is the part of *sql.DB and *sql.Tx that a Store uses.
-type DBTX interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-type txKey struct{}
-
-// WithTx returns a context that makes every Store use tx, for example to
-// create users in the transaction of an application's migration, or to
-// write application data in the same transaction as a hook. The Store
-// neither commits nor rolls back tx. Without it, a Store runs each
-// operation in a transaction of its own.
-func WithTx(ctx context.Context, tx DBTX) context.Context {
-	return context.WithValue(ctx, txKey{}, tx)
-}
-
-func txFrom(ctx context.Context) DBTX {
-	tx, _ := ctx.Value(txKey{}).(DBTX)
-	return tx
-}
-
 // Store keeps the data of authent in a SQL database. It implements
 // authent.Store, and its sessions implement store.Store. It is safe for
 // concurrent use.
 type Store struct {
-	db      *sql.DB
+	db      Driver
 	dialect Dialect
 	users   users
 	prefix  string
@@ -186,6 +163,15 @@ var (
 func New(db *sql.DB, c Config) (*Store, error) {
 	if db == nil {
 		return nil, errors.New("sqlstore: nil *sql.DB")
+	}
+	return NewDriver(sqlDriver{SQLConnection: core.SQLConnection{SQLDBTX: db}, db: db}, c)
+}
+
+// NewDriver returns a Store backed by a native SQL execution adapter.
+// Drivers must implement the semantics of c.Dialect.
+func NewDriver(db Driver, c Config) (*Store, error) {
+	if db == nil {
+		return nil, errors.New("sqlstore: nil Driver")
 	}
 	if c.Dialect != Postgres && c.Dialect != MySQL && c.Dialect != SQLite {
 		return nil, fmt.Errorf("sqlstore: unknown dialect %v", c.Dialect)
@@ -344,7 +330,7 @@ func (s *Store) rebind(q string) string {
 }
 
 // conn returns the transaction in ctx, or the database.
-func (s *Store) conn(ctx context.Context) DBTX {
+func (s *Store) conn(ctx context.Context) Connection {
 	if tx := txFrom(ctx); tx != nil {
 		return tx
 	}
@@ -355,7 +341,7 @@ func (s *Store) conn(ctx context.Context) DBTX {
 // the transaction of ctx, it runs fn in a savepoint instead, so that a
 // failure undoes the writes of fn, and only those, and leaves the
 // transaction usable. fn receives a ctx that carries the transaction.
-func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx DBTX) error) error {
+func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx Connection) error) error {
 	if tx := txFrom(ctx); tx != nil {
 		// A hook can call another Store operation in the same transaction.
 		// In MySQL, reusing a savepoint name replaces the outer savepoint.
@@ -379,11 +365,11 @@ func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx DBTX) 
 	if err != nil {
 		return fmt.Errorf("sqlstore: beginning transaction: %w", err)
 	}
-	if err := fn(WithTx(ctx, tx), tx); err != nil {
-		_ = tx.Rollback()
+	defer rollback(ctx, tx)
+	if err := fn(WithConnection(ctx, tx), tx); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("sqlstore: committing transaction: %w", err)
 	}
 	return nil

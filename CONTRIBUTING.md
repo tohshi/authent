@@ -66,21 +66,22 @@ docker run -d --name authent-pg -e POSTGRES_PASSWORD=authent -e POSTGRES_DB=auth
 docker run -d --name authent-mysql -e MYSQL_ROOT_PASSWORD=authent -e MYSQL_DATABASE=authent -p 53306:3306 mysql:8.4
 export AUTHENT_POSTGRES_DSN='postgres://postgres:authent@localhost:55432/authent?sslmode=disable'
 export AUTHENT_MYSQL_DSN='root:authent@tcp(localhost:53306)/authent?parseTime=true'
+docker run -d --name authent-redis -p 56379:6379 redis:8
+export AUTHENT_REDIS_URL=redis://localhost:56379/0
 export AUTHENT_REQUIRE_INTEGRATION=1   # fail instead of skip when a database is missing
 (cd integration && go test -race ./...)
+(cd pgx && go test -race ./...)
+(cd redis && go test -race ./...)
 ```
 
 CI runs the same checks on every pull request, with
 `AUTHENT_REQUIRE_INTEGRATION=1`.
 
-## Releasing the Redis module
+## Adapter modules
 
-`redis/` is a separate Go module. During the API redesign it has no API and
-is not released; see [RELEASING.md](RELEASING.md). When it is rebuilt, its
-`require github.com/tohshi/authent` must name a resolvable core version, and
-`bash .github/scripts/check-redis-consumer.sh` builds it from a fresh
-consumer module without a core `replace`. A release tag for this nested
-module starts with `redis/`, for example `redis/v0.1.0`.
+Use `bash .github/scripts/check-adapter-consumer.sh <redis|pgx> --local` to
+build an adapter from a separate consumer module against the current root
+checkout. See [RELEASING.md](RELEASING.md) for publishing the adapters.
 
 ## Commit messages
 

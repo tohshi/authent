@@ -41,7 +41,7 @@ func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecor
 		return s.writeOAuth(ctx, s.conn(ctx), tenant, r)
 	}
 	// Serialize new subject-owned rows against deletion of the identity.
-	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		if r.Subject != "" {
 			i, err := s.lockIdentity(ctx, tx, tenant, r.Subject)
 			if err != nil {
@@ -65,7 +65,7 @@ func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecor
 	return err
 }
 
-func (s *Store) writeOAuth(ctx context.Context, tx DBTX, tenant string, r core.OAuthRecord) error {
+func (s *Store) writeOAuth(ctx context.Context, tx Connection, tenant string, r core.OAuthRecord) error {
 	table := s.table("oauth")
 	where := " WHERE tenant_id = ? AND kind = ? AND record_key = ? AND subject = ? AND version = ?"
 	var expires int64

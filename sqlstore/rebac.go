@@ -120,7 +120,7 @@ func (r relationships) currentRead(ctx context.Context, q string) string {
 	return q
 }
 
-func (r relationships) seed(ctx context.Context, tx DBTX) error {
+func (r relationships) seed(ctx context.Context, tx Connection) error {
 	if _, err := tx.ExecContext(ctx, r.s.rebac.seed, r.tenant); err != nil {
 		return fmt.Errorf("sqlstore: initializing relationship revision: %w", err)
 	}
@@ -129,7 +129,7 @@ func (r relationships) seed(ctx context.Context, tx DBTX) error {
 
 // advance takes the tenant's revision lock for the rest of the
 // transaction. Serialize all changes, including user cleanup, at this row.
-func (r relationships) advance(ctx context.Context, tx DBTX) (rebac.Revision, error) {
+func (r relationships) advance(ctx context.Context, tx Connection) (rebac.Revision, error) {
 	if err := r.seed(ctx, tx); err != nil {
 		return 0, err
 	}
@@ -153,7 +153,7 @@ func (r relationships) Write(ctx context.Context, writes, deletes []rebac.Tuple)
 		}
 	}
 	var rev rebac.Revision
-	err := r.s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err := r.s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		// SQLite has no row locks. Take its write lock before reading users.
 		if r.s.dialect == SQLite {
 			if err := r.seed(ctx, tx); err != nil {
@@ -198,7 +198,7 @@ func tupleValues(t rebac.Tuple) []any {
 	return []any{t.Object.Type, t.Object.ID, t.Relation, t.Subject.Object.Type, t.Subject.Object.ID, t.Subject.Relation}
 }
 
-func (r relationships) write(ctx context.Context, tx DBTX, rev rebac.Revision, writes, deletes []rebac.Tuple) error {
+func (r relationships) write(ctx context.Context, tx Connection, rev rebac.Revision, writes, deletes []rebac.Tuple) error {
 	// Only the last write to each key takes effect. In particular a
 	// delete and re-add of an unchanged tuple produces no change.
 	adds := make(map[relationshipKey]rebac.Tuple, len(writes))
@@ -228,7 +228,7 @@ func (r relationships) write(ctx context.Context, tx DBTX, rev rebac.Revision, w
 	return nil
 }
 
-func (r relationships) deleteUser(ctx context.Context, tx DBTX, id string) error {
+func (r relationships) deleteUser(ctx context.Context, tx Connection, id string) error {
 	rev, err := r.advance(ctx, tx)
 	if err != nil {
 		return err
@@ -351,7 +351,7 @@ func (r relationships) Prune(ctx context.Context, before rebac.Revision) error {
 	if before >= rebac.Revision(liveTuple) {
 		return rebac.ErrFutureRevision
 	}
-	return r.s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	return r.s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		if err := r.seed(ctx, tx); err != nil {
 			return err
 		}

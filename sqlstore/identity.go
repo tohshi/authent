@@ -90,7 +90,7 @@ func (s *Store) flagArg(f Flag, set bool) any {
 // scanUser reads a row of selectUser. Rows whose tenant differs from the
 // lookup or that match fails, as a case-insensitive collation could
 // return, are reported as core.ErrNotFound.
-func scanUser(row *sql.Row, tenant string, match func(core.Identity) bool) (core.Identity, error) {
+func scanUser(row Row, tenant string, match func(core.Identity) bool) (core.Identity, error) {
 	var (
 		id     core.Identity
 		gotTen string
@@ -126,7 +126,7 @@ func (s *Store) CreateIdentity(ctx context.Context, tenant string, n core.NewIde
 
 func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIdentity, hash string, h core.Hooks) (core.Identity, error) {
 	var out core.Identity
-	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		// Look first, so that a taken email is reported cleanly even when
 		// an Insert hook writes the row, and before PostgreSQL would abort
 		// the transaction on a unique violation.
@@ -139,7 +139,7 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 		}
 		id := core.Identity{Email: n.Email, EmailVerified: n.EmailVerified}
 		if h.Insert != nil {
-			id.ID, err = h.Insert(ctx, tx, tenant, n)
+			id.ID, err = h.Insert(ctx, hookTransaction(tx), tenant, n)
 		} else {
 			id.ID, err = s.insertUser(ctx, tx, tenant, n)
 		}
@@ -165,7 +165,7 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 			}
 		}
 		if h.Created != nil {
-			if err := h.Created(ctx, tx, tenant, id); err != nil {
+			if err := h.Created(ctx, hookTransaction(tx), tenant, id); err != nil {
 				return err
 			}
 		}
@@ -177,11 +177,11 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 
 // emailTaken reports whether a user of tenant has exactly email. A
 // case-insensitive collation may return other rows, which do not count.
-func (s *Store) emailTaken(ctx context.Context, tx DBTX, tenant, email string) (bool, error) {
+func (s *Store) emailTaken(ctx context.Context, tx Connection, tenant, email string) (bool, error) {
 	return s.lookUpEmail(ctx, tx, s.stmt.emailTaken, tenant, email)
 }
 
-func (s *Store) lookUpEmail(ctx context.Context, tx DBTX, query, tenant, email string) (bool, error) {
+func (s *Store) lookUpEmail(ctx context.Context, tx Connection, query, tenant, email string) (bool, error) {
 	rows, err := tx.QueryContext(ctx, query, tenant, email)
 	if err != nil {
 		return false, fmt.Errorf("sqlstore: looking up email: %w", err)
@@ -201,7 +201,7 @@ func (s *Store) lookUpEmail(ctx context.Context, tx DBTX, query, tenant, email s
 	return taken, nil
 }
 
-func (s *Store) insertUser(ctx context.Context, tx DBTX, tenant string, n core.NewIdentity) (string, error) {
+func (s *Store) insertUser(ctx context.Context, tx Connection, tenant string, n core.NewIdentity) (string, error) {
 	u := s.users
 	args := []any{tenant}
 	var id string
@@ -263,7 +263,7 @@ func (s *Store) Identity(ctx context.Context, tenant, id string) (core.Identity,
 // lockIdentity waits for concurrent writes to the user and sees the
 // current row on databases with row locks. SQLite callers must start
 // writing before taking this read's snapshot.
-func (s *Store) lockIdentity(ctx context.Context, tx DBTX, tenant, id string) (core.Identity, error) {
+func (s *Store) lockIdentity(ctx context.Context, tx Connection, tenant, id string) (core.Identity, error) {
 	arg, err := s.idArg(id)
 	if err != nil {
 		return core.Identity{}, core.ErrNotFound
@@ -276,7 +276,7 @@ func (s *Store) lockIdentity(ctx context.Context, tx DBTX, tenant, id string) (c
 }
 
 func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
-	return s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		r := relationships{s, tenant}
 		if s.dialect == SQLite {
 			if err := r.seed(ctx, tx); err != nil {
@@ -350,7 +350,7 @@ func (s *Store) SetPassword(ctx context.Context, tenant, id, hash string) error 
 	if err != nil {
 		return core.ErrNotFound
 	}
-	return s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		if _, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id)); err != nil {
 			return err
 		}

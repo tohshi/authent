@@ -83,7 +83,7 @@ func (s *Store) savePasskey(ctx context.Context, tenant string, c webauthn.Crede
 	if err != nil {
 		return err
 	}
-	return s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		q := s.stmt.userByID
 		if s.dialect != SQLite {
 			q += " FOR UPDATE"
@@ -91,7 +91,7 @@ func (s *Store) savePasskey(ctx context.Context, tenant string, c webauthn.Crede
 		if _, err := scanUser(tx.QueryRowContext(ctx, q, tenant, arg), tenant, s.hasID(c.Subject)); err != nil {
 			return err
 		}
-		existing, err := s.ListPasskeys(WithTx(ctx, tx), tenant, c.Subject)
+		existing, err := s.ListPasskeys(WithConnection(ctx, tx), tenant, c.Subject)
 		if err != nil {
 			return err
 		}
@@ -113,7 +113,7 @@ func (s *Store) UpdatePasskey(ctx context.Context, tenant string, c webauthn.Cre
 	if err != nil {
 		return err
 	}
-	return s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		q := "SELECT data, sign_count FROM " + s.table("passkeys") + " WHERE tenant_id = ? AND credential_id = ?"
 		if s.dialect != SQLite {
 			q += " FOR UPDATE"

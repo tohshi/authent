@@ -32,7 +32,7 @@ func (s *Store) LoadSession(ctx context.Context, tenant, key string) (store.Sess
 
 // scanOneSession scans the row for tenant and key, reporting a row for
 // another tenant or key as sql.ErrNoRows.
-func (s *Store) scanOneSession(row *sql.Row, tenant, key string) (store.Session, error) {
+func (s *Store) scanOneSession(row Row, tenant, key string) (store.Session, error) {
 	gotTenant, gotKey, r, err := scanSession(row)
 	if err == nil && (gotTenant != tenant || gotKey != key) {
 		err = sql.ErrNoRows
@@ -159,7 +159,7 @@ func (s *Store) DeleteSessions(ctx context.Context, tenant, subject string) erro
 		}
 		return nil
 	}
-	del := func(ctx context.Context, tx DBTX) error {
+	del := func(ctx context.Context, tx Connection) error {
 		// Wait for in-flight writers before taking the DELETE's snapshot,
 		// then prevent new writes until the subject's rows are gone.
 		// Without this, a concurrent rotation can replace the only row
@@ -182,11 +182,11 @@ func (s *Store) DeleteSessions(ctx context.Context, tenant, subject string) erro
 	if err != nil {
 		return fmt.Errorf("sqlstore: beginning session deletion: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollback(ctx, tx)
 	if err := del(ctx, tx); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("sqlstore: committing session deletion: %w", err)
 	}
 	return nil

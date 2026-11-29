@@ -35,7 +35,7 @@ func (s *Store) FlowToken(ctx context.Context, tenant, hash, kind string, now ti
 	return s.lookUpFlowToken(ctx, s.conn(ctx), tenant, hash, kind, now, false)
 }
 
-func (s *Store) lookUpFlowToken(ctx context.Context, db DBTX, tenant, hash, kind string, now time.Time, lock bool) (string, error) {
+func (s *Store) lookUpFlowToken(ctx context.Context, db Connection, tenant, hash, kind string, now time.Time, lock bool) (string, error) {
 	q := "SELECT tenant_id, token_hash, user_id, kind, expires_at FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND token_hash = ?"
 	if lock && s.dialect != SQLite {
 		q += " FOR UPDATE"
@@ -57,9 +57,9 @@ func (s *Store) lookUpFlowToken(ctx context.Context, db DBTX, tenant, hash, kind
 
 // consumeFlowToken deletes an unexpired token of kind and runs fn with its
 // user ID in the same transaction.
-func (s *Store) consumeFlowToken(ctx context.Context, tenant, hash, kind string, now time.Time, fn func(context.Context, DBTX, string) error) (string, error) {
+func (s *Store) consumeFlowToken(ctx context.Context, tenant, hash, kind string, now time.Time, fn func(context.Context, Connection, string) error) (string, error) {
 	var id string
-	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		var err error
 		id, err = s.lookUpFlowToken(ctx, tx, tenant, hash, kind, now, true)
 		if err != nil {
@@ -84,7 +84,7 @@ func (s *Store) consumeFlowToken(ctx context.Context, tenant, hash, kind string,
 }
 
 func (s *Store) ResetWithToken(ctx context.Context, tenant, hash, newHash string, now time.Time) (string, error) {
-	return s.consumeFlowToken(ctx, tenant, hash, "reset", now, func(ctx context.Context, tx DBTX, id string) error {
+	return s.consumeFlowToken(ctx, tenant, hash, "reset", now, func(ctx context.Context, tx Connection, id string) error {
 		arg, err := s.idArg(id)
 		if err != nil {
 			return core.ErrNotFound
@@ -114,7 +114,7 @@ func (s *Store) ResetWithToken(ctx context.Context, tenant, hash, newHash string
 }
 
 func (s *Store) VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error {
-	_, err := s.consumeFlowToken(ctx, tenant, hash, "verify", now, func(ctx context.Context, tx DBTX, id string) error {
+	_, err := s.consumeFlowToken(ctx, tenant, hash, "verify", now, func(ctx context.Context, tx Connection, id string) error {
 		changed, err := s.markVerified(ctx, tx, tenant, id)
 		if err != nil || !changed {
 			return err
@@ -133,7 +133,7 @@ func (s *Store) VerifyWithToken(ctx context.Context, tenant, hash string, now ti
 // markVerified sets the email verified flag of a user unless it is set,
 // so that a time column keeps the first verification. It reports whether
 // it set the flag.
-func (s *Store) markVerified(ctx context.Context, tx DBTX, tenant, id string) (bool, error) {
+func (s *Store) markVerified(ctx context.Context, tx Connection, tenant, id string) (bool, error) {
 	arg, err := s.idArg(id)
 	if err != nil {
 		return false, core.ErrNotFound

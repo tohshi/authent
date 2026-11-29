@@ -75,7 +75,9 @@ what is out of scope.
 | `authent/sqlstore` | Storage in PostgreSQL, MySQL or SQLite through `database/sql` |
 | `authent/resource` | OAuth access-token verification and protected resource metadata |
 | `authent/rebac` | Relationship schemas, tuples, and query types |
-| `authent/store`, `authent/storetest` | Interface and conformance suite for keeping sessions elsewhere |
+| `authent/store`, `authent/storetest` | Ephemeral storage interfaces and conformance suite |
+| `github.com/tohshi/authent/pgx` | Native pgx pool and transaction adapter |
+| `github.com/tohshi/authent/redis` | Redis ephemeral store |
 
 ## Testing
 

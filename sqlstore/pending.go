@@ -17,32 +17,7 @@ func (s *Store) PutPending(ctx context.Context, tenant, key string, p store.Pend
 	args := []any{tenant, key, p.Kind, p.Subject, nonNil(p.Data), p.ExpiresAt.UnixNano()}
 	now := s.now().UnixNano()
 	if s.dialect == MySQL {
-		q = s.rebind(q)
-		if _, err := db.ExecContext(ctx, q, args...); err == nil {
-			return nil
-		} else {
-			// The failed insert can be a duplicate key. An expired row is
-			// already absent to readers and can be removed before retrying.
-			var expires int64
-			query := s.rebind("SELECT expires_at FROM " + table + " WHERE tenant_id = ? AND token_hash = ? FOR SHARE")
-			if readErr := db.QueryRowContext(ctx, query, tenant, key).Scan(&expires); readErr != nil {
-				return fmt.Errorf("sqlstore: storing pending flow: %w", err)
-			}
-			if expires > now {
-				return store.ErrConflict
-			}
-			del := s.rebind("DELETE FROM " + table + " WHERE tenant_id = ? AND token_hash = ? AND expires_at <= ?")
-			if _, delErr := db.ExecContext(ctx, del, tenant, key, now); delErr != nil {
-				return fmt.Errorf("sqlstore: removing expired pending flow: %w", delErr)
-			}
-			if _, retryErr := db.ExecContext(ctx, q, args...); retryErr != nil {
-				if readErr := db.QueryRowContext(ctx, query, tenant, key).Scan(&expires); readErr == nil && expires > now {
-					return store.ErrConflict
-				}
-				return fmt.Errorf("sqlstore: storing pending flow: %w", retryErr)
-			}
-			return nil
-		}
+		return s.putMySQLPending(ctx, db, q, args, tenant, key, p, now)
 	}
 	q += " ON CONFLICT (tenant_id, token_hash) DO UPDATE SET kind = excluded.kind, subject = excluded.subject, data = excluded.data, expires_at = excluded.expires_at WHERE " + table + ".expires_at <= ?"
 	result, err := db.ExecContext(ctx, s.rebind(q), append(args, now)...)
@@ -56,9 +31,51 @@ func (s *Store) PutPending(ctx context.Context, tenant, key string, p store.Pend
 	return err
 }
 
+// MySQL can report a no-op upsert as one affected row when CLIENT_FOUND_ROWS
+// is set. Insert new rows and update expired rows in separate statements.
+func (s *Store) putMySQLPending(ctx context.Context, db Connection, insert string, args []any, tenant, key string, p store.Pending, now int64) error {
+	table := s.table("pending")
+	where := " WHERE tenant_id = ? AND token_hash = ?"
+	query := s.rebind("SELECT expires_at FROM " + table + where + " FOR SHARE")
+	update := s.rebind("UPDATE " + table + " SET kind = ?, subject = ?, data = ?, expires_at = ?" + where + " AND expires_at <= ?")
+	var insertErr error
+	for range 3 {
+		_, insertErr = db.ExecContext(ctx, insert, args...)
+		if insertErr == nil {
+			return nil
+		}
+		var expires int64
+		if err := db.QueryRowContext(ctx, query, tenant, key).Scan(&expires); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				// A concurrent take or cleanup removed the conflicting row.
+				continue
+			}
+			return fmt.Errorf("sqlstore: storing pending flow: %w", insertErr)
+		}
+		if expires > now {
+			return store.ErrConflict
+		}
+		if p.ExpiresAt.UnixNano() <= now {
+			return nil // The existing and requested rows are already expired.
+		}
+		result, err := db.ExecContext(ctx, update, p.Kind, p.Subject, nonNil(p.Data), p.ExpiresAt.UnixNano(), tenant, key, now)
+		if err != nil {
+			return fmt.Errorf("sqlstore: replacing expired pending flow: %w", err)
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			return nil
+		}
+	}
+	return fmt.Errorf("sqlstore: storing pending flow: %w", insertErr)
+}
+
 func (s *Store) TakePending(ctx context.Context, tenant, key string) (store.Pending, error) {
 	var p store.Pending
-	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		q := "SELECT tenant_id, token_hash, kind, subject, data, expires_at FROM " + s.table("pending") + " WHERE tenant_id = ? AND token_hash = ?"
 		if s.dialect != SQLite {
 			q += " FOR UPDATE"
