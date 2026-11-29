@@ -3,7 +3,7 @@ package password
 import (
 	"bytes"
 	"context"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // G505: the Pwned Passwords range API keys on SHA-1
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -38,6 +38,7 @@ func NewPwnedPasswordsChecker(client *http.Client) *PwnedPasswordsChecker {
 func (c *PwnedPasswordsChecker) Breached(ctx context.Context, password string) (bool, error) {
 	// The Pwned Passwords range API requires SHA-1 for its lookup key.
 	// Password storage uses Argon2id; this digest is never stored.
+	//nolint:gosec // G401: lookup key for the range API, never stored
 	digest := sha1.Sum([]byte(password))
 	hash := make([]byte, hex.EncodedLen(len(digest)))
 	hex.Encode(hash, digest[:])

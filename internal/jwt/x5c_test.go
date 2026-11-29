@@ -146,6 +146,7 @@ func TestCertificateRootsRecheckLeafKey(t *testing.T) {
 }
 
 func TestX5CHeaderNeverUsed(t *testing.T) {
+	loadKeys(t)
 	pki := newPKI(t)
 	trusted := reparse(t, JWK{KeyID: "k", Key: &p256Key.PublicKey,
 		Certificates: []*x509.Certificate{pki.leaf(t, &p256Key.PublicKey, nil), pki.inter}})

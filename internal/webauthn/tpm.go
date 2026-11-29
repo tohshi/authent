@@ -6,7 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rsa"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // G505: TPM attestation statements may be signed with RS1
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
@@ -128,7 +128,7 @@ func verifyTPMSignature(alg Algorithm, pub crypto.PublicKey, msg, sig []byte) er
 	if !ok || !rsaSizeOK(k) {
 		return fmt.Errorf("%w: %v with %T", errUnsupportedKey, alg, pub)
 	}
-	h := sha1.Sum(msg)
+	h := sha1.Sum(msg) //nolint:gosec // G401: verifies an RS1 attestation signature
 	if rsa.VerifyPKCS1v15(k, crypto.SHA1, h[:], sig) != nil {
 		return errInvalidSignature
 	}

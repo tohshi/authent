@@ -1,0 +1,65 @@
+version: "2"
+
+linters:
+  # standard: errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+    - nolintlint
+
+  settings:
+    errcheck:
+      exclude-functions:
+        # Deferred after Commit, where it is a no-op.
+        - (*database/sql.Tx).Rollback
+    errorlint:
+      # Errors are wrapped as "%w: ...: %v" on purpose: callers match the
+      # error kind, not the cause, which may come from untrusted input.
+      errorf: false
+    gosec:
+      excludes:
+        # GitHub secret scanning covers hardcoded credentials; G101 only
+        # flags error codes such as "invalid_credentials".
+        - G101
+        # errcheck reports the same unchecked errors.
+        - G104
+        # Conversions follow explicit bounds checks, and the linux/386 CI
+        # job runs the tests where int is 32 bits.
+        - G115
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    staticcheck:
+      # golangci-lint's default set, without QF1001: rewriting boolean
+      # expressions by De Morgan's law makes byte-class checks harder to read.
+      checks:
+        - all
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        - -QF1001
+        - -QF1008
+
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - bodyclose
+          - errcheck
+          # Tests compare with == to assert that an error is not wrapped.
+          - errorlint
+          - gosec
+          - noctx
+
+formatters:
+  enable:
+    - gofmt

@@ -382,10 +382,10 @@ func (s *system) kleene(e cnode, vals []tv, why []error) (tv, error) {
 	out, w := tvFalse+tvTrue-wins, error(nil)
 	for _, a := range e.args {
 		v, aw := s.kleene(a, vals, why)
-		switch {
-		case v == wins:
+		switch v {
+		case wins:
 			return wins, nil
-		case v == tvUnknown:
+		case tvUnknown:
 			if out == tvUnknown {
 				w = mergeWhy(w, aw)
 			} else {

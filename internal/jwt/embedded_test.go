@@ -121,7 +121,11 @@ func TestVerifyWithEmbeddedKeyRejections(t *testing.T) {
 	}
 	ecJWK := pub(JWK{Key: &p256Key.PublicKey})
 	withPrivate := pub(JWK{Key: &p256Key.PublicKey})
-	withPrivate["d"] = b64.EncodeToString(p256Key.D.Bytes())
+	d, err := p256Key.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	withPrivate["d"] = b64.EncodeToString(d)
 	pinnedJWK := pub(JWK{Key: &p256Key.PublicKey, Algorithm: ES256})
 	otherJWK := pub(JWK{Key: &p384Key.PublicKey})
 	es := func(h map[string]any) string { return forge(t, ES256, p256Key, h, `{"jti":"x"}`) }

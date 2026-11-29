@@ -208,7 +208,7 @@ func testInsertHook(t *testing.T, c Config, s core.Store) {
 		Created: func(_ context.Context, _ any, tenant string, id core.Identity) error {
 			created++
 			if tenant != tenantA {
-				return fmt.Errorf("Created hook got tenant %q", tenant)
+				return fmt.Errorf("the Created hook got tenant %q", tenant)
 			}
 			seen = id
 			return nil
