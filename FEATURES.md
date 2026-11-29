@@ -23,7 +23,7 @@ decides when to release.
 | 2 | TOTP, recovery codes, passkeys, password reset, email verification, step-up, rate limiting hook |
 | 3 | Multi-tenancy: tenants as data, management API, secrets, tenant resolution |
 | 4 | Social login: generic OIDC, Google, GitHub, account linking |
-| 5 | ReBAC per tenant, cleanup on user deletion, `RequirePermission` |
+| 5 | ReBAC per tenant, transactional relationship writes, cleanup on user deletion, `RequirePermission` |
 | 6 | OpenID Connect Provider |
 | 7 | MCP authorization and resource servers |
 | 8 | Nested modules: pgx adapter, Redis ephemeral store |
@@ -39,6 +39,7 @@ decides when to release.
 | Password policy | ✅ | NIST SP 800-63B lengths (15 to 1024 code points by default, after NFC), exact-match blocklist, breach check with Pwned Passwords range queries; a failed check fails closed |
 | Pepper with rotation | ✅ | HMAC-SHA-256 before Argon2id, key ID in the hash, retired peppers verify and are replaced |
 | Importing hashes from another system | ✅ | `Users.ImportPasswordHash`: Argon2id, bcrypt, Werkzeug scrypt, Django PBKDF2-SHA256, with bounded costs; replaced by Argon2id on the next sign-in |
+| Deleting users | ✅ | `Users.Delete` removes the user, credentials, and live relationships in one transaction |
 | Disabled users | ✅ | Mapped to a boolean or timestamp column; rejected at sign-in and on every session use |
 | Hooks for creating users | ✅ | `InsertUser` and `UserCreated` run in the creating transaction |
 | Sign-up that does not reveal existing accounts | ✅ | With `Mailer` configured, existing and new accounts both return `verify_email` |
@@ -63,7 +64,7 @@ decides when to release.
 | Authentication time and methods (`auth_time`, `amr`) | ✅ | RFC 8176 values in `Session.AMR` |
 | Sessions bound to their tenant | ✅ | A token of one tenant is unknown in another |
 | Ending sessions of deleted or disabled users | ✅ | Checked on every use |
-| Listing and revoking a user's sessions | ⬜ | Planned for `Tenant.Users`, with disabling and deleting users |
+| Listing and revoking a user's sessions | ⬜ | Planned for `Tenant.Users` |
 | Pluggable ephemeral store | ✅ | `store.Store` and the `storetest` conformance suite, with tenant isolation tests |
 | Redis ephemeral store | ⬜ | Stage 8 |
 
@@ -89,6 +90,7 @@ decides when to release.
 |---|---|---|
 | Endpoints for sign-up, sign-in, sign-out and the session | ✅ | `authhttp.New` |
 | `Require` and `Optional` middleware | ✅ | The session in the context; an invalid session cookie is cleared |
+| `RequirePermission` middleware | ✅ | Uses the request tenant and session, with 403 for a denied permission |
 | Session cookies | ✅ | `__Host-` prefix, `Secure`, `HttpOnly`, `SameSite=Lax`, named after the tenant; several cookies of the name are rejected |
 | Bearer tokens | ✅ | `Header` carrier for clients that are not browsers |
 | Cross-site request protection | ✅ | `http.CrossOriginProtection` on state-changing requests with cookies; JSON bodies only |
@@ -126,19 +128,17 @@ decides when to release.
 | Context cancellation | ✅ | |
 | Write validation against the schema | ✅ | Batches are atomic |
 | Tuple string format (parse and format) | ✅ | `doc:readme#viewer@user:alice`, with a caveat `...@user:alice[office:{"ip":"10.0.0.1"}]`; fuzzed |
-| `TupleStore` interface and `MemoryStore` | ✅ | `MemoryStore` indexes subjects for reverse (subject) filters |
-| Persistent tuples in `sqlstore`, per tenant, removed with their user | ⬜ | Stage 5. The SQL tuple store of v0.0.2 is kept internally until then |
-| Checks from a session (`user:<id>`) and `authhttp.RequirePermission` | ⬜ | Stage 5 |
-| Observer events for checks | ⬜ | Stage 5, through the flow layer |
+| In-memory tuples per tenant | ✅ | `authent.NewMemoryStore()` includes a relationship store with reverse subject lookups |
+| Persistent tuples in `sqlstore` per tenant | ✅ | `Tenant.Relationships().Write` joins an application transaction through `sqlstore.WithTx` |
+| Checks from a session (`user:<id>`) | ✅ | `Tenant.Check` and `Handler.RequirePermission` |
+| Observer events for checks | ✅ | `check_permission` reports grants, denials, and errors |
 | `Expand` (userset tree) | ✅ | Follows `Computed` and `TupleToUserset`; usersets named by tuples are leaves |
 | `ListObjects` / `ListSubjects` | ✅ | Candidates from a walk over the tuples, filtered by `Check`, so every rewrite is exact; wildcards give "all except"; bounded and cancellable |
 | Consistency tokens (zookies) | ✅ | `Write` returns a `Revision`; every query reads one revision; `AtLeast` fails with `ErrFutureRevision` when the store is behind |
 | Text schema DSL | ✅ | `ParseSchema` and `Schema.String`, one to one with the Go API, which accepts the same names and nesting depth; errors carry line and column and quote at most 32 bytes of a name; fuzzed, and formatting is stable |
 | Caveats / conditional tuples (ABAC) | ✅ | `Caveat` declares a Go function with typed parameters; tuples store a context; `WithContext` supplies the rest; missing parameters give `*MissingContextError`, never true |
 | Bulk check | ✅ | `CheckBulk`: shared store reads and decided relations, ordered results, an error per item |
-| Parallel branch evaluation | ✅ | `WithConcurrency`; decided branches cancel their siblings; the evaluation limit is shared by all branches and fails closed |
-| Check result caching across requests | ✅ | `WithCheckCache`: bounded LRU keyed by check and revision; serves only results computed at the latest revision |
-| Watch API / change log | ✅ | `TupleStore.Changes` and `Engine.Watch`; `Prune` discards old history, after which it fails with `ErrRevisionExpired` |
+| Watch API / change log | ✅ | `Relationships.Watch` streams the tenant’s changes. `Prune` discards history before a revision. |
 | Exact semantics for `Exclusion` over data cycles | ✅ | Well-founded semantics; a relation that depends on its own exclusion fails closed with `ErrExclusionCycle` |
 
 ## Identity provider and MCP

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tohshi/authent/internal/core"
@@ -172,6 +173,7 @@ type Store struct {
 	newID   func() (string, error)
 	now     func() time.Time
 	stmt    statements
+	rebac   relationshipStatements
 }
 
 var (
@@ -207,6 +209,7 @@ func New(db *sql.DB, c Config) (*Store, error) {
 		s.newID = func() (string, error) { return core.NewUUIDv7(), nil }
 	}
 	s.stmt = s.buildStatements()
+	s.rebac = s.buildRelationshipStatements()
 	return s, nil
 }
 
@@ -354,17 +357,20 @@ func (s *Store) conn(ctx context.Context) DBTX {
 // transaction usable. fn receives a ctx that carries the transaction.
 func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx DBTX) error) error {
 	if tx := txFrom(ctx); tx != nil {
-		if _, err := tx.ExecContext(ctx, "SAVEPOINT authent_op"); err != nil {
+		// A hook can call another Store operation in the same transaction.
+		// In MySQL, reusing a savepoint name replaces the outer savepoint.
+		name := "authent_op_" + strconv.FormatUint(savepoints.Add(1), 10)
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
 			return fmt.Errorf("sqlstore: creating savepoint: %w", err)
 		}
 		if err := fn(ctx, tx); err != nil {
-			if _, rbErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT authent_op"); rbErr != nil {
+			if _, rbErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+name); rbErr != nil {
 				return errors.Join(err, fmt.Errorf("sqlstore: rolling back to savepoint: %w", rbErr))
 			}
-			_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT authent_op")
+			_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT "+name)
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT authent_op"); err != nil {
+		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT "+name); err != nil {
 			return fmt.Errorf("sqlstore: releasing savepoint: %w", err)
 		}
 		return nil
@@ -382,5 +388,7 @@ func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx DBTX) 
 	}
 	return nil
 }
+
+var savepoints atomic.Uint64
 
 func unixNano(n int64) time.Time { return time.Unix(0, n) }

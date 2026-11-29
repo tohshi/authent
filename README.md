@@ -5,7 +5,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Authentication for Go applications: configure it, and sign-up, sign-in and
-sessions work, kept in your own database. The flows do not depend on HTTP;
+sessions work, kept in your own database. Use relationship-based
+authorization to protect application resources per tenant. The flows do not depend on HTTP;
 `authhttp` serves them over `net/http`, and every part of it can be
 replaced. The root module depends only on the Go standard library and
 `golang.org/x` modules.
@@ -57,7 +58,7 @@ s, err := a.Default().Session(ctx, res.Session.Token)
 - [HTTP](docs/http.md): endpoints, cookies and headers, tenant resolution,
   cross-site requests
 - [Observability](docs/observability.md)
-- [ReBAC](docs/rebac.md): relationship-based authorization schemas
+- [ReBAC](docs/rebac.md): schemas, relationship management, and permission middleware
 
 See [FEATURES.md](FEATURES.md) for what is implemented, what is planned and
 what is out of scope.
@@ -66,10 +67,10 @@ what is out of scope.
 
 | Package | Purpose |
 |---|---|
-| `authent` | `New`, `Config`, `Tenant` and its flows, tenant management, `Secrets`, errors and codes, `Observer` |
+| `authent` | `New`, `Config`, `Tenant`, authentication and authorization, tenant management, `Secrets`, errors and codes, `Observer` |
 | `authent/authhttp` | `net/http` endpoints and middleware |
 | `authent/sqlstore` | Storage in PostgreSQL, MySQL or SQLite through `database/sql` |
-| `authent/rebac` | Relationship-based authorization |
+| `authent/rebac` | Relationship schemas, tuples, and query types |
 | `authent/store`, `authent/storetest` | Interface and conformance suite for keeping sessions elsewhere |
 
 ## Testing

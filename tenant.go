@@ -85,12 +85,13 @@ const (
 // request, with Auth.Tenant or Auth.TenantByDomain, rather than keeping
 // one, so that changed settings take effect.
 type Tenant struct {
-	a        *Auth
-	id       string
-	settings TenantSettings
-	sessions *session.Manager
-	absolute time.Duration
-	rp       *webauthn.RelyingParty
+	a             *Auth
+	id            string
+	settings      TenantSettings
+	sessions      *session.Manager
+	absolute      time.Duration
+	rp            *webauthn.RelyingParty
+	relationships Relationships
 	// totpIssuer is shown in authenticator apps.
 	totpIssuer string
 }
@@ -269,6 +270,12 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 		return nil, fmt.Errorf("authent: %w", err)
 	}
 	t := &Tenant{a: a, id: id, settings: s, sessions: m, absolute: absolute}
+	if a.schema != nil {
+		t.relationships, err = newRelationships(a, id)
+		if err != nil {
+			return nil, err
+		}
+	}
 	t.totpIssuer = s.Name
 	if t.totpIssuer == "" {
 		t.totpIssuer = "authent"

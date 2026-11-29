@@ -14,7 +14,7 @@ a, err := authent.New(authent.Config{
 | Field | |
 |---|---|
 | `Tenant` | The tenant ID |
-| `Op` | `sign_up`, `sign_in`, `session`, `sign_out`, `step_up`, `import_password_hash`, `complete_social` |
+| `Op` | `sign_up`, `sign_in`, `session`, `sign_out`, `step_up`, `import_password_hash`, `complete_social`, `check_permission`, `delete_user` |
 | `Outcome` | `success`, `rejected` (an `*authent.Error`), or `error` (no decision, such as a store failure) |
 | `Code` | Why a flow was rejected |
 | `Subject` | The user, on success only |

@@ -50,6 +50,8 @@ func Run(t *testing.T, c Config) {
 		{"LinkWithInsertHook", testLinkWithInsertHook},
 		{"ResetRemovesLinks", testResetRemovesLinks},
 		{"ConcurrentLink", testConcurrentLink},
+		{"Relationships", testRelationships},
+		{"ConcurrentUserDeletionAndGrant", testConcurrentUserDeletionAndGrant},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

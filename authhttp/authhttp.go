@@ -369,7 +369,7 @@ func (h *Handler) authenticate(r *http.Request) (*authent.Session, error) {
 
 type sessionKey struct{}
 
-// SessionFrom returns the session that Require or Optional stored in ctx.
+// SessionFrom returns the session stored by Require, RequirePermission or Optional.
 func SessionFrom(ctx context.Context) (*authent.Session, bool) {
 	s, ok := ctx.Value(sessionKey{}).(*authent.Session)
 	return s, ok

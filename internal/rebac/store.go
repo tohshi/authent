@@ -66,7 +66,9 @@ type Change struct {
 	Tuple    Tuple
 }
 
-func compareChanges(a, b Change) int {
+// CompareChanges orders events by revision, then deletes before writes,
+// then tuple string.
+func CompareChanges(a, b Change) int {
 	switch {
 	case a.Revision != b.Revision:
 		return compareRevisions(a.Revision, b.Revision)
@@ -188,8 +190,29 @@ func NewMemoryStore() *MemoryStore {
 func (m *MemoryStore) Write(_ context.Context, writes, deletes []Tuple) (Revision, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.write(writes, deletes), nil
+}
+
+// DeleteReference deletes live tuples on obj or with obj as their subject,
+// including usersets. History records the deletions at a single revision.
+func (m *MemoryStore) DeleteReference(obj Object) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var deletes []Tuple
+	for k, subjects := range m.index {
+		for subject, spans := range subjects {
+			if (k.obj == obj || subject.Object == obj) && len(spans) > 0 && spans[len(spans)-1].deleted == 0 {
+				deletes = append(deletes, Tuple{Object: k.obj, Relation: k.rel, Subject: subject})
+			}
+		}
+	}
+	m.write(nil, deletes)
+}
+
+// write applies changes with m.mu held.
+func (m *MemoryStore) write(writes, deletes []Tuple) Revision {
 	if len(writes) == 0 && len(deletes) == 0 {
-		return m.rev, nil
+		return m.rev
 	}
 	m.rev++
 	var changes []Change
@@ -217,9 +240,9 @@ func (m *MemoryStore) Write(_ context.Context, writes, deletes []Tuple) (Revisio
 			changes = append(changes, Change{m.rev, ChangeWrite, t})
 		}
 	}
-	slices.SortFunc(changes, compareChanges)
+	slices.SortFunc(changes, CompareChanges)
 	m.log = append(m.log, changes...)
-	return m.rev, nil
+	return m.rev
 }
 
 func (m *MemoryStore) Revision(context.Context) (Revision, error) {

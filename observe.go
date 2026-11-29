@@ -52,6 +52,8 @@ const (
 	OpStepUp             Op = "step_up"
 	OpImportPasswordHash Op = "import_password_hash"
 	OpCompleteSocial     Op = "complete_social"
+	OpCheckPermission    Op = "check_permission"
+	OpDeleteUser         Op = "delete_user"
 )
 
 // Outcome is how a flow ended.

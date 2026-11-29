@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/internal/rebac"
 	"github.com/tohshi/authent/internal/session"
 	"github.com/tohshi/authent/internal/totp"
 	"github.com/tohshi/authent/internal/webauthn"
@@ -29,6 +30,7 @@ type MemoryStore struct {
 	tenants    map[string]core.Tenant
 	domains    map[string]string // tenant ID by domain
 	links      map[linkKey]linkRecord
+	tuples     map[string]*rebac.MemoryStore
 }
 
 type tenantKey struct{ tenant, key string }
@@ -48,6 +50,7 @@ func NewMemoryStore() *MemoryStore {
 		tenants:    map[string]core.Tenant{},
 		domains:    map[string]string{},
 		links:      map[linkKey]linkRecord{},
+		tuples:     map[string]*rebac.MemoryStore{},
 	}
 }
 
