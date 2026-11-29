@@ -6,7 +6,8 @@
 
 Authentication for Go applications: configure it, and sign-up, sign-in and
 sessions work, kept in your own database. Use relationship-based
-authorization to protect application resources per tenant. The flows do not depend on HTTP;
+authorization to protect application resources per tenant, and OpenID
+Connect to sign users into other applications. The flows are transport-independent.
 `authhttp` serves them over `net/http`, and every part of it can be
 replaced. The root module depends only on the Go standard library and
 `golang.org/x` modules.
@@ -57,6 +58,7 @@ s, err := a.Default().Session(ctx, res.Session.Token)
   GitHub, and linking accounts
 - [HTTP](docs/http.md): endpoints, cookies and headers, tenant resolution,
   cross-site requests
+- [OpenID Connect Provider](docs/openid-provider.md)
 - [Observability](docs/observability.md)
 - [ReBAC](docs/rebac.md): schemas, relationship management, and permission middleware
 

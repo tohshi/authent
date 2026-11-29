@@ -179,3 +179,6 @@ type requirement is a second barrier: browsers cannot send
 
 Applications on another framework, or on gRPC, call the methods of
 `authent.Tenant` directly and transport the token themselves.
+
+See [OpenID Connect Provider](openid-provider.md) for OAuth
+endpoints and the login and consent interaction APIs.

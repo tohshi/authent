@@ -303,9 +303,11 @@ func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
 		if _, err := tx.ExecContext(ctx, s.stmt.deleteSubject, tenant, u.ID); err != nil {
 			return fmt.Errorf("sqlstore: deleting user's sessions: %w", err)
 		}
-		q := s.rebind("DELETE FROM " + s.table("pending") + " WHERE tenant_id = ? AND subject = ?")
-		if _, err := tx.ExecContext(ctx, q, tenant, u.ID); err != nil {
-			return fmt.Errorf("sqlstore: deleting user's pending flows: %w", err)
+		for _, table := range []string{"pending", "oauth"} {
+			q := s.rebind("DELETE FROM " + s.table(table) + " WHERE tenant_id = ? AND subject = ?")
+			if _, err := tx.ExecContext(ctx, q, tenant, u.ID); err != nil {
+				return fmt.Errorf("sqlstore: deleting user's %s: %w", table, err)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, s.stmt.deleteUser, tenant, arg); err != nil {
 			return fmt.Errorf("sqlstore: deleting user: %w", err)

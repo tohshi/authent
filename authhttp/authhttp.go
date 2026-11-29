@@ -142,6 +142,7 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("POST /social/{provider}/callback", h.socialCallbackPOST)
 	h.mux.HandleFunc("POST /sign-out", h.signOut)
 	h.mux.HandleFunc("GET /session", h.session)
+	h.registerOpenID()
 	return h
 }
 
@@ -151,8 +152,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	// The GET endpoints of social login start flows and redeem codes.
-	if h.limiter != nil && (r.Method == http.MethodPost || strings.HasPrefix(r.URL.Path, "/social/")) {
+	// Browser redirects can also start flows or redeem codes.
+	if h.limiter != nil && (r.Method == http.MethodPost || strings.HasPrefix(r.URL.Path, "/social/") || r.URL.Path == "/authorize" || r.URL.Path == "/end-session") {
 		allowed, err := h.limiter.Allow(r.Context(), r)
 		if err != nil {
 			h.fail(w, r, err)
@@ -286,6 +287,18 @@ type issuedBody struct {
 // the request carried is ended once a new one is issued, so that a
 // browser never holds two.
 func (h *Handler) result(w http.ResponseWriter, r *http.Request, res *authent.Result, err error) {
+	if err == nil {
+		if v := r.URL.Query()["interaction"]; len(v) > 0 {
+			if len(v) != 1 {
+				err = invalidOAuthRequest()
+			} else {
+				err = h.tenant(r).AuthorizationReturnTo(r.Context(), v[0], res)
+			}
+			if err != nil && res.Session != nil {
+				_ = h.tenant(r).SignOut(context.WithoutCancel(r.Context()), res.Session.Token)
+			}
+		}
+	}
 	if err != nil {
 		h.fail(w, r, err)
 		return

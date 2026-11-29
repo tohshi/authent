@@ -48,6 +48,7 @@ func (s *Store) Check(ctx context.Context) error {
 		{"flow_tokens", "tenant_id, token_hash, user_id, kind, expires_at"},
 		{"passkeys", "tenant_id, credential_id, user_id, sign_count, data"},
 		{"links", "tenant_id, issuer, subject, user_id, created_at"},
+		{"oauth", "tenant_id, kind, record_key, subject, version, expires_at, data"},
 		{"sessions", "tenant_id, token_hash, subject, version, expires_at, data"},
 		{"rebac_revisions", "tenant_id, rev, pruned_rev"},
 		{"rebac_tuples", "tenant_id, object_type, object_id, relation, subject_type, subject_id, subject_relation, caveat_name, caveat_context, created_rev, deleted_rev"},

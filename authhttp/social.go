@@ -36,7 +36,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request, in authent.Socia
 // socialStartGET sends the browser to the provider, so that a plain link
 // signs in.
 func (h *Handler) socialStartGET(w http.ResponseWriter, r *http.Request) {
-	redirect, err := h.start(w, r, authent.SocialStart{ReturnTo: r.URL.Query().Get("return_to")})
+	redirect, err := h.start(w, r, authent.SocialStart{ReturnTo: r.URL.Query().Get("return_to"), Interaction: r.URL.Query().Get("interaction")})
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -49,13 +49,14 @@ func (h *Handler) socialStartGET(w http.ResponseWriter, r *http.Request) {
 // an account to the user of the session.
 func (h *Handler) socialStartPOST(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		ReturnTo string `json:"return_to"`
-		Link     bool   `json:"link"`
+		ReturnTo    string `json:"return_to"`
+		Interaction string `json:"interaction"`
+		Link        bool   `json:"link"`
 	}
 	if !h.decode(w, r, &in) {
 		return
 	}
-	start := authent.SocialStart{ReturnTo: in.ReturnTo}
+	start := authent.SocialStart{ReturnTo: in.ReturnTo, Interaction: in.Interaction}
 	if in.Link {
 		token, err := h.carrier.Token(r)
 		if err != nil || token == "" {

@@ -21,6 +21,8 @@ const socialTTL = 10 * time.Minute
 
 // SocialStart is a request to sign in with a social login provider.
 type SocialStart struct {
+	// Interaction optionally resumes an OpenID login after the callback.
+	Interaction string
 	// ReturnTo is where the application sends the user when the flow
 	// ends, returned in Result.ReturnTo: a path such as "/settings", or
 	// an absolute URL on one of the tenant's Origins. Anything else fails
@@ -94,6 +96,17 @@ func (t *Tenant) StartSocial(ctx context.Context, provider string, in SocialStar
 	}
 	if t.a.pending == nil {
 		return nil, errors.New("authent: social login requires a PendingStore")
+	}
+	if in.Interaction != "" {
+		if in.ReturnTo != "" || in.SessionToken != "" {
+			return nil, reject(ErrInvalidInput, CodeInvalidRequest)
+		}
+		resume, err := t.authorizationResumeURL(ctx, in.Interaction)
+		if err != nil {
+			return nil, err
+		}
+		u, _ := url.Parse(resume)
+		in.ReturnTo = u.RequestURI()
 	}
 	returnTo, err := t.checkReturnTo(in.ReturnTo)
 	if err != nil {

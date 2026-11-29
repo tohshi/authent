@@ -166,7 +166,7 @@ func (p *Provider) Exchange(ctx context.Context, clientID, secret, code, redirec
 	if err != nil {
 		return TokenResponse{}, err
 	}
-	if record.Request.ClientID != clientID || record.Request.RedirectURI != redirectURI || !p.now().Before(record.Expires) || !validVerifier(verifier, record.Request.CodeChallenge) {
+	if record.Request.ClientID != clientID || record.Request.RedirectURI != redirectURI || !p.now().Before(record.Expires) || !VerifyPKCE(verifier, record.Request.CodeChallenge) {
 		return TokenResponse{}, ErrInvalidGrant
 	}
 	now := p.now()
@@ -219,7 +219,8 @@ func randomValue() (string, [32]byte, error) {
 	return raw, sha256.Sum256([]byte(raw)), nil
 }
 
-func validVerifier(verifier, challenge string) bool {
+// VerifyPKCE verifies an S256 PKCE verifier against its challenge.
+func VerifyPKCE(verifier, challenge string) bool {
 	if len(verifier) < 43 || len(verifier) > 128 {
 		return false
 	}

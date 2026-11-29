@@ -1,0 +1,3 @@
+kind: Added
+body: Run a tenant as an OpenID Connect Provider with confidential clients, S256 PKCE, login and consent interactions, JWT access tokens, rotating refresh tokens, UserInfo, discovery, signing key rotation, introspection, revocation and RP-initiated logout. Add the OAuth table and indexes from Store.Schema to your migrations.
+time: 2026-11-30T02:30:00+09:00
