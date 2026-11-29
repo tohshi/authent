@@ -74,6 +74,14 @@ func (s *Store) Schema() []string {
 		"data " + s.pick("BYTEA", "LONGBLOB", "BLOB") + " NOT NULL",
 		"PRIMARY KEY (tenant_id, credential_id)",
 	}, map[string]string{"passkeys_user_idx": "tenant_id, user_id"})...)
+	out = append(out, s.createTable("links", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL",
+		"issuer " + s.pick("TEXT", "VARBINARY(512)", "TEXT") + " NOT NULL",
+		"subject " + s.pick("TEXT", "VARBINARY(255)", "TEXT") + " NOT NULL",
+		"user_id " + s.idRefType() + " NOT NULL",
+		"created_at BIGINT NOT NULL",
+		"PRIMARY KEY (tenant_id, issuer, subject)",
+	}, map[string]string{"links_user_idx": "tenant_id, user_id"})...)
 	out = append(out, s.createTable("sessions",
 		[]string{
 			"tenant_id " + s.tenantType() + " NOT NULL",

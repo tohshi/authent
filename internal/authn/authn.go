@@ -33,6 +33,8 @@ const (
 	MethodWebAuthn Method = "webauthn"
 	MethodDPoP     Method = "dpop"
 	MethodAPIKey   Method = "apikey"
+	// MethodSocial is a sign-in vouched for by a social login provider.
+	MethodSocial Method = "social"
 )
 
 // Principal is an authenticated subject.

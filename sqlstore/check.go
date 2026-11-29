@@ -47,6 +47,7 @@ func (s *Store) Check(ctx context.Context) error {
 		{"pending", "tenant_id, token_hash, kind, subject, data, expires_at"},
 		{"flow_tokens", "tenant_id, token_hash, user_id, kind, expires_at"},
 		{"passkeys", "tenant_id, credential_id, user_id, sign_count, data"},
+		{"links", "tenant_id, issuer, subject, user_id, created_at"},
 		{"sessions", "tenant_id, token_hash, subject, version, expires_at, data"},
 	} {
 		if err := probe(ctx, db, "SELECT "+t.cols+" FROM "+s.table(t.name)+" WHERE 1 = 0"); err != nil {

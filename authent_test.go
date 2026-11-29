@@ -126,6 +126,7 @@ func TestNewRejectsBadConfig(t *testing.T) {
 		"short pepper":     {Store: NewMemoryStore(), Password: &PasswordPolicy{Pepper: &Pepper{ID: "p", Key: []byte("short")}}},
 		"bad pepper ID":    {Store: NewMemoryStore(), Password: &PasswordPolicy{Pepper: &Pepper{ID: "p-1", Key: make([]byte, 32)}}},
 		"negative timeout": {Store: NewMemoryStore(), Tenant: &TenantSettings{Session: SessionPolicy{IdleTimeout: -time.Second}}},
+		"bad provider":     {Store: NewMemoryStore(), Tenant: &TenantSettings{Providers: []Provider{Google("", "s", "https://example.com/cb")}}},
 	} {
 		c.argon2 = cheap
 		if _, err := New(c); err == nil {

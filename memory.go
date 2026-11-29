@@ -28,6 +28,7 @@ type MemoryStore struct {
 	passkeys   map[tenantKey]webauthn.Credential
 	tenants    map[string]core.Tenant
 	domains    map[string]string // tenant ID by domain
+	links      map[linkKey]linkRecord
 }
 
 type tenantKey struct{ tenant, key string }
@@ -46,6 +47,7 @@ func NewMemoryStore() *MemoryStore {
 		passkeys:   map[tenantKey]webauthn.Credential{},
 		tenants:    map[string]core.Tenant{},
 		domains:    map[string]string{},
+		links:      map[linkKey]linkRecord{},
 	}
 }
 
@@ -58,6 +60,14 @@ func (m *MemoryStore) CreateIdentity(ctx context.Context, tenant string, n core.
 		m.mu.Unlock()
 		return core.Identity{}, core.ErrExists
 	}
+	if l := n.Link; l != nil {
+		if r, ok := m.links[linkKey{tenant, l.Issuer, l.Subject}]; ok {
+			if _, live := m.identities[tenantKey{tenant, r.id}]; live {
+				m.mu.Unlock()
+				return core.Identity{}, core.ErrExists
+			}
+		}
+	}
 	m.emails[email] = ""
 	m.mu.Unlock()
 
@@ -69,6 +79,9 @@ func (m *MemoryStore) CreateIdentity(ctx context.Context, tenant string, n core.
 		if _, taken := m.identities[tenantKey{tenant, id.ID}]; taken {
 			err = fmt.Errorf("authent: Hooks.InsertUser returned the ID %q of an existing user", id.ID)
 		}
+	}
+	if err == nil && n.Link != nil {
+		err = m.putLink(tenant, id.ID, *n.Link)
 	}
 	if err != nil {
 		delete(m.emails, email)

@@ -32,6 +32,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"runtime"
 	"time"
 
@@ -60,6 +61,10 @@ type Auth struct {
 	mailer    Mailer
 	passkey   *PasskeyPolicy
 
+	httpClient           *http.Client
+	conns                connectors
+	githubWeb, githubAPI string
+
 	def *Tenant
 }
 
@@ -77,16 +82,26 @@ func New(c Config) (*Auth, error) {
 		passkey:   c.Passkey,
 		secrets:   c.Secrets,
 		now:       c.now,
+
+		httpClient: c.HTTPClient,
+		conns:      connectors{m: map[string]cachedConnector{}},
+		githubWeb:  c.githubWeb,
+		githubAPI:  c.githubAPI,
 	}
 	if a.ephemeral == nil {
 		a.ephemeral = c.Store.Ephemeral()
 	}
-	if c.TOTP != nil || c.Passkey != nil {
-		var ok bool
-		a.pending, ok = a.ephemeral.(store.PendingStore)
-		if !ok {
-			return nil, errors.New("authent: MFA requires a PendingStore")
-		}
+	// Social login needs it too, but its providers are data, which New
+	// does not see: StartSocial fails without it.
+	a.pending, _ = a.ephemeral.(store.PendingStore)
+	if (c.TOTP != nil || c.Passkey != nil) && a.pending == nil {
+		return nil, errors.New("authent: MFA requires a PendingStore")
+	}
+	if a.httpClient == nil {
+		a.httpClient = &http.Client{Timeout: 10 * time.Second}
+	}
+	if a.githubWeb == "" {
+		a.githubWeb, a.githubAPI = "https://github.com", "https://api.github.com"
 	}
 	if c.TOTP != nil {
 		if c.Secrets == nil {
@@ -188,6 +203,9 @@ const (
 	StepDone         Step = "done"
 	StepSecondFactor Step = "second_factor"
 	StepVerifyEmail  Step = "verify_email"
+	// StepLinked means CompleteSocial linked an account to the user who
+	// started the flow. It issues no session.
+	StepLinked Step = "linked"
 )
 
 // Result is the outcome of a flow that may sign a user in.
@@ -198,6 +216,10 @@ type Result struct {
 	Session *IssuedSession
 	Pending string
 	Factors []FactorKind
+	// ReturnTo is where to send the user when the flow ends, as the
+	// application asked when it started the flow, such as with
+	// SocialStart.ReturnTo. It is empty if it did not ask.
+	ReturnTo string
 }
 
 // FactorKind names an available second factor.

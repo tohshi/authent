@@ -2,9 +2,7 @@ package authent
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -23,12 +21,15 @@ func pendingHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 func (t *Tenant) newPending(ctx context.Context, kind, subject string, data []byte) (string, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	return t.putPending(ctx, kind, subject, data, t.a.now().Add(pendingTTL))
+}
+
+func (t *Tenant) putPending(ctx context.Context, kind, subject string, data []byte, expires time.Time) (string, error) {
+	token, err := randomToken()
+	if err != nil {
 		return "", err
 	}
-	token := base64.RawURLEncoding.EncodeToString(raw)
-	err := t.a.pending.PutPending(ctx, t.id, pendingHash(token), store.Pending{Kind: kind, Subject: subject, Data: data, ExpiresAt: t.a.now().Add(pendingTTL)})
+	err = t.a.pending.PutPending(ctx, t.id, pendingHash(token), store.Pending{Kind: kind, Subject: subject, Data: data, ExpiresAt: expires})
 	if err != nil {
 		return "", fmt.Errorf("authent: storing pending flow: %w", err)
 	}
@@ -257,7 +258,7 @@ func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*R
 		return nil, reject(ErrInvalidInput, CodeInvalidRequest)
 	}
 	now := t.a.now()
-	token, s, err := t.sessions.CreateFactors(ctx, authn.Principal{Subject: p.Subject, Method: authn.MethodPassword, AuthTime: now}, principal)
+	token, s, err := t.sessions.CreateFactors(ctx, authn.Principal{Subject: p.Subject, Method: firstFactor(p), AuthTime: now}, principal)
 	if err != nil {
 		return nil, fmt.Errorf("authent: creating MFA session: %w", err)
 	}

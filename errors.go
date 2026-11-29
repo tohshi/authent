@@ -80,7 +80,8 @@ const (
 	// CodePasswordBreached is a new password found in breach data.
 	CodePasswordBreached Code = "password_breached"
 	// CodeAccountExists is a sign-up for an email that already has an
-	// account in the tenant.
+	// account in the tenant, or a social login with an account that
+	// cannot be linked to the user with its email automatically.
 	CodeAccountExists Code = "account_exists"
 	// CodeUserNotFound is a management request for a user that does not
 	// exist.
@@ -106,6 +107,26 @@ const (
 	// CodeDefaultTenant is a change to the default tenant that only
 	// Config can make.
 	CodeDefaultTenant Code = "default_tenant"
+
+	// CodeProviderNotFound is a social login with a provider that the
+	// tenant does not have.
+	CodeProviderNotFound Code = "provider_not_found"
+	// CodeProviderDenied is a callback in which the provider reports an
+	// error, such as a user who did not consent.
+	CodeProviderDenied Code = "provider_denied"
+	// CodeInvalidReturnTo is a SocialStart.ReturnTo that is neither a
+	// path nor a URL on an origin of the tenant.
+	CodeInvalidReturnTo Code = "invalid_return_to"
+	// CodeAccountLinked is an account at a provider that is linked to
+	// another user.
+	CodeAccountLinked Code = "account_linked"
+	// CodeLinkNotFound is a request to unlink an account that the user
+	// has not linked.
+	CodeLinkNotFound Code = "link_not_found"
+	// CodeLinkRequired is a social login, with Config.Mailer, with an
+	// account that is not linked and whose address the provider does not
+	// vouch for. The user signs in another way and links the account.
+	CodeLinkRequired Code = "link_required"
 )
 
 // Codes that appear only in Events. Errors carry CodeInvalidCredentials

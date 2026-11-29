@@ -275,7 +275,7 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 		if mfa.Subject != id.ID {
 			return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 		}
-		principals = append([]authn.Principal{{Subject: id.ID, Method: authn.MethodPassword, AuthTime: t.a.now()}}, principals...)
+		principals = append([]authn.Principal{{Subject: id.ID, Method: firstFactor(mfa), AuthTime: t.a.now()}}, principals...)
 	}
 	token, s, err := t.sessions.CreateFactors(ctx, principals...)
 	if err != nil {

@@ -53,6 +53,10 @@ type TenantSettings struct {
 	RPID string
 	// Session sets how long sessions last.
 	Session SessionPolicy
+	// Providers are the social login providers of the tenant. Their
+	// client secrets are stored encrypted with Config.Secrets, which is
+	// required to store a provider with a secret.
+	Providers []Provider
 	// Disabled stops the tenant: its flows fail with CodeTenantDisabled
 	// and its sessions are not accepted. Signing out and management still
 	// work.
@@ -94,10 +98,15 @@ type Tenant struct {
 // ID returns the tenant's ID.
 func (t *Tenant) ID() string { return t.id }
 
-// Settings returns the settings the Tenant was loaded with, normalized.
+// Settings returns the settings the Tenant was loaded with, normalized,
+// including the client secrets of its providers.
 func (t *Tenant) Settings() TenantSettings {
 	s := t.settings
 	s.Origins = slices.Clone(s.Origins)
+	s.Providers = slices.Clone(s.Providers)
+	for i := range s.Providers {
+		s.Providers[i].Scopes = slices.Clone(s.Providers[i].Scopes)
+	}
 	return s
 }
 
@@ -143,7 +152,7 @@ func (a *Auth) loadTenant(c core.Tenant, err error) (*Tenant, error) {
 	case err != nil:
 		return nil, fmt.Errorf("authent: loading tenant: %w", err)
 	}
-	s, err := decodeSettings(c)
+	s, err := a.decodeSettings(c)
 	if err != nil {
 		return nil, fmt.Errorf("authent: settings of tenant %q: %w", c.ID, err)
 	}
@@ -215,7 +224,7 @@ func (a *Auth) prepareTenant(id string, s TenantSettings) (*Tenant, core.Tenant,
 	if err != nil {
 		return nil, core.Tenant{}, &Error{Code: CodeInvalidTenantSettings, Kind: ErrInvalidInput, Err: err}
 	}
-	c, err := encodeSettings(id, s)
+	c, err := a.encodeSettings(id, s)
 	if err != nil {
 		return nil, core.Tenant{}, err
 	}
@@ -316,6 +325,9 @@ func normalizeSettings(s TenantSettings) (TenantSettings, error) {
 	if s.Session.IdleTimeout < 0 || s.Session.AbsoluteTimeout < 0 {
 		return s, errors.New("negative session timeout")
 	}
+	if s.Providers, err = normalizeProviders(s.Providers); err != nil {
+		return s, err
+	}
 	s.Origins = slices.Clone(s.Origins)
 	if len(s.Origins) == 0 {
 		if s.RPID != "" {
@@ -398,26 +410,67 @@ func isLoopback(host string) bool {
 // storedSettings are the settings kept in core.Tenant.Settings. The ID,
 // domain and state have columns of their own.
 type storedSettings struct {
-	Name            string        `json:"name,omitempty"`
-	Issuer          string        `json:"issuer,omitempty"`
-	Origins         []string      `json:"origins,omitempty"`
-	RPID            string        `json:"rp_id,omitempty"`
-	IdleTimeout     time.Duration `json:"idle_timeout,omitempty"`
-	AbsoluteTimeout time.Duration `json:"absolute_timeout,omitempty"`
+	Name            string           `json:"name,omitempty"`
+	Issuer          string           `json:"issuer,omitempty"`
+	Origins         []string         `json:"origins,omitempty"`
+	RPID            string           `json:"rp_id,omitempty"`
+	IdleTimeout     time.Duration    `json:"idle_timeout,omitempty"`
+	AbsoluteTimeout time.Duration    `json:"absolute_timeout,omitempty"`
+	Providers       []storedProvider `json:"providers,omitempty"`
 }
 
-func encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
-	raw, err := json.Marshal(storedSettings{
+// storedProvider is a Provider with its client secret sealed.
+type storedProvider struct {
+	ID          string       `json:"id"`
+	Kind        ProviderKind `json:"kind"`
+	Issuer      string       `json:"issuer,omitempty"`
+	ClientID    string       `json:"client_id"`
+	Secret      []byte       `json:"secret,omitempty"`
+	RedirectURL string       `json:"redirect_url"`
+	Scopes      []string     `json:"scopes,omitempty"`
+	TrustEmail  bool         `json:"trust_email,omitempty"`
+}
+
+// purposeClientSecret is the purpose of a sealed client secret of a
+// provider.
+const purposeClientSecret = "provider_client_secret"
+
+// clientSecretAAD binds the secret of p to the tenant, and to the
+// provider it authenticates to, so that a secret moved to the settings
+// of another provider is never sent to it.
+func clientSecretAAD(tenant string, p storedProvider) []byte {
+	return secretAAD(purposeClientSecret, tenant, p.ID, string(p.Kind), p.Issuer, p.ClientID)
+}
+
+func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
+	st := storedSettings{
 		Name: s.Name, Issuer: s.Issuer, Origins: s.Origins, RPID: s.RPID,
 		IdleTimeout: s.Session.IdleTimeout, AbsoluteTimeout: s.Session.AbsoluteTimeout,
-	})
+	}
+	for _, p := range s.Providers {
+		sp := storedProvider{
+			ID: p.ID, Kind: p.Kind, Issuer: p.Issuer, ClientID: p.ClientID,
+			RedirectURL: p.RedirectURL, Scopes: p.Scopes, TrustEmail: p.TrustEmail,
+		}
+		if p.ClientSecret != "" {
+			if a.secrets == nil {
+				return core.Tenant{}, fmt.Errorf("authent: provider %q has a client secret, which needs Config.Secrets", p.ID)
+			}
+			var err error
+			if sp.Secret, err = a.secrets.Seal([]byte(p.ClientSecret), clientSecretAAD(id, sp)); err != nil {
+				return core.Tenant{}, fmt.Errorf("authent: sealing client secret of provider %q: %w", p.ID, err)
+			}
+		}
+		st.Providers = append(st.Providers, sp)
+	}
+	raw, err := json.Marshal(st)
 	if err != nil {
 		return core.Tenant{}, fmt.Errorf("authent: encoding tenant settings: %w", err)
 	}
 	return core.Tenant{ID: id, Domain: s.Domain, Disabled: s.Disabled, Settings: raw}, nil
 }
 
-func decodeSettings(c core.Tenant) (TenantSettings, error) {
+func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 	var st storedSettings
 	if err := json.Unmarshal(c.Settings, &st); err != nil {
 		return TenantSettings{}, err
@@ -426,6 +479,23 @@ func decodeSettings(c core.Tenant) (TenantSettings, error) {
 		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, Origins: st.Origins, RPID: st.RPID,
 		Session:  SessionPolicy{IdleTimeout: st.IdleTimeout, AbsoluteTimeout: st.AbsoluteTimeout},
 		Disabled: c.Disabled,
+	}
+	for _, sp := range st.Providers {
+		p := Provider{
+			ID: sp.ID, Kind: sp.Kind, Issuer: sp.Issuer, ClientID: sp.ClientID,
+			RedirectURL: sp.RedirectURL, Scopes: sp.Scopes, TrustEmail: sp.TrustEmail,
+		}
+		if sp.Secret != nil {
+			if a.secrets == nil {
+				return TenantSettings{}, fmt.Errorf("provider %q has a sealed client secret, which needs Config.Secrets", sp.ID)
+			}
+			secret, err := a.secrets.Open(sp.Secret, clientSecretAAD(c.ID, sp))
+			if err != nil {
+				return TenantSettings{}, fmt.Errorf("opening client secret of provider %q: %w", sp.ID, err)
+			}
+			p.ClientSecret = string(secret)
+		}
+		s.Providers = append(s.Providers, p)
 	}
 	return normalizeSettings(s)
 }

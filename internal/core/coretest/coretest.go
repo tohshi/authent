@@ -46,6 +46,10 @@ func Run(t *testing.T, c Config) {
 		{"ConcurrentCreateWithInsertHook", testConcurrentCreateWithInsertHook},
 		{"TenantRecords", testTenantRecords},
 		{"CredentialTenants", testCredentialTenants},
+		{"Links", testLinks},
+		{"LinkWithInsertHook", testLinkWithInsertHook},
+		{"ResetRemovesLinks", testResetRemovesLinks},
+		{"ConcurrentLink", testConcurrentLink},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
