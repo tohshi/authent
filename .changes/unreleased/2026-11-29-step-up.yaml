@@ -1,0 +1,3 @@
+kind: Added
+body: '`Tenant.StepUp` and `POST /step-up` reauthenticate a session with a password and rotate its token without extending its absolute lifetime.'
+time: 2026-11-29T23:40:00.000000+09:00

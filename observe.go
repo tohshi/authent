@@ -49,6 +49,7 @@ const (
 	OpSignIn             Op = "sign_in"
 	OpSession            Op = "session"
 	OpSignOut            Op = "sign_out"
+	OpStepUp             Op = "step_up"
 	OpImportPasswordHash Op = "import_password_hash"
 )
 

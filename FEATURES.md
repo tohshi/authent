@@ -44,7 +44,7 @@ decides when to release.
 | Sign-up that does not reveal existing accounts | ⬜ | Stage 2, with email verification; sign-up now fails with `account_exists` |
 | Password reset and email verification | ⬜ | Stage 2 |
 | TOTP, recovery codes and passkeys | ⬜ | Stage 2 |
-| Step-up authentication | ⬜ | Stage 2 |
+| Step-up authentication | ◐ | Password reauthentication rotates the session; second-factor step-up is pending |
 | Rate limiting | ✅ | `authhttp.Options.Limiter` hook; application supplies its policy and counters |
 | Social login (generic OIDC, Google, GitHub) | ⬜ | Stage 4 |
 | Account lockout | ➖ | Lets an attacker lock users out; rate limiting covers guessing |

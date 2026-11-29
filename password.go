@@ -138,18 +138,29 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 // signInPassword returns, besides the result, a more specific Code for
 // the Event than the error carries.
 func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, string, Code, error) {
+	subject, code, err := t.authenticatePassword(ctx, c)
+	if err != nil {
+		return nil, "", code, err
+	}
+	res, err := t.issue(ctx, subject, authn.MethodPassword)
+	return res, subject, code, err
+}
+
+// authenticatePassword checks a password without issuing a session. It is
+// shared by sign-in and step-up, so a failed step-up never creates a session.
+func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, Code, error) {
 	a := t.a
 	if a.hasher == nil {
-		return nil, "", "", reject(ErrInvalidInput, CodeMethodDisabled)
+		return "", "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	invalid := reject(ErrUnauthenticated, CodeInvalidCredentials)
 	if len(c.Password) > a.maxBytes {
 		// Longer than any password the policy allows.
-		return nil, "", "", invalid
+		return "", "", invalid
 	}
-	unknown := func() (*Result, string, Code, error) {
+	unknown := func() (string, Code, error) {
 		_ = a.hasher.Verify(c.Password, a.dummyHash)
-		return nil, "", CodeUnknownUser, invalid
+		return "", CodeUnknownUser, invalid
 	}
 	email, err := NormalizeEmail(c.Email)
 	if err != nil {
@@ -160,26 +171,22 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, strin
 	case errors.Is(err, core.ErrNotFound):
 		return unknown()
 	case err != nil:
-		return nil, "", "", fmt.Errorf("authent: looking up password: %w", err)
+		return "", "", fmt.Errorf("authent: looking up password: %w", err)
 	}
 	rehash, err := a.hasher.Upgrade(c.Password, hash)
 	switch {
 	case errors.Is(err, password.ErrMismatch):
-		return nil, "", "", invalid
+		return "", "", invalid
 	case err != nil:
-		return nil, "", "", fmt.Errorf("authent: stored password hash of user %q: %w", id.ID, err)
+		return "", "", fmt.Errorf("authent: stored password hash of user %q: %w", id.ID, err)
 	}
 	if id.Disabled {
-		return nil, "", CodeAccountDisabled, invalid
+		return "", CodeAccountDisabled, invalid
 	}
 	if rehash != "" {
 		if _, err := a.core.ReplacePassword(ctx, t.id, id.ID, hash, rehash); err != nil {
-			return nil, "", "", fmt.Errorf("authent: upgrading password hash: %w", err)
+			return "", "", fmt.Errorf("authent: upgrading password hash: %w", err)
 		}
 	}
-	res, err := t.issue(ctx, id.ID, authn.MethodPassword)
-	if err != nil {
-		return nil, "", "", err
-	}
-	return res, id.ID, "", nil
+	return id.ID, "", nil
 }

@@ -21,6 +21,7 @@ func app(w http.ResponseWriter, r *http.Request) {
 |---|---|---|
 | `POST /sign-up` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}` |
 | `POST /sign-in` | `{"email", "password"}` | 200, as for sign-up |
+| `POST /step-up` | `{"email", "password"}` with current session | 200, rotated session; old token expires |
 | `POST /sign-out` | | 204 |
 | `GET /session` | | 200 `{"id", "tenant", "subject", "auth_time", "amr", "created_at", "expires_at"}` |
 

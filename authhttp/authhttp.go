@@ -98,6 +98,7 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux = http.NewServeMux()
 	h.mux.HandleFunc("POST /sign-up", h.signUp)
 	h.mux.HandleFunc("POST /sign-in", h.signIn)
+	h.mux.HandleFunc("POST /step-up", h.stepUp)
 	h.mux.HandleFunc("POST /sign-out", h.signOut)
 	h.mux.HandleFunc("GET /session", h.session)
 	return h
@@ -171,6 +172,24 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.tenant(r).SignIn(r.Context(), authent.Password{Email: in.Email, Password: in.Password})
+	h.result(w, r, res, err)
+}
+
+func (h *Handler) stepUp(w http.ResponseWriter, r *http.Request) {
+	token, err := h.carrier.Token(r)
+	if err != nil {
+		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidSession, Kind: authent.ErrUnauthenticated, Err: err})
+		return
+	}
+	if token == "" {
+		h.fail(w, r, &authent.Error{Code: authent.CodeUnauthenticated, Kind: authent.ErrUnauthenticated})
+		return
+	}
+	var in credentials
+	if !h.decode(w, r, &in) {
+		return
+	}
+	res, err := h.tenant(r).StepUp(r.Context(), token, authent.Password{Email: in.Email, Password: in.Password})
 	h.result(w, r, res, err)
 }
 
