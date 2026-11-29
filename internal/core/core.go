@@ -1,0 +1,102 @@
+// Package core defines the store that holds the durable data of authent:
+// identities and their credentials. Unlike the ephemeral store, it is
+// internal, so that its operations can grow with authent without breaking
+// outside implementations. sqlstore and the memory store of package
+// authent implement it, and coretest checks them.
+//
+// Every operation is scoped to a tenant. Emails are passed in normal form
+// (see authent.NormalizeEmail); stores compare them byte by byte.
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"time"
+
+	"github.com/tohshi/authent/store"
+)
+
+var (
+	// ErrNotFound is returned for an identity or credential that does not
+	// exist in the tenant.
+	ErrNotFound = errors.New("authent: not found")
+	// ErrExists is returned when an identity with the same email already
+	// exists in the tenant.
+	ErrExists = errors.New("authent: already exists")
+)
+
+// Identity is what authent needs to know about a user to make security
+// decisions. The application keeps the profile.
+type Identity struct {
+	ID            string
+	Email         string
+	EmailVerified bool
+	// Disabled is always false for stores that have no place to record it.
+	Disabled bool
+}
+
+// NewIdentity is an identity to create.
+type NewIdentity struct {
+	Email         string
+	EmailVerified bool
+}
+
+// Hooks let the application take part in creating an identity. Both run
+// inside the transaction that creates it, with a ctx that carries the
+// transaction. tx is the store's transaction handle, an sqlstore.DBTX, or
+// nil for stores without one. An error from either aborts the creation.
+type Hooks struct {
+	// Insert, if set, creates the identity row instead of the store and
+	// returns its ID.
+	Insert func(ctx context.Context, tx any, tenant string, n NewIdentity) (string, error)
+	// Created, if set, is called after the identity and its credentials
+	// are written.
+	Created func(ctx context.Context, tx any, tenant string, id Identity) error
+}
+
+// Store holds durable data. Implementations must be safe for concurrent
+// use.
+type Store interface {
+	// CreateIdentity creates an identity and, if passwordHash is not
+	// empty, its password, in one transaction. It returns ErrExists if
+	// the tenant has an identity with the same email.
+	CreateIdentity(ctx context.Context, tenant string, n NewIdentity, passwordHash string, h Hooks) (Identity, error)
+	// Identity returns the identity with the given ID.
+	Identity(ctx context.Context, tenant, id string) (Identity, error)
+	// PasswordByEmail returns the identity with the given email and its
+	// password hash. It returns ErrNotFound if there is no such identity
+	// or it has no password.
+	PasswordByEmail(ctx context.Context, tenant, email string) (Identity, string, error)
+	// SetPassword sets the password hash of an identity, replacing any
+	// previous one. It returns ErrNotFound if the identity does not exist.
+	SetPassword(ctx context.Context, tenant, id, hash string) error
+	// ReplacePassword sets the password hash of an identity to hash if it
+	// is still old. It reports whether it did.
+	ReplacePassword(ctx context.Context, tenant, id, old, hash string) (bool, error)
+	// Ephemeral returns the ephemeral store kept in the same backend.
+	Ephemeral() store.Store
+}
+
+// NewUUIDv7 returns a random UUID of version 7 (RFC 9562 §5.7) in its
+// canonical text form. Its first 48 bits are the Unix time in
+// milliseconds, so IDs created later sort later in most cases.
+func NewUUIDv7() string {
+	var u [16]byte
+	rand.Read(u[6:])
+	var ms [8]byte
+	binary.BigEndian.PutUint64(ms[:], uint64(time.Now().UnixMilli()))
+	copy(u[:6], ms[2:])
+	u[6] = u[6]&0x0f | 0x70
+	u[8] = u[8]&0x3f | 0x80
+	var b [36]byte
+	hex.Encode(b[0:8], u[0:4])
+	hex.Encode(b[9:13], u[4:6])
+	hex.Encode(b[14:18], u[6:8])
+	hex.Encode(b[19:23], u[8:10])
+	hex.Encode(b[24:], u[10:])
+	b[8], b[13], b[18], b[23] = '-', '-', '-', '-'
+	return string(b[:])
+}

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/tohshi/authent"
+	"github.com/tohshi/authent/internal/authn"
 )
 
 type failures struct {
@@ -20,22 +20,22 @@ func (f *failures) Errorf(format string, args ...any) {
 
 func TestNoSecretsFindsEveryField(t *testing.T) {
 	const secret = "s3cr3t"
-	for _, e := range []authent.Event{
+	for _, e := range []authn.Event{
 		{Subject: "x" + secret},
-		{Reason: authent.Reason(secret)},
-		{Method: authent.Method(secret)},
+		{Reason: authn.Reason(secret)},
+		{Method: authn.Method(secret)},
 		{ObjectType: secret},
 		{Relation: secret},
-		{Decision: authent.Decision(secret)},
+		{Decision: authn.Decision(secret)},
 	} {
 		f := &failures{TB: t}
-		NoSecrets(f, []authent.Event{e}, secret)
+		NoSecrets(f, []authn.Event{e}, secret)
 		if len(f.errors) != 1 {
 			t.Errorf("%+v: %d failures, want 1", e, len(f.errors))
 		}
 	}
 	f := &failures{TB: t}
-	NoSecrets(f, []authent.Event{{Subject: "alice", Evaluations: 3}}, secret)
+	NoSecrets(f, []authn.Event{{Subject: "alice", Evaluations: 3}}, secret)
 	if len(f.errors) != 0 {
 		t.Errorf("clean event: %v", f.errors)
 	}

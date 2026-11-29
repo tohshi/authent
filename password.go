@@ -1,0 +1,185 @@
+package authent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/tohshi/authent/internal/authn"
+	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/internal/password"
+)
+
+// SignUp is a request to create an account.
+type SignUp struct {
+	Email    string
+	Password string
+}
+
+// Credential is something a user signs in with. Password is the only
+// Credential in this version.
+type Credential interface {
+	credential()
+}
+
+// Password is an email address and password.
+type Password struct {
+	Email    string
+	Password string
+}
+
+func (Password) credential() {}
+
+// SignUp creates an account with an email address and password and signs
+// the user in. The password must satisfy the PasswordPolicy. An email that
+// already has an account in the tenant fails with CodeAccountExists.
+func (t *Tenant) SignUp(ctx context.Context, in SignUp) (*Result, error) {
+	o := t.observe(OpSignUp)
+	res, subject, err := t.signUp(ctx, in)
+	return res, o.done(ctx, subject, err)
+}
+
+func (t *Tenant) signUp(ctx context.Context, in SignUp) (*Result, string, error) {
+	a := t.a
+	if a.hasher == nil {
+		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	email, err := NormalizeEmail(in.Email)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(in.Password) > a.maxBytes {
+		// Sign-in rejects longer input, whatever its normal form.
+		return nil, "", reject(ErrInvalidInput, CodePasswordTooLong)
+	}
+	hash, err := a.policy.Hash(ctx, a.hasher, in.Password)
+	if err != nil {
+		return nil, "", policyError(err)
+	}
+	id, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email}, hash, a.coreHooks())
+	switch {
+	case errors.Is(err, core.ErrExists):
+		return nil, "", reject(ErrConflict, CodeAccountExists)
+	case err != nil:
+		return nil, "", fmt.Errorf("authent: creating user: %w", err)
+	}
+	// A reused ID must not inherit sessions of a deleted user.
+	if err := a.ephemeral.DeleteSessions(ctx, t.id, id.ID); err != nil {
+		return nil, "", fmt.Errorf("authent: clearing sessions of new user: %w", err)
+	}
+	res, err := t.issue(ctx, id.ID, authn.MethodPassword)
+	if err != nil {
+		return nil, "", err
+	}
+	return res, id.ID, nil
+}
+
+// policyError turns a rejection by the password policy into an *Error.
+// Failures of a breach check are returned as they are.
+func policyError(err error) error {
+	for sentinel, code := range map[error]Code{
+		password.ErrTooShort:        CodePasswordTooShort,
+		password.ErrTooLong:         CodePasswordTooLong,
+		password.ErrBlocked:         CodePasswordBlocked,
+		password.ErrBreached:        CodePasswordBreached,
+		password.ErrInvalidEncoding: CodeInvalidPassword,
+	} {
+		if errors.Is(err, sentinel) {
+			return reject(ErrInvalidInput, code)
+		}
+	}
+	return fmt.Errorf("authent: checking password: %w", err)
+}
+
+func (a *Auth) coreHooks() core.Hooks {
+	var h core.Hooks
+	if insert := a.hooks.InsertUser; insert != nil {
+		h.Insert = func(ctx context.Context, tx any, tenant string, n core.NewIdentity) (string, error) {
+			db, _ := tx.(DBTX)
+			id, err := insert(ctx, db, NewUser{Tenant: tenant, Email: n.Email, EmailVerified: n.EmailVerified})
+			if err == nil && id == "" {
+				err = errors.New("authent: Hooks.InsertUser returned an empty ID")
+			}
+			return id, err
+		}
+	}
+	if created := a.hooks.UserCreated; created != nil {
+		h.Created = func(ctx context.Context, tx any, tenant string, id core.Identity) error {
+			db, _ := tx.(DBTX)
+			return created(ctx, db, User{Tenant: tenant, ID: id.ID, Email: id.Email, EmailVerified: id.EmailVerified})
+		}
+	}
+	return h
+}
+
+// SignIn signs a user in with c. A wrong email or password fails with
+// CodeInvalidCredentials, as does the password of a disabled user; the
+// response takes as long whether or not the account exists.
+//
+// A password hash created with outdated parameters, a retired pepper or
+// another algorithm (see Users.ImportPasswordHash) is replaced with a
+// current one after a successful sign-in.
+func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
+	o := t.observe(OpSignIn)
+	var (
+		res     *Result
+		subject string
+		err     error
+	)
+	switch c := c.(type) {
+	case Password:
+		res, subject, o.code, err = t.signInPassword(ctx, c)
+	default:
+		err = reject(ErrInvalidInput, CodeInvalidRequest)
+	}
+	return res, o.done(ctx, subject, err)
+}
+
+// signInPassword returns, besides the result, a more specific Code for
+// the Event than the error carries.
+func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, string, Code, error) {
+	a := t.a
+	if a.hasher == nil {
+		return nil, "", "", reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	invalid := reject(ErrUnauthenticated, CodeInvalidCredentials)
+	if len(c.Password) > a.maxBytes {
+		// Longer than any password the policy allows.
+		return nil, "", "", invalid
+	}
+	unknown := func() (*Result, string, Code, error) {
+		_ = a.hasher.Verify(c.Password, a.dummyHash)
+		return nil, "", CodeUnknownUser, invalid
+	}
+	email, err := NormalizeEmail(c.Email)
+	if err != nil {
+		return unknown()
+	}
+	id, hash, err := a.core.PasswordByEmail(ctx, t.id, email)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return unknown()
+	case err != nil:
+		return nil, "", "", fmt.Errorf("authent: looking up password: %w", err)
+	}
+	rehash, err := a.hasher.Upgrade(c.Password, hash)
+	switch {
+	case errors.Is(err, password.ErrMismatch):
+		return nil, "", "", invalid
+	case err != nil:
+		return nil, "", "", fmt.Errorf("authent: stored password hash of user %q: %w", id.ID, err)
+	}
+	if id.Disabled {
+		return nil, "", CodeAccountDisabled, invalid
+	}
+	if rehash != "" {
+		if _, err := a.core.ReplacePassword(ctx, t.id, id.ID, hash, rehash); err != nil {
+			return nil, "", "", fmt.Errorf("authent: upgrading password hash: %w", err)
+		}
+	}
+	res, err := t.issue(ctx, id.ID, authn.MethodPassword)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return res, id.ID, "", nil
+}

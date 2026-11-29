@@ -2,70 +2,59 @@
 
 [← authent README](../README.md)
 
+`Config.Password` enables sign-up and sign-in with a password; leave it nil
+to disable them. The zero `PasswordPolicy` follows NIST SP 800-63B for a
+password used as a single factor.
+
 ```go
-hasher, _ := password.NewHasher(password.DefaultParams) // RFC 9106 recommendation
-auth, _ := password.NewAuthenticator(store, hasher)       // store implements CredentialStore
-p, err := auth.Authenticate(ctx, username, pw)
+authent.Config{
+	Password: &authent.PasswordPolicy{
+		MinLength:      15,                              // the default; at least 8
+		MaxLength:      1024,                            // the default
+		Blocklist:      []string{"example corp 2026"},   // whole passwords
+		Breaches:       authent.PwnedPasswords(nil),     // Have I Been Pwned range API
+		Pepper:         &authent.Pepper{ID: "p2", Key: pepper2},
+		RetiredPeppers: []authent.Pepper{{ID: "p1", Key: pepper1}},
+	},
+}
 ```
-- When setting or changing a password, use the policy to validate and hash it:
-  ```go
-  checker := password.NewPwnedPasswordsChecker(nil) // 5-second HTTP timeout
-  blocked, _ := password.NewStaticBlocklist("authent-password-2026")
-  policy, _ := password.NewPolicy(password.DefaultMinLength, password.DefaultMaxLength,
-      checker, password.WithBlocklist(blocked))
-  hash, err := policy.Hash(ctx, hasher, newPassword)
-  ```
-  `Policy.Hash` checks the password before hashing. It can return `ErrTooShort`,
-  `ErrTooLong`, `ErrBlocked`, `ErrBreached`, or a lookup error. The default
-  limits are 15–1024 Unicode code points. The optional blocklist matches
-  entire passwords, including service- or account-specific values supplied by
-  the caller. Passwords are normalized to NFC before checking and hashing;
-  hashes carry an NFC marker. Legacy hashes keep their original byte semantics.
-  The breach lookup sends
-  only the first five SHA-1 hex digits to the Pwned Passwords API over HTTPS,
-  with response padding requested. Service failures reject the check; they do
-  not silently accept the password. The policy is not applied during login or
-  hash upgrades, so existing passwords continue to work. `Hasher.Hash` remains
-  available for existing callers but does not apply the policy.
-  No character-class or periodic-rotation rules are imposed, following
-  [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#passwords).
-- Unknown users are checked against a dummy hash, so response times do not
-  reveal whether a username exists.
-- If `store` also implements `CredentialUpdater`, hashes created with
-  outdated parameters are upgraded after a successful login.
-- A pepper is a server-side secret that a stolen credential database does
-  not contain. Keep it in a secret manager, not next to the hashes:
-  ```go
-  hasher, _ := password.NewHasher(password.DefaultParams,
-      password.WithPepper("2026", pepper),           // at least 32 bytes
-      password.WithRetiredPepper("2025", oldPepper)) // verify only
-  ```
-  The password is normalized (for NFC-tagged hashes), keyed with
-  HMAC-SHA-256 under the pepper, then hashed with Argon2id. The hash records
-  the key ID as `keyid=2026`. Hashes with a retired pepper or no pepper still
-  verify and report `NeedsRehash`, so logins move them to the current pepper.
-  A hash whose key ID is not configured fails with `ErrUnknownPepper`, which
-  `Authenticate` returns as a server error rather than a login failure.
-- Password reset tokens are single use and expire after 30 minutes by
-  default:
-  ```go
-  resets, _ := password.NewResetManager(password.NewMemoryResetStore())
-  token, err := resets.Issue(ctx, subject) // send it to the user, e.g. in a link
-  subject, err := resets.Redeem(ctx, token) // then set the new password with policy.Hash
-  ```
-  The store keeps only the token's SHA-256 hash, the subject and the expiry.
-  `ResetTokenStore.TakeResetToken` must remove and return a token in one
-  atomic step (in SQL, `DELETE ... RETURNING` or a locking transaction), so
-  a token cannot be redeemed twice. Issuing a token invalidates the
-  subject's earlier ones, so only the most recent link works. Expired,
-  unknown and reused tokens return `ErrInvalidResetToken`, which wraps
-  `authent.ErrUnauthenticated`.
-- To migrate users from another system, store their existing hashes as they
-  are. `Verify` accepts bcrypt (`$2a$`, `$2b$`, `$2y$`), Werkzeug scrypt
-  (`scrypt:32768:8:1$salt$hex`, the Flask default) and Django PBKDF2
-  (`pbkdf2_sha256$1000000$salt$base64`, the Django default). It never creates
-  them. `NeedsRehash` always reports them, so `Authenticate` replaces each one
-  with Argon2id at the user's next login. They are compared byte for byte,
-  without NFC normalization, as the original system did. Hashes above bcrypt
-  cost 16, 256 MiB of scrypt memory or 10,000,000 PBKDF2 iterations are
-  rejected as malformed.
+
+- New passwords are measured in Unicode code points after NFC
+  normalization. There are no composition rules.
+- A blocklist entry rejects only the whole password, not passwords that
+  contain it.
+- `PwnedPasswords` sends only the first five hex digits of the SHA-1 of a
+  password. If the check fails, the sign-up fails; it is never treated as
+  a clean result.
+- Passwords are hashed with Argon2id (64 MiB, 3 passes, 4 lanes, the
+  second recommended option of RFC 9106) in the PHC string format. At most
+  `GOMAXPROCS` hashes run at once, so concurrent sign-ins wait instead of
+  taking unbounded memory.
+- A pepper is a secret of at least 32 bytes kept outside the database. New
+  hashes are keyed with `Pepper`; `RetiredPeppers` only verify. The ID is
+  stored in each hash, so peppers can be rotated.
+
+## Upgrades on sign-in
+
+A hash made with other parameters, a retired pepper or another algorithm
+is replaced after the next successful sign-in, with a hash that accepts
+exactly the same input. A hash keyed with a pepper that is in neither
+`Pepper` nor `RetiredPeppers` fails sign-in as a server error, not as a
+wrong password.
+
+## Importing hashes
+
+`t.Users().ImportPasswordHash(ctx, id, hash)` sets the password of an
+existing user to a hash from another system. It accepts:
+
+- Argon2id in the PHC format,
+- bcrypt (`$2a$`, `$2b$`, `$2y$`),
+- Werkzeug scrypt (`scrypt:N:r:p$salt$hash`),
+- Django PBKDF2-SHA256 (`pbkdf2_sha256$iterations$salt$hash`).
+
+Costs are bounded, so an imported hash cannot make verification
+arbitrarily slow, and a hash in another format fails with
+`invalid_password_hash`. Hashes other than current Argon2id are used only
+to verify the password and are replaced on the next sign-in; authent never
+creates them. Until then, a sign-in for such a user takes the time of its
+algorithm, not of Argon2id.

@@ -90,16 +90,19 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
-      redis:
-        image: redis:8
-        ports: ["6379:6379"]
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: authent
+          MYSQL_DATABASE: authent
+        ports: ["3306:3306"]
         options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pauthent"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       AUTHENT_REQUIRE_INTEGRATION: "1"
       AUTHENT_POSTGRES_DSN: postgres://postgres:authent@localhost:5432/authent?sslmode=disable
-      AUTHENT_REDIS_ADDR: localhost:6379
+      AUTHENT_MYSQL_DSN: root:authent@tcp(localhost:3306)/authent?parseTime=true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Builds the Redis module from a fresh consumer module without a replace
+# for the root module, as a user of the published module would.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -10,19 +12,11 @@ go mod init example.com/authent-redis-consumer
 go mod edit -require=github.com/tohshi/authent/redis@v0.0.0
 go mod edit -replace="github.com/tohshi/authent/redis=$repo_root/redis"
 
-cat > consumer_test.go <<'EOF'
+cat > consumer_test.go <<'GO'
 package consumer
 
-import (
-	"github.com/tohshi/authent/jwt"
-	"github.com/tohshi/authent/redis/redisreplay"
-	"github.com/tohshi/authent/redis/redissession"
-	"github.com/tohshi/authent/session"
-)
-
-var _ jwt.ReplayCache = (*redisreplay.Cache)(nil)
-var _ session.Store = (*redissession.Store)(nil)
-EOF
+import _ "github.com/tohshi/authent/redis"
+GO
 
 GOWORK=off go mod tidy
 GOWORK=off go test ./...

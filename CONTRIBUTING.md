@@ -17,16 +17,21 @@ library, so changes are reviewed with correctness and safety first.
 
 - **Dependencies.** Direct requirements in the root module are limited to
   `golang.org/x/*`; CI checks that compiled dependencies follow this policy.
-  SQL adapters use `database/sql` without a driver; the separate `redis/`
-  module alone depends on `go-redis`. Pull requests that add another direct
+  `sqlstore` uses `database/sql` without a driver; SQL drivers appear only in
+  the `integration/` test module, and third-party clients only in nested
+  modules such as `redis/`. Pull requests that add another direct
   requirement to the root `go.mod` will not be merged.
   Cryptographic formats such as JWS and JWK are implemented here on top of
   `crypto/*`.
 - **Fail closed.** When in doubt, reject. Ambiguous input, unknown parameters
   and store errors must never result in a successful authentication or a
   granted permission.
-- **Errors.** Authentication failures wrap `authent.ErrUnauthenticated`.
-  Infrastructure failures (store, network) must not.
+- **Errors.** Rejections are `*authent.Error` values that wrap one of the
+  error kinds, such as `authent.ErrUnauthenticated`, and carry a `Code`
+  that is safe to show clients. Infrastructure failures (store, network)
+  must wrap none of the kinds.
+- **Tenants.** Every store operation takes a tenant, and data of one tenant
+  must never be visible from another. The conformance suites test it.
 - **Tests.** Every behavior change needs a test. Security checks need a test
   that proves the bad input is rejected. Prefer RFC test vectors or vectors
   from an independent implementation where they exist.
@@ -47,16 +52,17 @@ scripts/fuzz.sh           # every fuzz target, FUZZTIME each (default 15s)
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
-Adapters for external services (PostgreSQL, Redis) are tested from nested
-modules such as `integration/`, so their drivers stay out of the root
-module. These tests skip when their service is not configured. To run them:
+`sqlstore` is tested against real databases from the `integration/`
+module, so the drivers stay out of the root module. SQLite runs in
+process; the PostgreSQL and MySQL tests skip when their database is not
+configured. To run them:
 
 ```
 docker run -d --name authent-pg -e POSTGRES_PASSWORD=authent -e POSTGRES_DB=authent -p 55432:5432 postgres:17
-docker run -d --name authent-redis -p 56379:6379 redis:8
+docker run -d --name authent-mysql -e MYSQL_ROOT_PASSWORD=authent -e MYSQL_DATABASE=authent -p 53306:3306 mysql:8.4
 export AUTHENT_POSTGRES_DSN='postgres://postgres:authent@localhost:55432/authent?sslmode=disable'
-export AUTHENT_REDIS_ADDR=localhost:56379
-export AUTHENT_REQUIRE_INTEGRATION=1   # fail instead of skip when a service is missing
+export AUTHENT_MYSQL_DSN='root:authent@tcp(localhost:53306)/authent?parseTime=true'
+export AUTHENT_REQUIRE_INTEGRATION=1   # fail instead of skip when a database is missing
 (cd integration && go test -race ./...)
 ```
 
@@ -65,16 +71,12 @@ CI runs the same checks on every pull request, with
 
 ## Releasing the Redis module
 
-`redis/` is a separate Go module. Its `require github.com/tohshi/authent`
-must name a resolvable core version that contains the store interfaces it
-uses. The local `replace github.com/tohshi/authent => ../` is for development;
-Go ignores it when another module imports the Redis module. Before releasing
-the Redis module, update that requirement to the intended core tag or commit,
-run `go mod tidy` in `redis/`, then run
-`bash .github/scripts/check-redis-consumer.sh` from the repository root. The
-check builds both Redis adapters from a fresh consumer module without a core
-`replace`. A release tag for this nested module must start with `redis/`, for
-example `redis/v0.1.0`; a root-module tag does not release it.
+`redis/` is a separate Go module. During the API redesign it has no API and
+is not released; see [RELEASING.md](RELEASING.md). When it is rebuilt, its
+`require github.com/tohshi/authent` must name a resolvable core version, and
+`bash .github/scripts/check-redis-consumer.sh` builds it from a fresh
+consumer module without a core `replace`. A release tag for this nested
+module starts with `redis/`, for example `redis/v0.1.0`.
 
 ## Commit messages
 
@@ -91,9 +93,9 @@ Fixes #42
 ```
 
 - **First line:** `<prefix>: <summary>`
-  - The prefix is the package directory you changed (`jwt`, `oidc`, `dpop`,
-    `password`, `rebac`, `session`, `totp`, `webauthn`, or `authent` for
-    the root package).
+  - The prefix is the package directory you changed (`authhttp`,
+    `sqlstore`, `store`, `storetest`, `rebac`, `internal/jwt`, ..., or
+    `authent` for the root package).
     Use a comma-separated list for a few packages (`jwt, oidc: ...`) and
     `all:` for repository-wide changes. For non-code changes use the file
     or directory (`README:`, `.github:`, `CONTRIBUTING:`).

@@ -1,0 +1,3 @@
+kind: Added
+body: 'The `store` package and the `storetest` conformance suite let sessions be kept outside the SQL database.'
+time: 2026-11-29T23:00:05.000000+09:00

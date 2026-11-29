@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/tohshi/authent"
+	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/observetest"
 )
 
@@ -21,7 +21,7 @@ func TestObserver(t *testing.T) {
 	}
 	rec := &observetest.Recorder{}
 	store := &failingStore{MemoryStore: NewMemoryStore(), failObject: Obj("doc", "broken")}
-	e, err := NewEngine(s, store, WithObserver(rec), WithCheckCache(16))
+	e, err := NewEngine(s, store, withObserver(rec), WithCheckCache(16))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,21 +50,21 @@ func TestObserver(t *testing.T) {
 		}
 		got[i].Evaluations = 0
 	}
-	ev := func(obj, rel string, d authent.Decision) authent.Event {
-		return authent.Event{Kind: authent.KindAuthorization, Outcome: authent.OutcomeSuccess, ObjectType: obj, Relation: rel, Decision: d}
+	ev := func(obj, rel string, d authn.Decision) authn.Event {
+		return authn.Event{Kind: authn.KindAuthorization, Outcome: authn.OutcomeSuccess, ObjectType: obj, Relation: rel, Decision: d}
 	}
-	fail := func(obj, rel string, r authent.Reason) authent.Event {
-		return authent.Event{Kind: authent.KindAuthorization, Outcome: authent.OutcomeError, ObjectType: obj, Relation: rel, Reason: r}
+	fail := func(obj, rel string, r authn.Reason) authn.Event {
+		return authn.Event{Kind: authn.KindAuthorization, Outcome: authn.OutcomeError, ObjectType: obj, Relation: rel, Reason: r}
 	}
-	want := []authent.Event{
-		ev("doc", "viewer", authent.DecisionAllowed),
-		ev("doc", "viewer", authent.DecisionAllowed),
-		ev("doc", "viewer", authent.DecisionDenied),
-		ev("doc", "viewer", authent.DecisionConditional),
-		ev("doc", "viewer", authent.DecisionAllowed),
-		fail("doc", "editor", authent.ReasonUnknownRelation),
+	want := []authn.Event{
+		ev("doc", "viewer", authn.DecisionAllowed),
+		ev("doc", "viewer", authn.DecisionAllowed),
+		ev("doc", "viewer", authn.DecisionDenied),
+		ev("doc", "viewer", authn.DecisionConditional),
+		ev("doc", "viewer", authn.DecisionAllowed),
+		fail("doc", "editor", authn.ReasonUnknownRelation),
 		fail("doc", "viewer", ""),
-		ev("doc", "viewer", authent.DecisionDenied),
+		ev("doc", "viewer", authn.DecisionDenied),
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d events, want %d: %+v", len(got), len(want), got)

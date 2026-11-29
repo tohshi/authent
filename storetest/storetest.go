@@ -1,0 +1,107 @@
+// Package storetest provides a conformance suite for implementations of
+// store.Store, the ephemeral store of authent.
+//
+//	func TestStore(t *testing.T) {
+//		storetest.Run(t, func(t *testing.T) store.Store {
+//			return newEmptyStore(t)
+//		})
+//	}
+package storetest
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/tohshi/authent/internal/session"
+	"github.com/tohshi/authent/internal/session/sessiontest"
+	"github.com/tohshi/authent/store"
+)
+
+// Run runs the conformance suite as subtests of t. newStore must return a
+// new, empty store on every call; it may use t.Cleanup to release it. The
+// suite uses the real clock and takes a few seconds.
+//
+// Tenants in the suite are ASCII strings of at most 64 bytes. Subjects are
+// valid UTF-8 without NUL bytes and at most 255 bytes long, the limit
+// OpenID Connect sets for "sub".
+func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
+	t.Run("Sessions", func(t *testing.T) {
+		sessiontest.TestStore(t, func(t *testing.T) session.Store {
+			return session.Scoped(newStore(t), "tenant-a")
+		})
+	})
+	t.Run("SessionTenants", func(t *testing.T) {
+		t.Parallel()
+		testSessionTenants(t, newStore(t))
+	})
+}
+
+var ctx = context.Background()
+
+func newKey() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func record(subject string, version uint64, data string) store.Session {
+	return store.Session{Subject: subject, Version: version, ExpiresAt: time.Now().Add(time.Hour), Data: []byte(data)}
+}
+
+// testSessionTenants checks that tenants are separate namespaces: the
+// same key and subject in two tenants are unrelated records.
+func testSessionTenants(t *testing.T, s store.Store) {
+	const a, b = "tenant-a", "tenant-b"
+	key := newKey()
+	if err := s.SaveSession(ctx, a, key, record("alice", 1, "a1")); err != nil {
+		t.Fatalf("SaveSession(a): %v", err)
+	}
+	if _, err := s.LoadSession(ctx, b, key); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("LoadSession(b) of a's key: err = %v, want ErrNotFound", err)
+	}
+	if got, err := s.ListSessions(ctx, b, "alice"); err != nil || len(got) != 0 {
+		t.Errorf("ListSessions(b) = %v, %v, want none", got, err)
+	}
+	if err := s.SaveSession(ctx, b, key, record("alice", 2, "b2")); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("SaveSession(b, version 2) over a's record: err = %v, want ErrConflict", err)
+	}
+	if err := s.DeleteSession(ctx, b, key, 1); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("DeleteSession(b, version 1) of a's record: err = %v, want ErrConflict", err)
+	}
+	if err := s.DeleteSession(ctx, b, key, 0); err != nil {
+		t.Errorf("DeleteSession(b, 0) = %v", err)
+	}
+	if err := s.DeleteSessions(ctx, b, "alice"); err != nil {
+		t.Errorf("DeleteSessions(b) = %v", err)
+	}
+	if got, err := s.LoadSession(ctx, a, key); err != nil || string(got.Data) != "a1" {
+		t.Fatalf("a's record after changes through b = %+v, %v", got, err)
+	}
+
+	// The same key may hold an independent record in b.
+	if err := s.SaveSession(ctx, b, key, record("alice", 1, "b1")); err != nil {
+		t.Fatalf("SaveSession(b) with a's key: %v", err)
+	}
+	if err := s.SaveSession(ctx, b, key, record("alice", 2, "b2")); err != nil {
+		t.Fatalf("SaveSession(b, version 2): %v", err)
+	}
+	if got, err := s.LoadSession(ctx, a, key); err != nil || got.Version != 1 || string(got.Data) != "a1" {
+		t.Errorf("a's record after b saved the same key = %+v, %v", got, err)
+	}
+	if err := s.DeleteSessions(ctx, a, "alice"); err != nil {
+		t.Fatalf("DeleteSessions(a): %v", err)
+	}
+	if got, err := s.LoadSession(ctx, b, key); err != nil || got.Version != 2 || string(got.Data) != "b2" {
+		t.Errorf("b's record after DeleteSessions(a) = %+v, %v", got, err)
+	}
+	if _, err := s.LoadSession(ctx, a, key); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("LoadSession(a) after DeleteSessions(a): err = %v, want ErrNotFound", err)
+	}
+	if got, err := s.ListSessions(ctx, b, "alice"); err != nil || len(got) != 1 {
+		t.Errorf("ListSessions(b) = %v, %v, want one record", got, err)
+	}
+}

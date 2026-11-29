@@ -2,6 +2,11 @@
 
 `authent` publishes the root module and the `redis/` module in sequence with
 the same version number. `integration/` is for tests and is not published.
+
+During the API redesign, `redis/` has no API: it is rebuilt as an ephemeral
+store in a later stage. Publish only the root module until then; the Redis
+preparation check fails, as it should, while `redis/go.mod` does not require
+the root module.
 The current release workflow supports `v0.x.y` versions. Never move a
 published Go module tag; publish a new version if a correction is needed.
 

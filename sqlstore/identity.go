@@ -1,0 +1,312 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/tohshi/authent/internal/core"
+)
+
+// errBadID is an ID that cannot be in the ID column. Lookups report it as
+// core.ErrNotFound.
+var errBadID = errors.New("sqlstore: malformed user ID")
+
+// idArg returns id as an argument for the ID column.
+func (s *Store) idArg(id string) (any, error) {
+	switch s.users.idType {
+	case BigInt:
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || strconv.FormatInt(n, 10) != id {
+			return nil, errBadID
+		}
+		return n, nil
+	case Text:
+		if id == "" || len(id) > 255 {
+			return nil, errBadID
+		}
+		return id, nil
+	}
+	if !isUUID(id) {
+		return nil, errBadID
+	}
+	return id, nil
+}
+
+// placeholderID is an ID argument that no user has.
+func (s *Store) placeholderID() any {
+	switch s.users.idType {
+	case BigInt:
+		return int64(-1 << 63)
+	case Text:
+		return "" // idArg rejects empty IDs, so no user has it
+	}
+	return "00000000-0000-0000-0000-000000000000"
+}
+
+// hasID returns a match for the user with the given ID. UUIDs compare
+// without regard to case, as the database compares them.
+func (s *Store) hasID(id string) func(core.Identity) bool {
+	if s.users.idType == UUID {
+		return func(i core.Identity) bool { return strings.EqualFold(i.ID, id) }
+	}
+	return func(i core.Identity) bool { return i.ID == id }
+}
+
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// flagArg returns the value to write to a flag column.
+func (s *Store) flagArg(f Flag, set bool) any {
+	if !f.Time {
+		return set
+	}
+	if set {
+		return s.now().UTC()
+	}
+	return nil
+}
+
+// scanUser reads a row of selectUser. Rows whose tenant differs from the
+// lookup or that match fails, as a case-insensitive collation could
+// return, are reported as core.ErrNotFound.
+func scanUser(row *sql.Row, tenant string, match func(core.Identity) bool) (core.Identity, error) {
+	var (
+		id     core.Identity
+		gotTen string
+	)
+	err := row.Scan(&gotTen, &id.ID, &id.Email, &id.EmailVerified, &id.Disabled)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return core.Identity{}, core.ErrNotFound
+	case err != nil:
+		return core.Identity{}, fmt.Errorf("sqlstore: reading user: %w", err)
+	}
+	if gotTen != tenant || !match(id) {
+		return core.Identity{}, core.ErrNotFound
+	}
+	return id, nil
+}
+
+func (s *Store) CreateIdentity(ctx context.Context, tenant string, n core.NewIdentity, hash string, h core.Hooks) (core.Identity, error) {
+	out, err := s.createIdentity(ctx, tenant, n, hash, h)
+	if err != nil && !errors.Is(err, core.ErrExists) {
+		// A racing creation can make an insert by a hook fail with a
+		// unique violation, which drivers report differently. Once the
+		// failed work is rolled back, a fresh read tells.
+		if taken, lookErr := s.lookUpEmail(ctx, s.conn(ctx), s.stmt.emailTakenLatest, tenant, n.Email); lookErr == nil && taken {
+			return core.Identity{}, core.ErrExists
+		}
+	}
+	return out, err
+}
+
+func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIdentity, hash string, h core.Hooks) (core.Identity, error) {
+	var out core.Identity
+	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+		// Look first, so that a taken email is reported cleanly even when
+		// an Insert hook writes the row, and before PostgreSQL would abort
+		// the transaction on a unique violation.
+		taken, err := s.emailTaken(ctx, tx, tenant, n.Email)
+		if err != nil {
+			return err
+		}
+		if taken {
+			return core.ErrExists
+		}
+		id := core.Identity{Email: n.Email, EmailVerified: n.EmailVerified}
+		if h.Insert != nil {
+			id.ID, err = h.Insert(ctx, tx, tenant, n)
+		} else {
+			id.ID, err = s.insertUser(ctx, tx, tenant, n)
+		}
+		if err != nil {
+			return err
+		}
+		if hash != "" {
+			arg, err := s.idArg(id.ID)
+			if err != nil {
+				return fmt.Errorf("sqlstore: new user has ID %q: %w", id.ID, err)
+			}
+			// An upsert, so that a row left by a deleted user with the
+			// same ID cannot block the new one.
+			if _, err := tx.ExecContext(ctx, s.stmt.setPassword, tenant, arg, hash, s.now().UnixNano()); err != nil {
+				return fmt.Errorf("sqlstore: inserting password: %w", err)
+			}
+		}
+		if h.Created != nil {
+			if err := h.Created(ctx, tx, tenant, id); err != nil {
+				return err
+			}
+		}
+		out = id
+		return nil
+	})
+	return out, err
+}
+
+// emailTaken reports whether a user of tenant has exactly email. A
+// case-insensitive collation may return other rows, which do not count.
+func (s *Store) emailTaken(ctx context.Context, tx DBTX, tenant, email string) (bool, error) {
+	return s.lookUpEmail(ctx, tx, s.stmt.emailTaken, tenant, email)
+}
+
+func (s *Store) lookUpEmail(ctx context.Context, tx DBTX, query, tenant, email string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, query, tenant, email)
+	if err != nil {
+		return false, fmt.Errorf("sqlstore: looking up email: %w", err)
+	}
+	defer rows.Close()
+	taken := false
+	for rows.Next() {
+		var gotTenant, got string
+		if err := rows.Scan(&gotTenant, &got); err != nil {
+			return false, fmt.Errorf("sqlstore: looking up email: %w", err)
+		}
+		taken = taken || gotTenant == tenant && got == email
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("sqlstore: looking up email: %w", err)
+	}
+	return taken, nil
+}
+
+func (s *Store) insertUser(ctx context.Context, tx DBTX, tenant string, n core.NewIdentity) (string, error) {
+	u := s.users
+	args := []any{tenant}
+	var id string
+	if !u.databaseID {
+		var err error
+		if id, err = s.newID(); err != nil {
+			return "", fmt.Errorf("sqlstore: generating user ID: %w", err)
+		}
+		arg, err := s.idArg(id)
+		if err != nil {
+			return "", fmt.Errorf("sqlstore: Users.NewID returned %q: %w", id, err)
+		}
+		args = append(args, arg)
+	}
+	args = append(args, n.Email, s.flagArg(u.verified, n.EmailVerified))
+	if u.disabled.Column != "" {
+		args = append(args, s.flagArg(u.disabled, false))
+	}
+
+	if s.stmt.insertUserReturns {
+		err := tx.QueryRowContext(ctx, s.stmt.insertUser, args...).Scan(&id)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			// ON CONFLICT DO NOTHING: another transaction took the email.
+			return "", core.ErrExists
+		case err != nil:
+			return "", fmt.Errorf("sqlstore: inserting user: %w", err)
+		}
+		return id, nil
+	}
+
+	// MySQL rolls back only the failed statement, so the transaction can
+	// still look for the row that caused a failure.
+	res, err := tx.ExecContext(ctx, s.stmt.insertUser, args...)
+	if err != nil {
+		if taken, lookErr := s.lookUpEmail(ctx, tx, s.stmt.emailTakenLatest, tenant, n.Email); lookErr == nil && taken {
+			return "", core.ErrExists
+		}
+		return "", fmt.Errorf("sqlstore: inserting user: %w", err)
+	}
+	if u.databaseID {
+		n, err := res.LastInsertId()
+		if err != nil {
+			return "", fmt.Errorf("sqlstore: reading new user ID: %w", err)
+		}
+		id = strconv.FormatInt(n, 10)
+	}
+	return id, nil
+}
+
+func (s *Store) Identity(ctx context.Context, tenant, id string) (core.Identity, error) {
+	arg, err := s.idArg(id)
+	if err != nil {
+		return core.Identity{}, core.ErrNotFound
+	}
+	return scanUser(s.conn(ctx).QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
+}
+
+func (s *Store) PasswordByEmail(ctx context.Context, tenant, email string) (core.Identity, string, error) {
+	db := s.conn(ctx)
+	id, err := scanUser(db.QueryRowContext(ctx, s.stmt.userByEmail, tenant, email), tenant,
+		func(i core.Identity) bool { return i.Email == email })
+	if errors.Is(err, core.ErrNotFound) {
+		// Look up a password anyway, so that an unknown email costs the
+		// same queries as a known one.
+		var hash string
+		_ = db.QueryRowContext(ctx, s.stmt.passwordOf, tenant, s.placeholderID()).Scan(&hash)
+		return core.Identity{}, "", err
+	}
+	if err != nil {
+		return core.Identity{}, "", err
+	}
+	arg, err := s.idArg(id.ID)
+	if err != nil {
+		return core.Identity{}, "", fmt.Errorf("sqlstore: user has ID %q: %w", id.ID, err)
+	}
+	var hash string
+	err = db.QueryRowContext(ctx, s.stmt.passwordOf, tenant, arg).Scan(&hash)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return core.Identity{}, "", core.ErrNotFound
+	case err != nil:
+		return core.Identity{}, "", fmt.Errorf("sqlstore: reading password: %w", err)
+	}
+	return id, hash, nil
+}
+
+func (s *Store) SetPassword(ctx context.Context, tenant, id, hash string) error {
+	arg, err := s.idArg(id)
+	if err != nil {
+		return core.ErrNotFound
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
+		if _, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.stmt.setPassword, tenant, arg, hash, s.now().UnixNano()); err != nil {
+			return fmt.Errorf("sqlstore: setting password: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Store) ReplacePassword(ctx context.Context, tenant, id, old, hash string) (bool, error) {
+	arg, err := s.idArg(id)
+	if err != nil {
+		return false, nil
+	}
+	res, err := s.conn(ctx).ExecContext(ctx, s.stmt.replacePassword, hash, s.now().UnixNano(), tenant, arg, old)
+	if err != nil {
+		return false, fmt.Errorf("sqlstore: replacing password: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("sqlstore: replacing password: %w", err)
+	}
+	return n > 0, nil
+}
