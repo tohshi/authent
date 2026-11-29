@@ -2,8 +2,7 @@ package redis
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"errors"
 	"strconv"
 	"time"
@@ -32,15 +31,16 @@ func New(c *client.Client, namespace string) (*Store, error) {
 	if c == nil {
 		return nil, errors.New("authent/redis: nil client")
 	}
-	return &Store{c, "authent:v1:" + digest(namespace) + ":"}, nil
+	return &Store{c, "authent:v1:" + keyPart(namespace) + ":"}, nil
 }
 
-func digest(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
+// Encode each namespace component so arbitrary identifier bytes cannot
+// overlap a neighboring Redis key prefix or glob pattern.
+func keyPart(s string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(s))
 }
 
-func (s *Store) tenant(tenant string) string { return s.prefix + digest(tenant) + ":" }
+func (s *Store) tenant(tenant string) string { return s.prefix + keyPart(tenant) + ":" }
 
 const redisTime = `
 local clock = redis.call('TIME')
@@ -117,7 +117,7 @@ func (s *Store) SaveSession(ctx context.Context, tenant, key string, r store.Ses
 		return store.ErrConflict
 	}
 	base := s.tenant(tenant)
-	n, err := saveSession.Run(ctx, s.client, []string{base + "s:" + key, base + "i:" + digest(r.Subject)},
+	n, err := saveSession.Run(ctx, s.client, []string{base + "s:" + key, base + "i:" + keyPart(r.Subject)},
 		strconv.FormatUint(r.Version-1, 10), strconv.FormatUint(r.Version, 10),
 		r.Subject, r.ExpiresAt.UnixNano(), expiryMillis(r.ExpiresAt), r.Data, key).Int()
 	if err == nil && n == 0 {
@@ -168,7 +168,7 @@ func (s *Store) DeleteSession(ctx context.Context, tenant, key string, version u
 
 func (s *Store) ListSessions(ctx context.Context, tenant, subject string) (map[string]store.Session, error) {
 	base := s.tenant(tenant)
-	values, err := listSessions.Run(ctx, s.client, []string{base + "i:" + digest(subject)}, base+"s:", subject).Slice()
+	values, err := listSessions.Run(ctx, s.client, []string{base + "i:" + keyPart(subject)}, base+"s:", subject).Slice()
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +196,7 @@ func (s *Store) ListSessions(ctx context.Context, tenant, subject string) (map[s
 
 func (s *Store) DeleteSessions(ctx context.Context, tenant, subject string) error {
 	base := s.tenant(tenant)
-	return deleteSessions.Run(ctx, s.client, []string{base + "i:" + digest(subject)}, base+"s:", subject).Err()
+	return deleteSessions.Run(ctx, s.client, []string{base + "i:" + keyPart(subject)}, base+"s:", subject).Err()
 }
 
 func expiryMillis(t time.Time) int64 {
