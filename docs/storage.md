@@ -75,6 +75,9 @@ There are no migrations between versions of authent. When a release
 changes authent's tables, drop and recreate them; this signs every user
 out. Upgrades are announced in the release notes.
 
+Call `st.DeleteExpired(ctx)` periodically to remove expired sessions,
+pending authentication challenges, and reset or verification tokens.
+
 ## Transactions
 
 Every operation that writes several rows, such as creating a user with a

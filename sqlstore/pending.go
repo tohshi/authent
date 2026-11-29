@@ -12,6 +12,9 @@ import (
 )
 
 func (s *Store) PutPending(ctx context.Context, tenant, key string, p store.Pending) error {
+	if p.Data == nil {
+		p.Data = []byte{}
+	}
 	if p.Kind == "enroll_totp" {
 		sealed, err := s.sealPendingTOTP(tenant, key, p.Data)
 		if err != nil {

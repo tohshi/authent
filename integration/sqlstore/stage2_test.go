@@ -82,6 +82,22 @@ func TestStage2Storage(t *testing.T) {
 		if err != nil || !bytes.Equal(decoded.Data, enrollment.Data) {
 			t.Fatalf("pending TOTP = %+v, %v", decoded, err)
 		}
+		if err := s.PutPending(ctx, "tenant", "expired", store.Pending{Kind: "mfa", Subject: id.ID, ExpiresAt: time.Now().Add(-time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.IssueToken(ctx, "tenant", id.ID, "reset", "expired", time.Now().Add(-time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteExpired(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"pending", "flow_tokens"} {
+			var count int
+			q := e.sql(strings.ReplaceAll("SELECT COUNT(*) FROM @"+name+" WHERE token_hash = ?", "@", e.prefix))
+			if err := e.db.QueryRowContext(ctx, q, "expired").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("expired %s rows=%d err=%v", name, count, err)
+			}
+		}
 		if err := s.IssueToken(ctx, "tenant", id.ID, "reset", "hash", time.Now().Add(time.Minute)); err != nil {
 			t.Fatal(err)
 		}
