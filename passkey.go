@@ -8,6 +8,7 @@ import (
 
 	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/internal/session"
 	"github.com/tohshi/authent/internal/webauthn"
 	"github.com/tohshi/authent/store"
 )
@@ -31,12 +32,15 @@ type PasskeyRegistration struct {
 	Options webauthn.CreationOptions `json:"options"`
 }
 
-// BeginPasskeyRegistration starts enrollment for a signed-in user.
+// BeginPasskeyRegistration starts enrollment for a signed-in user. The
+// session must have authenticated within the last 10 minutes, with a
+// second factor if the user has one; otherwise it fails with
+// CodeReauthenticationRequired.
 func (t *Tenant) BeginPasskeyRegistration(ctx context.Context, sessionToken string) (*PasskeyRegistration, error) {
 	if t.rp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, err := t.Session(ctx, sessionToken)
+	s, err := t.recentSession(ctx, sessionToken)
 	if err != nil {
 		return nil, err
 	}
@@ -90,14 +94,23 @@ func (t *Tenant) FinishPasskeyRegistration(ctx context.Context, pending string, 
 		return reject(ErrUnauthenticated, CodeInvalidPending)
 	}
 	reg, err := t.rp.FinishRegistration(ctx, ch, response)
-	if errors.Is(err, webauthn.ErrVerificationFailed) {
+	switch {
+	case errors.Is(err, webauthn.ErrCredentialExists):
+		return reject(ErrConflict, CodeFactorAlreadyEnrolled)
+	case errors.Is(err, webauthn.ErrVerificationFailed):
 		return reject(ErrUnauthenticated, CodeInvalidCredentials)
-	}
-	if err != nil {
+	case err != nil:
 		return err
 	}
-	if err := t.a.core.SavePasskey(ctx, t.id, reg.Credential); err != nil {
-		return err
+	switch err := t.a.core.SavePasskey(ctx, t.id, reg.Credential); {
+	case errors.Is(err, core.ErrExists):
+		// The credential is registered, or another registration of
+		// the user finished first with a different user handle.
+		return reject(ErrConflict, CodeFactorAlreadyEnrolled)
+	case errors.Is(err, core.ErrNotFound):
+		return reject(ErrUnauthenticated, CodeInvalidPending)
+	case err != nil:
+		return fmt.Errorf("authent: saving passkey: %w", err)
 	}
 	if err := t.sessions.RevokeAll(ctx, p.Subject); err != nil {
 		return fmt.Errorf("authent: revoking sessions after passkey enrollment: %w", err)
@@ -239,8 +252,11 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 	}
 	if stepUpToken != "" {
 		newToken, s, err := t.sessions.StepUp(ctx, stepUpToken, login.Principal)
-		if err != nil {
-			return nil, "", err
+		switch {
+		case errors.Is(err, session.ErrInvalidSession):
+			return nil, "", reject(ErrUnauthenticated, CodeInvalidSession)
+		case err != nil:
+			return nil, "", fmt.Errorf("authent: stepping up session: %w", err)
 		}
 		return &Result{Next: StepDone, Session: &IssuedSession{Token: newToken, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, id.ID, nil
 	}

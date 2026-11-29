@@ -30,6 +30,15 @@ func (m *MemoryStore) IssueToken(_ context.Context, tenant, id, kind, hash strin
 	m.flowTokens[hash] = flowToken{tenant, id, kind, expires}
 	return nil
 }
+func (m *MemoryStore) FlowToken(_ context.Context, tenant, hash, kind string, now time.Time) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tok, ok := m.flowTokens[hash]
+	if !ok || tok.tenant != tenant || tok.kind != kind || !tok.expires.After(now) {
+		return "", core.ErrNotFound
+	}
+	return tok.id, nil
+}
 func (m *MemoryStore) ResetWithToken(ctx context.Context, tenant, hash, newHash string, now time.Time) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -38,10 +47,19 @@ func (m *MemoryStore) ResetWithToken(ctx context.Context, tenant, hash, newHash 
 		return "", core.ErrNotFound
 	}
 	delete(m.flowTokens, hash)
-	if _, ok := m.identities[tenantKey{tenant, tok.id}]; !ok {
+	k := tenantKey{tenant, tok.id}
+	id, ok := m.identities[k]
+	if !ok {
 		return "", core.ErrNotFound
 	}
-	m.passwords[tenantKey{tenant, tok.id}] = newHash
+	for h, other := range m.flowTokens {
+		if other.tenant == tenant && other.id == tok.id && other.kind == "reset" {
+			delete(m.flowTokens, h)
+		}
+	}
+	m.passwords[k] = newHash
+	id.EmailVerified = true
+	m.identities[k] = id
 	if sessions := m.sessions[tenant]; sessions != nil {
 		if err := sessions.DeleteSubject(ctx, tok.id); err != nil {
 			return "", err

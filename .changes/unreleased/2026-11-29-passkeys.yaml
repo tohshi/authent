@@ -1,3 +1,3 @@
 kind: Added
-body: 'Passkey registration, discoverable sign-in, password second-factor continuation, and passkey step-up using single-use WebAuthn challenges.'
+body: 'Passkey registration, discoverable sign-in, password second-factor continuation, and passkey step-up using single-use WebAuthn challenges. Registration needs a recently authenticated session, like TOTP enrollment.'
 time: 2026-11-29T23:58:00.000000+09:00

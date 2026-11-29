@@ -3,6 +3,7 @@ package authent
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -115,5 +116,97 @@ func TestEmailVerificationAndPasswordReset(t *testing.T) {
 	}
 	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw}); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("old password: %v", err)
+	}
+}
+
+func TestResetPasswordChecksTokenBeforeHashing(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	guessed := strings.Repeat("A", 43)
+	// A password the policy rejects shows whether the token was checked
+	// first.
+	_, err := f.t.ResetPassword(ctx, guessed, "short")
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+}
+
+func TestResetPasswordRejectsTooManyBytes(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) {
+		c.Mailer = m
+		c.Password = &PasswordPolicy{MaxLength: 64}
+	})
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	token := m.sent[1].Token
+	// 64 Hangul syllables in NFD: 64 code points after normalization,
+	// which the policy accepts, but 576 bytes, which sign-in rejects.
+	long := strings.Repeat("각", 64)
+	_, err := f.t.ResetPassword(ctx, token, long)
+	wantReject(t, err, ErrInvalidInput, CodePasswordTooLong)
+	if _, err := f.t.ResetPassword(ctx, token, "another correct horse battery staple"); err != nil {
+		t.Fatalf("token unusable after a rejected password: %v", err)
+	}
+}
+
+func TestResetPasswordEndsOtherResetTokens(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.t.ResetPassword(ctx, m.sent[2].Token, "another correct horse battery staple"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.t.ResetPassword(ctx, m.sent[1].Token, "attacker correct horse battery")
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+	// The verification token is of another kind and still works.
+	if err := f.t.VerifyEmail(ctx, m.sent[0].Token); err != nil {
+		t.Fatalf("verification token after reset: %v", err)
+	}
+}
+
+func TestResetPasswordVerifiesEmail(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.t.ResetPassword(ctx, m.sent[1].Token, "another correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Next != StepDone || res.Session == nil {
+		t.Fatalf("reset of an unverified user = %+v", res)
+	}
+	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: "another correct horse battery staple"}); err != nil {
+		t.Fatalf("sign-in after reset: %v", err)
+	}
+}
+
+func TestVerifyEmailWithSecondToken(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.RequestEmailVerification(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	for _, mail := range m.sent {
+		if err := f.t.VerifyEmail(ctx, mail.Token); err != nil {
+			t.Fatalf("VerifyEmail: %v", err)
+		}
 	}
 }

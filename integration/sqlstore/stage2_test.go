@@ -168,3 +168,117 @@ func TestStage2Storage(t *testing.T) {
 		}
 	})
 }
+
+func TestFlowTokens(t *testing.T) {
+	forEach(t, func(t *testing.T, b backend) {
+		for _, users := range []struct {
+			name string
+			get  func(*testing.T, *env) sqlstore.Users
+		}{
+			{"Managed", func(*testing.T, *env) sqlstore.Users { return sqlstore.Users{} }},
+			{"TimeFlags", func(t *testing.T, e *env) sqlstore.Users { return e.appUsers(t) }},
+		} {
+			t.Run(users.name, func(t *testing.T) {
+				e := newEnv(t, b)
+				s := e.store(t, sqlstore.Config{Users: users.get(t, e)})
+				id, err := s.CreateIdentity(ctx, "tenant", core.NewIdentity{Email: "alice@example.com"}, "old", core.Hooks{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now()
+				for _, h := range []string{"verify-1", "verify-2"} {
+					if err := s.IssueToken(ctx, "tenant", id.ID, "verify", h, now.Add(time.Minute)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got, err := s.FlowToken(ctx, "tenant", "verify-1", "verify", now); err != nil || got != id.ID {
+					t.Fatalf("FlowToken = %q, %v", got, err)
+				}
+				for _, c := range []struct{ tenant, kind string }{{"other", "verify"}, {"tenant", "reset"}} {
+					if _, err := s.FlowToken(ctx, c.tenant, "verify-1", c.kind, now); !errors.Is(err, core.ErrNotFound) {
+						t.Fatalf("FlowToken(%s, %s) = %v", c.tenant, c.kind, err)
+					}
+				}
+				if _, err := s.FlowToken(ctx, "tenant", "verify-1", "verify", now.Add(2*time.Minute)); !errors.Is(err, core.ErrNotFound) {
+					t.Fatalf("expired FlowToken = %v", err)
+				}
+				// A second link of an address that is already verified
+				// changes no row, which MySQL reports as 0 affected.
+				for _, h := range []string{"verify-1", "verify-2"} {
+					if err := s.VerifyWithToken(ctx, "tenant", h, now); err != nil {
+						t.Fatalf("VerifyWithToken(%s): %v", h, err)
+					}
+				}
+				got, err := s.Identity(ctx, "tenant", id.ID)
+				if err != nil || !got.EmailVerified {
+					t.Fatalf("Identity = %+v, %v", got, err)
+				}
+
+				bob, err := s.CreateIdentity(ctx, "tenant", core.NewIdentity{Email: "bob@example.com"}, "old", core.Hooks{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, h := range []string{"reset-1", "reset-2"} {
+					if err := s.IssueToken(ctx, "tenant", bob.ID, "reset", h, now.Add(time.Minute)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := s.IssueToken(ctx, "tenant", bob.ID, "verify", "verify-bob", now.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.IssueToken(ctx, "tenant", id.ID, "reset", "reset-alice", now.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.ResetWithToken(ctx, "tenant", "reset-2", "new", now); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.ResetWithToken(ctx, "tenant", "reset-1", "newer", now); !errors.Is(err, core.ErrNotFound) {
+					t.Fatalf("other reset token after reset: %v", err)
+				}
+				if _, err := s.FlowToken(ctx, "tenant", "reset-alice", "reset", now); err != nil {
+					t.Fatalf("reset token of another user: %v", err)
+				}
+				if _, err := s.FlowToken(ctx, "tenant", "verify-bob", "verify", now); err != nil {
+					t.Fatalf("verification token after reset: %v", err)
+				}
+				gotBob, hash, err := s.PasswordByEmail(ctx, "tenant", "bob@example.com")
+				if err != nil || hash != "new" || !gotBob.EmailVerified {
+					t.Fatalf("after reset: %+v, %q, %v", gotBob, hash, err)
+				}
+			})
+		}
+	})
+}
+
+func TestSavePasskeyConflicts(t *testing.T) {
+	forEach(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b)
+		s := e.store(t, sqlstore.Config{})
+		alice, err := s.CreateIdentity(ctx, "tenant", core.NewIdentity{Email: "alice@example.com"}, "", core.Hooks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bob, err := s.CreateIdentity(ctx, "tenant", core.NewIdentity{Email: "bob@example.com"}, "", core.Hooks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cred := webauthn.Credential{ID: []byte("credential"), Subject: alice.ID, UserHandle: []byte("alice"), PublicKey: []byte("key")}
+		if err := s.SavePasskey(ctx, "tenant", cred); err != nil {
+			t.Fatal(err)
+		}
+		other := cred
+		other.ID = []byte("other")
+		other.UserHandle = []byte("another handle")
+		if err := s.SavePasskey(ctx, "tenant", other); !errors.Is(err, core.ErrExists) {
+			t.Fatalf("second user handle: %v", err)
+		}
+		taken := cred
+		taken.Subject, taken.UserHandle = bob.ID, []byte("bob")
+		if err := s.SavePasskey(ctx, "tenant", taken); !errors.Is(err, core.ErrExists) {
+			t.Fatalf("credential of another user: %v", err)
+		}
+		if err := s.SavePasskey(ctx, "tenant", cred); !errors.Is(err, core.ErrExists) {
+			t.Fatalf("same credential again: %v", err)
+		}
+	})
+}

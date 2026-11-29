@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/tohshi/authent/internal/authn"
@@ -53,28 +54,35 @@ func (t *Tenant) Session(ctx context.Context, token string) (*Session, error) {
 }
 
 func (t *Tenant) session(ctx context.Context, token string, o *observation) (*Session, error) {
+	out, _, err := t.sessionState(ctx, token, o)
+	return out, err
+}
+
+// sessionState is session that also returns the stored session, for the
+// factor times that Session does not expose.
+func (t *Tenant) sessionState(ctx context.Context, token string, o *observation) (*Session, *session.Session, error) {
 	invalid := reject(ErrUnauthenticated, CodeInvalidSession)
 	s, err := t.sessions.Get(ctx, token)
 	switch {
 	case errors.Is(err, session.ErrInvalidSession):
-		return nil, invalid
+		return nil, nil, invalid
 	case err != nil:
-		return nil, fmt.Errorf("authent: loading session: %w", err)
+		return nil, nil, fmt.Errorf("authent: loading session: %w", err)
 	}
 	id, err := t.a.core.Identity(ctx, t.id, s.Subject())
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		// The user was deleted; the session can never become valid again.
 		if err := t.sessions.Destroy(ctx, token); err != nil {
-			return nil, fmt.Errorf("authent: ending session of deleted user: %w", err)
+			return nil, nil, fmt.Errorf("authent: ending session of deleted user: %w", err)
 		}
 		o.code = CodeUnknownUser
-		return nil, invalid
+		return nil, nil, invalid
 	case err != nil:
-		return nil, fmt.Errorf("authent: loading user of session: %w", err)
+		return nil, nil, fmt.Errorf("authent: loading user of session: %w", err)
 	case id.Disabled:
 		o.code = CodeAccountDisabled
-		return nil, invalid
+		return nil, nil, invalid
 	}
 	out := &Session{
 		ID:        s.Handle(),
@@ -93,7 +101,62 @@ func (t *Tenant) session(ctx context.Context, token string, o *observation) (*Se
 	if len(out.AMR) > 1 {
 		out.ACR = "urn:authent:acr:mfa"
 	}
-	return out, nil
+	return out, s, nil
+}
+
+// reauthWindow is how recently a session must have authenticated to
+// enroll a factor.
+const reauthWindow = 10 * time.Minute
+
+// secondFactors are the methods that count as a second factor.
+var secondFactors = []authn.Method{authn.MethodTOTP, authn.MethodRecovery, authn.MethodWebAuthn}
+
+// recentSession returns the session for token if its user authenticated
+// within reauthWindow. A user who already has a TOTP key or a passkey must
+// have used one of them, not only a password, so that a stolen session or
+// a stolen password alone cannot add a factor. Otherwise it fails with
+// CodeReauthenticationRequired, and StepUp makes the session recent.
+func (t *Tenant) recentSession(ctx context.Context, token string) (*Session, error) {
+	o := t.observe(OpSession)
+	out, s, err := t.sessionState(ctx, token, o)
+	subject := ""
+	if out != nil {
+		subject = out.Subject
+	}
+	if err := o.done(ctx, subject, err); err != nil {
+		return nil, err
+	}
+	var methods []authn.Method
+	enrolled, err := t.hasSecondFactor(ctx, out.Subject)
+	if err != nil {
+		return nil, err
+	}
+	if enrolled {
+		methods = secondFactors
+	}
+	cutoff := t.a.now().Add(-reauthWindow)
+	for _, f := range s.Factors() {
+		if !f.Time.Before(cutoff) && (methods == nil || slices.Contains(methods, f.Method)) {
+			return out, nil
+		}
+	}
+	return nil, reject(ErrForbidden, CodeReauthenticationRequired)
+}
+
+// hasSecondFactor reports whether subject has a TOTP key or a passkey.
+func (t *Tenant) hasSecondFactor(ctx context.Context, subject string) (bool, error) {
+	_, err := t.a.core.TOTP(ctx, t.id, subject)
+	switch {
+	case err == nil:
+		return true, nil
+	case !errors.Is(err, core.ErrNotFound):
+		return false, fmt.Errorf("authent: checking second factor: %w", err)
+	}
+	creds, err := t.a.core.ListPasskeys(ctx, t.id, subject)
+	if err != nil {
+		return false, fmt.Errorf("authent: listing passkeys: %w", err)
+	}
+	return len(creds) > 0, nil
 }
 
 // SignOut ends the session for token. Signing out an invalid or unknown

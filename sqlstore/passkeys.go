@@ -61,6 +61,20 @@ func (s *Store) Passkey(ctx context.Context, tenant string, id []byte) (webauthn
 	return c, nil
 }
 func (s *Store) SavePasskey(ctx context.Context, tenant string, c webauthn.Credential) error {
+	err := s.savePasskey(ctx, tenant, c)
+	if err != nil && !errors.Is(err, core.ErrExists) && !errors.Is(err, core.ErrNotFound) {
+		// A credential ID that is already registered, possibly by a
+		// racing registration, makes the insert fail with a unique
+		// violation, which drivers report differently. Once the failed
+		// work is rolled back, a fresh read tells.
+		if _, lookErr := s.Passkey(ctx, tenant, c.ID); lookErr == nil {
+			return core.ErrExists
+		}
+	}
+	return err
+}
+
+func (s *Store) savePasskey(ctx context.Context, tenant string, c webauthn.Credential) error {
 	arg, err := s.idArg(c.Subject)
 	if err != nil {
 		return core.ErrNotFound

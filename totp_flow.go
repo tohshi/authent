@@ -59,12 +59,14 @@ type TOTPEnrollment struct {
 }
 
 // BeginTOTP starts enrollment for a signed-in user. ConfirmTOTP must be
-// called with a fresh code before the key becomes active.
+// called with a fresh code before the key becomes active. The session must
+// have authenticated within the last 10 minutes, with a passkey if the
+// user has one; otherwise it fails with CodeReauthenticationRequired.
 func (t *Tenant) BeginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrollment, error) {
 	if t.a.totp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, err := t.Session(ctx, sessionToken)
+	s, err := t.recentSession(ctx, sessionToken)
 	if err != nil {
 		return nil, err
 	}

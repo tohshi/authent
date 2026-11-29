@@ -28,72 +28,112 @@ func (s *Store) IssueToken(ctx context.Context, tenant, id, kind, hash string, e
 	}
 	return nil
 }
+
+// FlowToken returns the user ID of an unexpired token of kind without
+// consuming it.
+func (s *Store) FlowToken(ctx context.Context, tenant, hash, kind string, now time.Time) (string, error) {
+	return s.lookUpFlowToken(ctx, s.conn(ctx), tenant, hash, kind, now, false)
+}
+
+func (s *Store) lookUpFlowToken(ctx context.Context, db DBTX, tenant, hash, kind string, now time.Time, lock bool) (string, error) {
+	q := "SELECT tenant_id, token_hash, user_id, kind, expires_at FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND token_hash = ?"
+	if lock && s.dialect != SQLite {
+		q += " FOR UPDATE"
+	}
+	var id, gotTenant, gotHash, gotKind string
+	var expires int64
+	err := db.QueryRowContext(ctx, s.rebind(q), tenant, hash).Scan(&gotTenant, &gotHash, &id, &gotKind, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", core.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("sqlstore: reading flow token: %w", err)
+	}
+	if gotTenant != tenant || gotHash != hash || gotKind != kind || expires <= now.UnixNano() {
+		return "", core.ErrNotFound
+	}
+	return id, nil
+}
+
+// consumeFlowToken deletes an unexpired token of kind and runs fn with its
+// user ID in the same transaction.
 func (s *Store) consumeFlowToken(ctx context.Context, tenant, hash, kind string, now time.Time, fn func(context.Context, DBTX, string) error) (string, error) {
 	var id string
 	err := s.inTx(ctx, func(ctx context.Context, tx DBTX) error {
-		q := "SELECT tenant_id, token_hash, user_id, kind, expires_at FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND token_hash = ?"
-		if s.dialect != SQLite {
-			q += " FOR UPDATE"
-		}
-		var gotTenant, gotHash, gotKind string
-		var expires int64
-		err := tx.QueryRowContext(ctx, s.rebind(q), tenant, hash).Scan(&gotTenant, &gotHash, &id, &gotKind, &expires)
-		if errors.Is(err, sql.ErrNoRows) {
-			return core.ErrNotFound
-		}
+		var err error
+		id, err = s.lookUpFlowToken(ctx, tx, tenant, hash, kind, now, true)
 		if err != nil {
 			return err
 		}
-		if gotTenant != tenant || gotHash != hash || gotKind != kind || expires <= now.UnixNano() {
-			return core.ErrNotFound
-		}
-		if err = fn(ctx, tx, id); err != nil {
-			return err
-		}
-		q = s.rebind("DELETE FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND token_hash = ?")
+		q := s.rebind("DELETE FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND token_hash = ?")
 		res, err := tx.ExecContext(ctx, q, tenant, hash)
 		if err != nil {
-			return err
+			return fmt.Errorf("sqlstore: consuming flow token: %w", err)
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
 			return err
 		}
 		if n != 1 {
+			// A concurrent use consumed it first.
 			return core.ErrNotFound
 		}
-		return nil
+		return fn(ctx, tx, id)
 	})
 	return id, err
 }
+
 func (s *Store) ResetWithToken(ctx context.Context, tenant, hash, newHash string, now time.Time) (string, error) {
 	return s.consumeFlowToken(ctx, tenant, hash, "reset", now, func(ctx context.Context, tx DBTX, id string) error {
-		if err := s.SetPassword(WithTx(ctx, tx), tenant, id, newHash); err != nil {
-			return err
-		}
-		return s.DeleteSessions(WithTx(ctx, tx), tenant, id)
-	})
-}
-func (s *Store) VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error {
-	_, err := s.consumeFlowToken(ctx, tenant, hash, "verify", now, func(ctx context.Context, tx DBTX, id string) error {
 		arg, err := s.idArg(id)
 		if err != nil {
 			return core.ErrNotFound
 		}
-		u := s.users
-		q := s.rebind("UPDATE " + s.usersTable() + " SET " + s.quote(u.verified.Column) + " = ? WHERE " + s.quote(u.tenant) + " = ? AND " + s.quote(u.id) + " = ?")
-		res, err := tx.ExecContext(ctx, q, s.flagArg(u.verified, true), tenant, arg)
-		if err != nil {
+		// The other reset tokens of the user must not undo this reset.
+		q := s.rebind("DELETE FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND user_id = ? AND kind = ?")
+		if _, err := tx.ExecContext(ctx, q, tenant, arg, "reset"); err != nil {
+			return fmt.Errorf("sqlstore: deleting reset tokens: %w", err)
+		}
+		if err := s.SetPassword(ctx, tenant, id, newHash); err != nil {
 			return err
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
+		// The token was delivered to the address, which proves it.
+		if err := s.markVerified(ctx, tx, tenant, id); err != nil {
 			return err
 		}
-		if n == 0 {
-			return core.ErrNotFound
-		}
-		return nil
+		return s.DeleteSessions(ctx, tenant, id)
+	})
+}
+
+func (s *Store) VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error {
+	_, err := s.consumeFlowToken(ctx, tenant, hash, "verify", now, func(ctx context.Context, tx DBTX, id string) error {
+		return s.markVerified(ctx, tx, tenant, id)
 	})
 	return err
+}
+
+// markVerified sets the email verified flag of a user unless it is set,
+// so that a time column keeps the first verification.
+func (s *Store) markVerified(ctx context.Context, tx DBTX, tenant, id string) error {
+	arg, err := s.idArg(id)
+	if err != nil {
+		return core.ErrNotFound
+	}
+	q := s.stmt.userByID
+	if s.dialect != SQLite {
+		q += " FOR UPDATE"
+	}
+	user, err := scanUser(tx.QueryRowContext(ctx, q, tenant, arg), tenant, s.hasID(id))
+	if err != nil {
+		return err
+	}
+	if user.EmailVerified {
+		return nil
+	}
+	u := s.users
+	q = s.rebind("UPDATE " + s.usersTable() + " SET " + s.quote(u.verified.Column) + " = ? WHERE " + s.quote(u.tenant) + " = ? AND " + s.quote(u.id) + " = ?")
+	if _, err := tx.ExecContext(ctx, q, s.flagArg(u.verified, true), tenant, arg); err != nil {
+		return fmt.Errorf("sqlstore: marking email verified: %w", err)
+	}
+	return nil
 }

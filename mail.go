@@ -99,7 +99,9 @@ func (t *Tenant) RequestEmailVerification(ctx context.Context, email string) err
 }
 
 // ResetPassword consumes a reset token, sets a new hash, revokes old
-// sessions, and signs the user in if the email is verified.
+// sessions, and signs the user in. The other reset tokens of the user stop
+// working, and the email counts as verified, since the token was mailed
+// to it. A user with a second factor gets StepSecondFactor.
 func (t *Tenant) ResetPassword(ctx context.Context, token, newPassword string) (*Result, error) {
 	a := t.a
 	if a.mailer == nil || a.hasher == nil {
@@ -108,11 +110,24 @@ func (t *Tenant) ResetPassword(ctx context.Context, token, newPassword string) (
 	if len(token) != 43 {
 		return nil, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
+	if len(newPassword) > a.maxBytes {
+		// Sign-in rejects longer input, whatever its normal form.
+		return nil, reject(ErrInvalidInput, CodePasswordTooLong)
+	}
+	// Check the token before the costly hash and breach check, so that
+	// guessed tokens cost little. ResetWithToken checks it again.
+	tokenHash := pendingHash(token)
+	switch _, err := a.core.FlowToken(ctx, t.id, tokenHash, "reset", a.now()); {
+	case errors.Is(err, core.ErrNotFound):
+		return nil, reject(ErrUnauthenticated, CodeInvalidFlowToken)
+	case err != nil:
+		return nil, fmt.Errorf("authent: reading reset token: %w", err)
+	}
 	hash, err := a.policy.Hash(ctx, a.hasher, newPassword)
 	if err != nil {
 		return nil, policyError(err)
 	}
-	id, err := a.core.ResetWithToken(ctx, t.id, pendingHash(token), hash, a.now())
+	id, err := a.core.ResetWithToken(ctx, t.id, tokenHash, hash, a.now())
 	if errors.Is(err, core.ErrNotFound) {
 		return nil, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
@@ -128,9 +143,6 @@ func (t *Tenant) ResetPassword(ctx context.Context, token, newPassword string) (
 	}
 	if user.Disabled {
 		return nil, reject(ErrUnauthenticated, CodeInvalidCredentials)
-	}
-	if !user.EmailVerified {
-		return &Result{Next: StepVerifyEmail}, nil
 	}
 	mfa, err := t.secondFactorResult(ctx, id)
 	if err != nil {
