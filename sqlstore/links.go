@@ -66,8 +66,11 @@ func (s *Store) AddLink(ctx context.Context, tenant, id string, l core.Link) err
 // insertLink links the account of l to the user with the ID argument arg.
 func (s *Store) insertLink(ctx context.Context, tx DBTX, tenant string, arg any, l core.Link) error {
 	// Look first, so that a taken account is reported cleanly, before
-	// PostgreSQL would abort the transaction on a unique violation.
-	switch owner, err := s.lookUpLink(ctx, tx, tenant, l.Issuer, l.Subject, true); {
+	// PostgreSQL would abort the transaction on a unique violation. The
+	// read takes no lock: in MySQL, locking a missing row takes a gap
+	// lock, on which concurrent inserts deadlock. A racing insert fails
+	// on the primary key instead.
+	switch owner, err := s.linkedUser(ctx, tx, tenant, l.Issuer, l.Subject); {
 	case err == nil:
 		switch _, err := s.Identity(WithTx(ctx, tx), tenant, owner); {
 		case err == nil:
