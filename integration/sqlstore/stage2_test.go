@@ -3,6 +3,7 @@ package sqlstore_test
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -65,6 +66,21 @@ func TestStage2Storage(t *testing.T) {
 		}
 		if _, err := s.TakePending(ctx, "tenant", "pending"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("pending replay = %v", err)
+		}
+		enrollment := store.Pending{Kind: "enroll_totp", Subject: id.ID, Data: []byte("private-enrollment-key"), ExpiresAt: time.Now().Add(time.Minute)}
+		if err := s.PutPending(ctx, "tenant", "enroll", enrollment); err != nil {
+			t.Fatal(err)
+		}
+		var raw []byte
+		if err := e.db.QueryRowContext(ctx, e.sql(strings.ReplaceAll("SELECT data FROM @pending WHERE tenant_id = ? AND token_hash = ?", "@", e.prefix)), "tenant", "enroll").Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, enrollment.Data) {
+			t.Fatal("pending TOTP key stored in cleartext")
+		}
+		decoded, err := s.TakePending(ctx, "tenant", "enroll")
+		if err != nil || !bytes.Equal(decoded.Data, enrollment.Data) {
+			t.Fatalf("pending TOTP = %+v, %v", decoded, err)
 		}
 		if err := s.IssueToken(ctx, "tenant", id.ID, "reset", "hash", time.Now().Add(time.Minute)); err != nil {
 			t.Fatal(err)

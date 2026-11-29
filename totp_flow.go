@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -86,7 +85,7 @@ func (t *Tenant) BeginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(key)
+	data, err := totp.EncodeKey(key)
 	if err != nil {
 		return nil, err
 	}
@@ -107,8 +106,8 @@ func (t *Tenant) ConfirmTOTP(ctx context.Context, pending, code string) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	var key totp.Key
-	if err = json.Unmarshal(p.Data, &key); err != nil {
+	key, err := totp.DecodeKey(p.Data)
+	if err != nil {
 		return nil, fmt.Errorf("authent: pending TOTP key: %w", err)
 	}
 	counter, err := key.Verify(code, t.a.now(), totp.DefaultSkew)

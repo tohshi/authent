@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -53,12 +52,9 @@ func (s *Store) TOTP(ctx context.Context, tenant, id string) (totp.Credential, e
 	if err != nil {
 		return totp.Credential{}, fmt.Errorf("sqlstore: decrypting TOTP: %w", err)
 	}
-	var key totp.Key
-	if err = json.Unmarshal(raw, &key); err != nil {
+	key, err := totp.DecodeKey(raw)
+	if err != nil {
 		return totp.Credential{}, fmt.Errorf("sqlstore: decoding TOTP: %w", err)
-	}
-	if err = key.Validate(); err != nil {
-		return totp.Credential{}, fmt.Errorf("sqlstore: stored TOTP key: %w", err)
 	}
 	if counter < 0 {
 		return totp.Credential{}, errors.New("sqlstore: negative TOTP counter")
@@ -83,7 +79,7 @@ func (s *Store) SaveTOTP(ctx context.Context, tenant, id string, key totp.Key, c
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(key)
+	raw, err := totp.EncodeKey(key)
 	if err != nil {
 		return err
 	}
