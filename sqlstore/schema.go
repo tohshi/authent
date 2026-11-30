@@ -107,6 +107,7 @@ func (s *Store) Schema() []string {
 	out = append(out, s.oauthSchema()...)
 	out = append(out, s.organizationSchema()...)
 	out = append(out, s.domainSchema()...)
+	out = append(out, s.scimSchema()...)
 	return append(out, s.relationshipSchema()...)
 }
 

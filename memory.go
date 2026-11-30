@@ -41,6 +41,8 @@ type MemoryStore struct {
 	orgs         map[tenantKey]core.Organization
 	invitations  map[tenantKey]core.Invitation // by ID
 	domainClaims map[domainKey]core.Domain
+	scimConns    map[tenantKey]core.SCIMConnection
+	scim         map[scimKey]core.SCIMResource
 }
 
 type tenantKey struct{ tenant, key string }
@@ -66,6 +68,8 @@ func NewMemoryStore() *MemoryStore {
 		orgs:         map[tenantKey]core.Organization{},
 		invitations:  map[tenantKey]core.Invitation{},
 		domainClaims: map[domainKey]core.Domain{},
+		scimConns:    map[tenantKey]core.SCIMConnection{},
+		scim:         map[scimKey]core.SCIMResource{},
 	}
 }
 

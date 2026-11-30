@@ -105,6 +105,7 @@ type Store interface {
 	OAuthStore
 	OrganizationStore
 	AttemptStore
+	SCIMStore
 	// CreateTenant stores a new tenant. It returns ErrExists if a tenant
 	// has the same ID, or the same non-empty domain.
 	CreateTenant(ctx context.Context, t Tenant) error
@@ -131,9 +132,9 @@ type Store interface {
 	// a later enabling. If the store has no disabled flag, it returns
 	// ErrNoDisabledFlag.
 	SetIdentityDisabled(ctx context.Context, tenant, id string, disabled bool) error
-	// DeleteIdentity deletes an identity, its credentials, and its live
-	// relationships atomically. It returns ErrNotFound if there is no such
-	// identity in the tenant.
+	// DeleteIdentity deletes an identity, its credentials, the SCIM users
+	// that provisioned it, and its live relationships atomically. It
+	// returns ErrNotFound if there is no such identity in the tenant.
 	DeleteIdentity(ctx context.Context, tenant, id string) error
 	// Relationships returns the tuple store and revision history of tenant.
 	Relationships(tenant string) RelationshipStore

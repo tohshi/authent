@@ -319,3 +319,17 @@ Applications on another framework, or on gRPC, call the methods of
 
 See [OpenID Connect Provider](openid-provider.md) for OAuth
 endpoints and the login and consent interaction APIs.
+
+## SCIM
+
+`h.SCIM()` returns the SCIM 2.0 service provider through which the
+directories of organizations provision users and groups. Mount it under
+a prefix of its own:
+
+```go
+mux.Handle("/scim/v2/", http.StripPrefix("/scim/v2", h.SCIM()))
+```
+
+It takes the bearer token of a SCIM connection instead of a session,
+answers in the SCIM error format, and skips the cross-origin check. See
+[SCIM provisioning](organizations.md#scim-provisioning).

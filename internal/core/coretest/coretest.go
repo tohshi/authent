@@ -73,6 +73,8 @@ func Run(t *testing.T, c Config) {
 		{"ConcurrentRoleChanges", testConcurrentRoleChanges},
 		{"Domains", testDomains},
 		{"ConcurrentDomainVerification", testConcurrentDomainVerification},
+		{"SCIMConnections", testSCIMConnections},
+		{"SCIMResources", testSCIMResources},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

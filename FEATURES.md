@@ -123,7 +123,8 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | Enterprise sign-in | An organization's own OpenID Provider signs its users in with `Tenant.StartSSO`, routed by the domain of an address, and `CompleteSSO`, served at `/sso/start` and `/sso/callback`. It vouches only for addresses in the organization's verified domains. |
 | Just-in-time provisioning | With `JoinRole`, users who sign in through the organization's provider, or with a verified address in a verified domain, join the organization. |
 | Organization policy | `RequireProvider` and `RequireMFA` make `Tenant.Check` ignore a member's relationship to the organization unless the session signed in through its provider or passed two factors, and report `sso_required` or `mfa_required`. |
-| Cleanup | Deleting an organization removes its invitations, domains and every tuple that refers to it; deleting a user removes their memberships. |
+| SCIM provisioning | `Handler.SCIM` is a SCIM 2.0 service provider for users and groups, authenticated by per-connection bearer tokens that `RotateSCIMToken` replaces. Groups map to organization roles; deactivating or deleting a user ends their membership. Patches accept the forms of Okta and Microsoft Entra ID. |
+| Cleanup | Deleting an organization removes its invitations, domains, SCIM connections and every tuple that refers to it; deleting a user removes their memberships. |
 
 ## Identity provider and MCP
 

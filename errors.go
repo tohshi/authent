@@ -188,6 +188,21 @@ const (
 	// CodeMFARequired is a permission check that an organization denies
 	// because the session did not pass two factors.
 	CodeMFARequired Code = "mfa_required"
+	// CodeSCIMConnectionNotFound is a request for a SCIM connection that
+	// the organization does not have.
+	CodeSCIMConnectionNotFound Code = "scim_connection_not_found"
+	// CodeInvalidSCIMToken is a SCIM request with a bearer token that no
+	// connection of the tenant has.
+	CodeInvalidSCIMToken Code = "invalid_scim_token"
+	// CodeSCIMUserExists is a SCIM user that the connection provisioned
+	// already.
+	CodeSCIMUserExists Code = "scim_user_exists"
+	// CodeSCIMChanged is a change of a SCIM user or group that was
+	// changed since the version the request names.
+	CodeSCIMChanged Code = "scim_changed"
+	// CodeGroupNotFound is a SCIM group that the connection has not
+	// provisioned.
+	CodeGroupNotFound Code = "group_not_found"
 )
 
 // Codes that appear only in Events. Errors carry CodeInvalidCredentials
