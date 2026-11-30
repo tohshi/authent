@@ -107,6 +107,15 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | Evaluation limits | Queries honor context cancellation and bound depth and work. Store failures propagate when they affect the decision. Queries ignore tuples disallowed by the current schema. |
 | Cycles involving exclusion | Uses well-founded semantics. A decision that depends on its own exclusion fails with `ErrExclusionCycle`. |
 
+## Organizations
+
+| Feature | Details |
+|---|---|
+| Organizations | `Tenant.Organizations` creates, lists, renames and deletes organizations within a tenant. `Config.Organizations` names the roles, which are relations of the `organization` type of the ReBAC schema. |
+| Membership | Roles are stored as relationships, so `Tenant.Check` and `RequirePermission` authorize members unchanged. `SetMember` gives one role and removes the others in one write; `RemoveMember` ends a user's organization access without deleting the user. |
+| Invitations | `Invite` mails a single-use token; `ResendInvitation` replaces it and `RevokeInvitation` ends it. Invitations expire after 7 days by default. `Tenant.AcceptInvitation`, served at `POST /invitations/accept`, adds the member and verifies their address in one transaction. |
+| Cleanup | Deleting an organization removes its invitations and every tuple that refers to it; deleting a user removes their memberships. |
+
 ## Identity provider and MCP
 
 | Feature | Details |
@@ -137,7 +146,6 @@ fuzz targets.
 - WebAuthn Android SafetyNet attestation.
 - Apple and Microsoft multi-tenant sign-in, provider token storage, SMS
   or email one-time codes, magic links, and automatic account lockout.
-- Organizations within a tenant, admin UI and HTTP admin endpoints, and
-  public API-key support.
+- Admin UI and HTTP admin endpoints, and public API-key support.
 - Non-SQL core stores, ORM-specific adapters, and automatic migrations
   between authent versions. See release notes for schema changes.

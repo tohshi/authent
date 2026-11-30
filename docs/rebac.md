@@ -62,7 +62,11 @@ user's relationships through the context it receives.
 `t.Users().Delete(ctx, id)` deletes the user's row and credentials and
 removes the tenant's live tuples that refer to the user as an object or
 subject, including usersets. Use that method for accounts in a mapped
-users table as well. The tuple removals appear as deletions in the
+users table as well.
+
+[Organizations](organizations.md) keep their members as tuples of the
+`organization` type. Deleting an organization removes the tuples that
+refer to it in the same way. The tuple removals appear as deletions in the
 tenant's history. `Relationships.Prune` discards old history.
 
 ## Query behavior

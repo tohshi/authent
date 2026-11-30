@@ -50,6 +50,8 @@ func (s *Store) Check(ctx context.Context) error {
 		{"links", "tenant_id, issuer, subject, user_id, created_at"},
 		{"oauth", "tenant_id, kind, record_key, subject, version, expires_at, data"},
 		{"sessions", "tenant_id, token_hash, subject, version, expires_at, data"},
+		{"organizations", "tenant_id, org_id, name, settings, created_at"},
+		{"invitations", "tenant_id, invitation_id, org_id, email, role, inviter, token_hash, created_at, expires_at"},
 		{"rebac_revisions", "tenant_id, rev, pruned_rev"},
 		{"rebac_tuples", "tenant_id, object_type, object_id, relation, subject_type, subject_id, subject_relation, caveat_name, caveat_context, created_rev, deleted_rev"},
 	} {

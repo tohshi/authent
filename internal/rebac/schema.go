@@ -252,6 +252,13 @@ func (s *Schema) relation(typ, rel string) (*relationInfo, bool) {
 	return info, ok
 }
 
+// Admits reports whether t may be written: its relation exists and
+// allows its subject and caveat directly.
+func (s *Schema) Admits(t Tuple) bool {
+	info, ok := s.relation(t.Object.Type, t.Relation)
+	return ok && info.admits(t)
+}
+
 func (s *Schema) hasType(typ string) bool {
 	_, ok := s.types[typ]
 	return ok

@@ -97,6 +97,7 @@ func (s *Store) Schema() []string {
 			"sessions_expires_idx": "expires_at",
 		})...)
 	out = append(out, s.oauthSchema()...)
+	out = append(out, s.organizationSchema()...)
 	return append(out, s.relationshipSchema()...)
 }
 

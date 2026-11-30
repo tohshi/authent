@@ -56,6 +56,9 @@ type Config struct {
 	// ReBAC enables relationship-based authorization. The schema applies
 	// to every tenant. A signed-in user's subject has type "user".
 	ReBAC *rebac.Schema
+	// Organizations enables organizations within tenants. It requires
+	// ReBAC; see OrganizationPolicy.
+	Organizations *OrganizationPolicy
 	// Tenant holds the settings of the default tenant. Nil uses the
 	// defaults. They are not stored, and Tenant.UpdateSettings cannot
 	// change them.

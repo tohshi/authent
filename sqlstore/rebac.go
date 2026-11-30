@@ -51,7 +51,7 @@ func (s *Store) relationshipSchema() []string {
 type relationshipStatements struct {
 	seed, bump, head, horizon string
 	insert, delete, replace   string
-	deleteUser, prune         string
+	deleteReference, prune    string
 	selectTuples              string
 }
 
@@ -70,15 +70,15 @@ func (s *Store) buildRelationshipStatements() relationshipStatements {
 	end := "UPDATE " + tuples + " SET deleted_rev = ? WHERE tenant_id = ? AND deleted_rev = ?"
 	del := end + " AND " + strings.Join(tupleColumns, " = ? AND ") + " = ?"
 	return relationshipStatements{
-		seed:       s.rebind(seed),
-		bump:       s.rebind("UPDATE " + revisions + " SET rev = rev + 1 WHERE tenant_id = ? AND rev < ?"),
-		head:       s.rebind("SELECT rev FROM " + revisions + " WHERE tenant_id = ?"),
-		horizon:    s.rebind("UPDATE " + revisions + " SET pruned_rev = ? WHERE tenant_id = ? AND pruned_rev < ?"),
-		insert:     s.rebind(insert),
-		delete:     s.rebind(del),
-		replace:    s.rebind(del + " AND (caveat_name <> ? OR caveat_context <> ?)"),
-		deleteUser: s.rebind(end + " AND ((object_type = ? AND object_id = ?) OR (subject_type = ? AND subject_id = ?))"),
-		prune:      s.rebind("DELETE FROM " + tuples + " WHERE tenant_id = ? AND deleted_rev <= ?"),
+		seed:            s.rebind(seed),
+		bump:            s.rebind("UPDATE " + revisions + " SET rev = rev + 1 WHERE tenant_id = ? AND rev < ?"),
+		head:            s.rebind("SELECT rev FROM " + revisions + " WHERE tenant_id = ?"),
+		horizon:         s.rebind("UPDATE " + revisions + " SET pruned_rev = ? WHERE tenant_id = ? AND pruned_rev < ?"),
+		insert:          s.rebind(insert),
+		delete:          s.rebind(del),
+		replace:         s.rebind(del + " AND (caveat_name <> ? OR caveat_context <> ?)"),
+		deleteReference: s.rebind(end + " AND ((object_type = ? AND object_id = ?) OR (subject_type = ? AND subject_id = ?))"),
+		prune:           s.rebind("DELETE FROM " + tuples + " WHERE tenant_id = ? AND deleted_rev <= ?"),
 		// Return one row even for a tenant that has never written anything.
 		// The head, pruning horizon and tuple versions share one snapshot.
 		selectTuples: "SELECT COALESCE(r.rev, 0), COALESCE(r.pruned_rev, 0), t." +
@@ -228,13 +228,15 @@ func (r relationships) write(ctx context.Context, tx Connection, rev rebac.Revis
 	return nil
 }
 
-func (r relationships) deleteUser(ctx context.Context, tx Connection, id string) error {
+// deleteReference ends the live tuples that refer to the object typ:id
+// as their object or subject.
+func (r relationships) deleteReference(ctx context.Context, tx Connection, typ, id string) error {
 	rev, err := r.advance(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, r.s.rebac.deleteUser, rev, r.tenant, liveTuple, core.UserType, id, core.UserType, id); err != nil {
-		return fmt.Errorf("sqlstore: removing user's relationships: %w", err)
+	if _, err := tx.ExecContext(ctx, r.s.rebac.deleteReference, rev, r.tenant, liveTuple, typ, id, typ, id); err != nil {
+		return fmt.Errorf("sqlstore: removing %s relationships: %w", typ, err)
 	}
 	return nil
 }

@@ -100,6 +100,7 @@ type Hooks struct {
 // use.
 type Store interface {
 	OAuthStore
+	OrganizationStore
 	// CreateTenant stores a new tenant. It returns ErrExists if a tenant
 	// has the same ID, or the same non-empty domain.
 	CreateTenant(ctx context.Context, t Tenant) error

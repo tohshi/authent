@@ -140,6 +140,28 @@ const (
 	// account that is not linked and whose address the provider does not
 	// vouch for. The user signs in another way and links the account.
 	CodeLinkRequired Code = "link_required"
+
+	// CodeOrganizationNotFound is a request for an organization that does
+	// not exist.
+	CodeOrganizationNotFound Code = "organization_not_found"
+	// CodeInvalidOrganizationName is an organization name that is empty,
+	// longer than 200 bytes, or has control characters.
+	CodeInvalidOrganizationName Code = "invalid_organization_name"
+	// CodeInvalidRole is a role that is not in OrganizationPolicy.Roles.
+	CodeInvalidRole Code = "invalid_role"
+	// CodeAlreadyMember is an invitation for the address of a member.
+	CodeAlreadyMember Code = "already_member"
+	// CodeNotMember is a request to remove a user who is not a member.
+	CodeNotMember Code = "not_member"
+	// CodeInvitationExists is an invitation for an address that the
+	// organization has invited already. Resend that invitation instead.
+	CodeInvitationExists Code = "invitation_exists"
+	// CodeInvitationNotFound is a request for an invitation that does not
+	// exist, or was accepted or revoked.
+	CodeInvitationNotFound Code = "invitation_not_found"
+	// CodeInvitationMismatch is an invitation accepted from the session
+	// of a user whose email is not the invited address.
+	CodeInvitationMismatch Code = "invitation_mismatch"
 )
 
 // Codes that appear only in Events. Errors carry CodeInvalidCredentials

@@ -101,6 +101,16 @@ const (
 	OpListUserFactors      Op = "list_user_factors"
 	OpRemoveUserFactors    Op = "remove_user_factors"
 	OpRequirePasswordReset Op = "require_password_reset"
+	// The operations on organizations.
+	OpCreateOrganization Op = "create_organization"
+	OpUpdateOrganization Op = "update_organization"
+	OpDeleteOrganization Op = "delete_organization"
+	OpSetMember          Op = "set_member"
+	OpRemoveMember       Op = "remove_member"
+	OpInvite             Op = "invite"
+	OpResendInvitation   Op = "resend_invitation"
+	OpRevokeInvitation   Op = "revoke_invitation"
+	OpAcceptInvitation   Op = "accept_invitation"
 	// OpNotify is a security notification mail. Its Event is an error
 	// when the Mailer fails; the operation that sent it still succeeds.
 	OpNotify Op = "notify"
