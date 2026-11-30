@@ -137,6 +137,7 @@ Applications using a different transport can call `*authent.Tenant` directly.
 |---|---|
 | OpenID Connect provider | Authorization code with S256 PKCE, confidential client authentication with `client_secret_basic`, `client_secret_post` or `private_key_jwt`, ID tokens, UserInfo, consent, and RP-initiated logout. Clients are registered for their grant types. |
 | Service grants | Client credentials for machine-to-machine tokens whose subject is the client, and RFC 8693 token exchange with which a holder of a user's token acts for the user at another resource, with a narrower scope and an `act` claim. |
+| Dynamic Client Registration | RFC 7591 at `/register`, open or with single-use initial access tokens, within a tenant policy of grant types and scopes. authent generates client IDs and secrets and keeps only the hash of secrets and tokens. |
 | Device authorization | RFC 8628 for CLIs and devices without a browser: user codes from a vowel-free alphabet that the user enters on the application's device page, through the login and consent steps, with consent asked every time, polling with `slow_down`, and single-use device codes. |
 | Access tokens in the application | `Tenant.AuthenticateAccessToken` verifies a token for an audience; `CheckAccessToken` authorizes its user with the organization policies of the authorizing session, or a client as `client:<id>`. |
 | Custom claims | `Hooks.Claims` adds claims to ID tokens, access tokens and UserInfo. Protocol and scope-controlled claims are reserved. |
@@ -159,8 +160,8 @@ fuzz targets.
 
 ## Out of scope
 
-- SAML, Dynamic Client Registration, CIBA, FAPI, and OAuth implicit or
-  hybrid flows.
+- SAML, Dynamic Client Registration Management (RFC 7592), CIBA, FAPI,
+  and OAuth implicit or hybrid flows.
 - JWE, JWS JSON serialization, nested JWTs, and Ed448.
 - WebAuthn Android SafetyNet attestation.
 - Apple and Microsoft multi-tenant sign-in, provider token storage, and

@@ -266,6 +266,7 @@ func New(a *authent.Auth, o Options) *Handler {
 var corsPaths = map[string]bool{
 	"/token":                            true,
 	"/device_authorization":             true,
+	"/register":                         true,
 	"/revoke":                           true,
 	"/introspect":                       true,
 	"/userinfo":                         true,

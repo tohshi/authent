@@ -1,0 +1,3 @@
+kind: Added
+body: 'Dynamic Client Registration (RFC 7591): with `TenantSettings.ClientRegistration`, clients register at `/register` (`Tenant.RegisterClient`), openly or with a single-use initial access token from `OAuthClients.CreateInitialAccessToken`, within the grant types and scopes of the policy. authent generates the client ID and secret.'
+time: 2026-12-01T12:00:02.000000+09:00

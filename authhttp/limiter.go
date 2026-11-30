@@ -46,6 +46,8 @@ var rateClasses = map[string]rateClass{
 	"POST /social/{provider}/start":     {"social-start", 40, 10},
 	// User codes are short, so guesses are limited per address.
 	"POST /device/verify": {"device-code", 20, 10},
+	// Open registration writes a client for anyone who asks.
+	"POST /register": {"register", 20, 10},
 }
 
 func (l defaultLimiter) Allow(ctx context.Context, a Attempt) (bool, error) {

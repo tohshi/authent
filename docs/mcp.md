@@ -38,8 +38,9 @@ mux.Handle("/.well-known/oauth-authorization-server/t/acme",
 ```
 
 Public clients use authorization code and S256 PKCE. Register a known
-client with `Tenant.Clients().Set` and `OAuthClient.Public = true`, or
-enable Client ID Metadata Documents per tenant. Metadata documents must
+client with `Tenant.Clients().Set` and `OAuthClient.Public = true`,
+enable Client ID Metadata Documents per tenant, or let clients register
+themselves with [Dynamic Client Registration](openid-provider.md#dynamic-client-registration). Metadata documents must
 name their full HTTPS URL as `client_id`, and contain a `client_name`
 and `redirect_uris`. authent accepts public metadata clients with the
 `none` authentication method. Show the URL as well as the asserted client

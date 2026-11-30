@@ -60,6 +60,45 @@ steps. Activation retires the active key of the same algorithm, which
 remains in JWKS so relying parties can verify existing tokens. Remove
 retired keys after their retention period.
 
+## Dynamic client registration
+
+`TenantSettings.ClientRegistration` enables Dynamic Client Registration
+(RFC 7591) at `/register` and in the discovery documents as
+`registration_endpoint`. Its `GrantTypes` and `Scopes` limit what a
+client may register; by default the authorization code and refresh
+grants, and `openid`. An open policy cannot allow the client
+credentials or token exchange grants, with which anyone could get
+tokens to the tenant's resources without a user.
+
+```go
+settings.ClientRegistration = &authent.ClientRegistrationPolicy{
+    GrantTypes: []string{authent.GrantAuthorizationCode, authent.GrantRefreshToken},
+    Scopes: []string{"openid", "email"},
+}
+```
+
+Unless the policy is `Open`, a client registers with an initial access
+token as a Bearer token. `Clients().CreateInitialAccessToken` returns one
+that registers one client and expires at the given time, at most 30
+days ahead; authent keeps only its hash. authhttp limits registrations
+per IP address.
+
+A client posts its metadata as JSON: `redirect_uris`,
+`post_logout_redirect_uris`, `grant_types`, `response_types`,
+`token_endpoint_auth_method`, `client_name`, `scope`, `jwks` and
+`id_token_signed_response_alg`; other members are ignored. authent
+generates the client ID and, for `client_secret_basic`, the default, or
+`client_secret_post`, a secret that does not expire. `none` registers a
+public client, and `private_key_jwt` one with the inline `jwks`;
+`jwks_uri` is not supported. The response, with status 201, has the
+metadata as registered. Invalid metadata gets `invalid_client_metadata`
+or `invalid_redirect_uri`.
+
+The client name is the client's own claim: show the client ID next to
+it on the consent page. Clients manage nothing about their registration
+themselves (RFC 7592); manage them with `Tenant.Clients`, which can also
+replace or delete them.
+
 ## Grant types
 
 `OAuthClient.GrantTypes` lists the grants a client may use. The default
@@ -236,5 +275,6 @@ without a hint, to end its browser session; it gets 204.
 - [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)
 - [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)
 - [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
+- [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)
 
 For public OAuth clients and resource audiences, see [MCP authorization](mcp.md).
