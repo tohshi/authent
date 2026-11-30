@@ -25,7 +25,7 @@ type MemoryStore struct {
 	recovery    map[tenantKey]map[totp.RecoveryCodeHash]struct{}
 	sessions    map[string]*session.MemoryStore
 	pending     map[tenantKey]store.Pending
-	flowTokens  map[string]flowToken
+	flowTokens  map[tenantKey]flowToken
 	passkeys    map[tenantKey]webauthn.Credential
 	tenants     map[string]core.Tenant
 	domains     map[string]string // tenant ID by domain
@@ -47,7 +47,7 @@ func NewMemoryStore() *MemoryStore {
 		recovery:   map[tenantKey]map[totp.RecoveryCodeHash]struct{}{},
 		sessions:   map[string]*session.MemoryStore{},
 		pending:    map[tenantKey]store.Pending{},
-		flowTokens: map[string]flowToken{},
+		flowTokens: map[tenantKey]flowToken{},
 		passkeys:   map[tenantKey]webauthn.Credential{},
 		tenants:    map[string]core.Tenant{},
 		domains:    map[string]string{},

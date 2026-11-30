@@ -146,7 +146,10 @@ type Hooks struct {
 	// InsertUser, if set, creates the row of a new user instead of
 	// authent, for example to fill application columns or to go through
 	// an ORM. It must write the email and verification state it is given
-	// and return the ID of the new row.
+	// and return the ID of the new row. sqlstore reads the row back and
+	// uses its ID as the database stores it, so an uppercase UUID becomes
+	// lowercase on PostgreSQL; an ID that matches no row it wrote fails
+	// the creation.
 	InsertUser func(ctx context.Context, tx DBTX, u NewUser) (id string, err error)
 	// UserCreated, if set, is called after a user and its credentials are
 	// written, for example to create the user's profile.

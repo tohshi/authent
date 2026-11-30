@@ -161,8 +161,12 @@ func (s *Store) columnTypes(ctx context.Context, db Connection) (map[string]stri
 	var args []any
 	switch s.dialect {
 	case Postgres:
-		q = "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = COALESCE(NULLIF($1, ''), current_schema()) AND table_name = $2"
-		args = []any{s.users.schema, s.users.table}
+		// Read the columns of the table that queries use, which the
+		// search path finds, not of the one in current_schema().
+		q = "SELECT c.column_name, c.data_type FROM information_schema.columns c " +
+			"JOIN pg_class t ON t.oid = to_regclass($1) JOIN pg_namespace n ON n.oid = t.relnamespace " +
+			"WHERE c.table_schema = n.nspname AND c.table_name = t.relname"
+		args = []any{s.usersTable()}
 	case MySQL:
 		q = "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = COALESCE(NULLIF(?, ''), DATABASE()) AND table_name = ?"
 		args = []any{s.users.schema, s.users.table}
