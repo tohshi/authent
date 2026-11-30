@@ -295,12 +295,21 @@ func (s *Store) SetIdentityDisabled(ctx context.Context, tenant, id string, disa
 	}
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		user, err := s.lockIdentity(ctx, tx, tenant, id)
-		if err != nil || user.Disabled == disabled {
+		if err != nil {
 			return err
 		}
 		arg, err := s.idArg(user.ID)
 		if err != nil {
 			return err
+		}
+		if disabled {
+			q := s.rebind("DELETE FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND user_id = ?")
+			if _, err := tx.ExecContext(ctx, q, tenant, arg); err != nil {
+				return fmt.Errorf("sqlstore: deleting flow tokens of disabled user: %w", err)
+			}
+		}
+		if user.Disabled == disabled {
+			return nil
 		}
 		q := s.rebind("UPDATE " + s.usersTable() + " SET " + s.quote(u.disabled.Column) + " = ? WHERE " +
 			s.quote(u.tenant) + " = ? AND " + s.quote(u.id) + " = ?")

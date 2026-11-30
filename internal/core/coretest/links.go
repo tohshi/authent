@@ -293,3 +293,52 @@ func testSignUpToken(t *testing.T, _ Config, s core.Store) {
 	}
 	wantPassword(t, s, tenantA, email, id, "h2")
 }
+
+func testDisableEndsFlowTokens(t *testing.T, _ Config, s core.Store) {
+	now := time.Now()
+	alice := create(t, s, tenantA, "alice@example.com", "h1")
+	bob := create(t, s, tenantA, "bob@example.com", "h2")
+	issue := func(id, kind, hash string) {
+		t.Helper()
+		if err := s.IssueToken(ctx, tenantA, id, kind, hash, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issue(alice.ID, "reset", "alice-reset")
+	issue(alice.ID, "verify", "alice-verify")
+	if err := s.IssueSignUpToken(ctx, tenantA, alice.ID, "alice-signup", "h3", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	issue(bob.ID, "reset", "bob-reset")
+
+	err := s.SetIdentityDisabled(ctx, tenantA, alice.ID, true)
+	if errors.Is(err, core.ErrNoDisabledFlag) {
+		t.Skip("store has no disabled flag")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Disabling an identity that is disabled already ends tokens too.
+	issue(alice.ID, "reset", "alice-reset-while-disabled")
+	if err := s.SetIdentityDisabled(ctx, tenantA, alice.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetIdentityDisabled(ctx, tenantA, alice.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range []struct{ hash, kind string }{
+		{"alice-reset", "reset"}, {"alice-verify", "verify"}, {"alice-signup", "verify"},
+		{"alice-reset-while-disabled", "reset"},
+	} {
+		if _, err := s.FlowToken(ctx, tenantA, tok.hash, tok.kind, now); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("FlowToken(%s) after disabling = %v, want ErrNotFound", tok.hash, err)
+		}
+	}
+	if got, err := s.FlowToken(ctx, tenantA, "bob-reset", "reset", now); err != nil || got != bob.ID {
+		t.Errorf("FlowToken(bob-reset) = %q, %v; another user's token must survive", got, err)
+	}
+	if _, err := s.ResetWithToken(ctx, tenantA, "alice-reset", "h4", now); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("ResetWithToken(alice-reset) after enabling = %v, want ErrNotFound", err)
+	}
+	wantPassword(t, s, tenantA, "alice@example.com", alice, "h1")
+}
