@@ -55,7 +55,10 @@ func (s *Store) AddLink(ctx context.Context, tenant, id string, l core.Link) err
 		if _, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id)); err != nil {
 			return err
 		}
-		return s.insertLink(ctx, tx, tenant, arg, l)
+		if err := s.insertLink(ctx, tx, tenant, arg, l); err != nil {
+			return err
+		}
+		return s.writeAccountEvent(ctx, tx, tenant, id, core.AccountFactorsChanged, "")
 	})
 	if err != nil && !errors.Is(err, core.ErrExists) && !errors.Is(err, core.ErrNotFound) {
 		return s.linkTaken(ctx, tenant, l, err)
@@ -149,7 +152,10 @@ func (s *Store) RemoveLink(ctx context.Context, tenant, id, issuer, subject stri
 		if got != id {
 			return core.ErrNotFound
 		}
-		return s.deleteLink(ctx, tx, tenant, issuer, subject)
+		if err := s.deleteLink(ctx, tx, tenant, issuer, subject); err != nil {
+			return err
+		}
+		return s.writeAccountEvent(ctx, tx, tenant, id, core.AccountFactorsChanged, "")
 	})
 }
 

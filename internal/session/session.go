@@ -151,6 +151,12 @@ func truncate(s string, n int) string {
 }
 
 // recordClient records the client of ctx, if it has one, in s.
+// ClientFrom returns the bounded request details supplied to WithClient.
+func ClientFrom(ctx context.Context) Client {
+	c, _ := ctx.Value(clientKey{}).(Client)
+	return c
+}
+
 func (s *Session) recordClient(ctx context.Context) {
 	if c, ok := ctx.Value(clientKey{}).(Client); ok {
 		s.st.IP, s.st.UserAgent = c.IP, c.UserAgent

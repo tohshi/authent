@@ -76,7 +76,11 @@ func TestAPIKeys(t *testing.T) {
 	if e := events[len(events)-1]; e.Op != OpAuthenticateAPIKey || e.Outcome != OutcomeSuccess || e.Subject != "user:"+alice {
 		t.Errorf("event = %+v", e)
 	}
-	for _, bad := range []string{"", "acme_x_y", secret[:len(secret)-1] + "x", strings.Replace(secret, "acme_", "other_", 1)} {
+	badTail := "x"
+	if strings.HasSuffix(secret, badTail) {
+		badTail = "y"
+	}
+	for _, bad := range []string{"", "acme_x_y", secret[:len(secret)-1] + badTail, strings.Replace(secret, "acme_", "other_", 1)} {
 		_, err := f.t.AuthenticateAPIKey(ctx, bad)
 		wantReject(t, err, ErrUnauthenticated, CodeInvalidAPIKey)
 	}

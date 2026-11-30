@@ -257,6 +257,9 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 	if len(g.Actors) != 0 {
 		claims.Extra["act"] = actClaim(g.Actors)
 	}
+	if err := t.customClaims(ctx, ClaimsAccessToken, subject, g.Client, r, claims.Extra); err != nil {
+		return nil, err
+	}
 	access, err := signer.Sign(claims)
 	if err != nil {
 		return nil, err
@@ -282,6 +285,9 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 		}
 		if r.Nonce != "" {
 			claims.Extra["nonce"] = r.Nonce
+		}
+		if err := t.customClaims(ctx, ClaimsIDToken, subject, false, r, claims.Extra); err != nil {
+			return nil, err
 		}
 		out.IDToken, err = signer.Sign(claims)
 		if err != nil {
@@ -636,6 +642,11 @@ func (t *Tenant) UserInfo(ctx context.Context, raw string) (out map[string]any, 
 	out = map[string]any{"sub": id.ID}
 	if slices.Contains(scopes, "email") {
 		out["email"], out["email_verified"] = id.Email, id.EmailVerified
+	}
+	r := g.Request
+	r.Scopes = scopes
+	if err := t.customClaims(ctx, ClaimsUserInfo, id.ID, false, r, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

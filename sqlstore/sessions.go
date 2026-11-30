@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/tohshi/authent/internal/core"
+
 	"github.com/tohshi/authent/store"
 )
 
@@ -69,15 +71,22 @@ func (s *Store) SaveSession(ctx context.Context, tenant, key string, r store.Ses
 	case r.Version > math.MaxInt64:
 		return fmt.Errorf("sqlstore: session version %d out of range", r.Version)
 	case r.Version == 1:
-		return s.insertSession(ctx, tenant, key, r)
+		if core.SessionEvent(ctx) != core.AccountSignInSucceeded {
+			return s.insertSession(ctx, s.conn(ctx), tenant, key, r)
+		}
+		return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+			if err := s.insertSession(ctx, tx, tenant, key, r); err != nil {
+				return err
+			}
+			return s.writeAccountEvent(ctx, tx, tenant, r.Subject, core.AccountSignInSucceeded, "")
+		})
 	}
 	res, err := s.conn(ctx).ExecContext(ctx, s.stmt.updateSession,
 		int64(r.Version), r.ExpiresAt.UnixNano(), r.Data, tenant, key, int64(r.Version-1), s.now().UnixNano())
 	return changed(res, err, "saving")
 }
 
-func (s *Store) insertSession(ctx context.Context, tenant, key string, r store.Session) error {
-	db := s.conn(ctx)
+func (s *Store) insertSession(ctx context.Context, db Connection, tenant, key string, r store.Session) error {
 	// An expired row counts as deleted, so it must not block the insert.
 	// Removing it first is safe without a transaction: only another insert
 	// could take the key in between, and then this one fails as it should.
@@ -116,6 +125,9 @@ func changed(res sql.Result, err error, op string) error {
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tenant, key string, version uint64) error {
+	if version == 0 && core.SessionEvent(ctx) == core.AccountSessionRevoked {
+		return s.revokeSession(ctx, tenant, key)
+	}
 	db := s.conn(ctx)
 	if version == 0 {
 		if _, err := db.ExecContext(ctx, s.stmt.deleteSession, tenant, key); err != nil {
@@ -128,6 +140,29 @@ func (s *Store) DeleteSession(ctx context.Context, tenant, key string, version u
 	}
 	res, err := db.ExecContext(ctx, s.stmt.deleteVersion, tenant, key, int64(version), s.now().UnixNano())
 	return changed(res, err, "deleting")
+}
+
+func (s *Store) revokeSession(ctx context.Context, tenant, key string) error {
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		q := s.stmt.loadAnySession
+		if s.dialect != SQLite {
+			q += " FOR UPDATE"
+		}
+		r, err := s.scanOneSession(tx.QueryRowContext(ctx, q, tenant, key), tenant, key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, s.stmt.deleteSession, tenant, key); err != nil {
+			return fmt.Errorf("sqlstore: deleting session: %w", err)
+		}
+		if r.ExpiresAt.After(s.now()) {
+			return s.writeAccountEvent(ctx, tx, tenant, r.Subject, core.AccountSessionRevoked, "")
+		}
+		return nil
+	})
 }
 
 func (s *Store) ListSessions(ctx context.Context, tenant, subject string) (map[string]store.Session, error) {
@@ -153,11 +188,14 @@ func (s *Store) ListSessions(ctx context.Context, tenant, subject string) (map[s
 }
 
 func (s *Store) DeleteSessions(ctx context.Context, tenant, subject string) error {
+	audit := core.SessionEvent(ctx) == core.AccountSessionRevoked
 	if s.dialect != Postgres {
-		if _, err := s.conn(ctx).ExecContext(ctx, s.stmt.deleteSubject, tenant, subject); err != nil {
-			return fmt.Errorf("sqlstore: deleting sessions of subject: %w", err)
+		if !audit {
+			return s.deleteSubjectSessions(ctx, s.conn(ctx), tenant, subject, false)
 		}
-		return nil
+		return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+			return s.deleteSubjectSessions(ctx, tx, tenant, subject, true)
+		})
 	}
 	del := func(ctx context.Context, tx Connection) error {
 		// Wait for in-flight writers before taking the DELETE's snapshot,
@@ -167,15 +205,14 @@ func (s *Store) DeleteSessions(ctx context.Context, tenant, subject string) erro
 		if _, err := tx.ExecContext(ctx, "LOCK TABLE "+s.table("sessions")+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return fmt.Errorf("sqlstore: locking sessions: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, s.stmt.deleteSubject, tenant, subject); err != nil {
-			return fmt.Errorf("sqlstore: deleting sessions of subject: %w", err)
-		}
-		return nil
+		return s.deleteSubjectSessions(ctx, tx, tenant, subject, audit)
 	}
 	if tx := txFrom(ctx); tx != nil {
 		// The lock lasts until the caller's transaction ends, and in a
-		// REPEATABLE READ transaction the snapshot predates it. No flow
-		// calls this inside an application's transaction yet.
+		// REPEATABLE READ transaction the snapshot may predate it.
+		if audit {
+			return s.inTx(ctx, del)
+		}
 		return del(ctx, tx)
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -190,6 +227,21 @@ func (s *Store) DeleteSessions(ctx context.Context, tenant, subject string) erro
 		return fmt.Errorf("sqlstore: committing session deletion: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) deleteSubjectSessions(ctx context.Context, tx Connection, tenant, subject string, audit bool) error {
+	res, err := tx.ExecContext(ctx, s.stmt.deleteSubject, tenant, subject)
+	if err != nil {
+		return fmt.Errorf("sqlstore: deleting sessions of subject: %w", err)
+	}
+	if !audit {
+		return nil
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	return s.writeAccountEvent(ctx, tx, tenant, subject, core.AccountSessionRevoked, "")
 }
 
 // DeleteExpired removes expired sessions, pending challenges, flow tokens,

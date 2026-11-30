@@ -54,6 +54,10 @@ func (Password) credential() {}
 func (t *Tenant) SignUp(ctx context.Context, in SignUp) (*Result, error) {
 	o := t.observe(OpSignUp)
 	res, subject, err := t.signUp(ctx, in)
+	if errors.Is(err, errSignUpDenied) {
+		_ = o.done(ctx, "", reject(ErrForbidden, CodeForbidden))
+		return &Result{Next: StepVerifyEmail}, nil
+	}
 	if err != nil {
 		if hideMailError(ctx, o, subject, err) == nil {
 			return &Result{Next: StepVerifyEmail}, nil
@@ -62,6 +66,8 @@ func (t *Tenant) SignUp(ctx context.Context, in SignUp) (*Result, error) {
 	}
 	return res, o.done(ctx, subject, nil)
 }
+
+var errSignUpDenied = errors.New("authent: sign-up denied")
 
 func (t *Tenant) signUp(ctx context.Context, in SignUp) (*Result, string, error) {
 	if err := t.usable(); err != nil {
@@ -74,6 +80,9 @@ func (t *Tenant) signUp(ctx context.Context, in SignUp) (*Result, string, error)
 	email, hash, err := t.hashNewPassword(ctx, in)
 	if err != nil {
 		return nil, "", err
+	}
+	if !t.allowSignUp(ctx, email, false) {
+		return nil, "", errSignUpDenied
 	}
 	done := &Result{Next: StepVerifyEmail}
 	id, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email}, "", a.coreHooks())
@@ -223,7 +232,7 @@ func (a *Auth) coreHooks() core.Hooks {
 func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	o := t.observe(OpSignIn)
 	if err := t.usable(); err != nil {
-		return nil, o.done(ctx, "", err)
+		return nil, o.signInResult(ctx, nil, "", err)
 	}
 	var (
 		res     *Result
@@ -238,7 +247,7 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	default:
 		err = reject(ErrInvalidInput, CodeInvalidRequest)
 	}
-	return res, o.result(ctx, res, subject, err)
+	return res, o.signInResult(ctx, res, subject, err)
 }
 
 // SignInPassword signs in with a password and an optional device token from
@@ -247,11 +256,11 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 func (t *Tenant) SignInPassword(ctx context.Context, c Password, deviceToken string) (*Result, error) {
 	o := t.observe(OpSignIn)
 	if err := t.usable(); err != nil {
-		return nil, o.done(ctx, "", err)
+		return nil, o.signInResult(ctx, nil, "", err)
 	}
 	res, subject, code, err := t.signInPassword(ctx, c, deviceToken)
 	o.code = code
-	return res, o.result(ctx, res, subject, err)
+	return res, o.signInResult(ctx, res, subject, err)
 }
 
 // signInPassword returns, besides the result, a more specific Code for
@@ -260,6 +269,9 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password, deviceToken str
 	subject, code, err := t.passwordAttempt(ctx, c)
 	if err != nil {
 		return nil, "", code, err
+	}
+	if err := t.beforeSignIn(ctx, subject, authn.MethodPassword); err != nil {
+		return nil, "", "", err
 	}
 	mfa, err := t.secondFactorResultWithDevice(ctx, subject, mfaState{Method: authn.MethodPassword}, deviceToken)
 	if err != nil {
@@ -326,6 +338,10 @@ func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject strin
 // authenticatePassword checks a password without issuing a session. It is
 // shared by sign-in and step-up, so a failed step-up never creates a session.
 func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, Code, error) {
+	return t.checkPassword(ctx, c, false)
+}
+
+func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (string, Code, error) {
 	a := t.a
 	if a.hasher == nil {
 		return "", "", reject(ErrInvalidInput, CodeMethodDisabled)
@@ -346,13 +362,22 @@ func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, 
 	id, hash, err := a.core.PasswordByEmail(ctx, t.id, email)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
-		return unknown()
+		_, code, rejected := unknown()
+		if migrate && a.hooks.MigratePassword != nil {
+			return t.migratePassword(ctx, Password{Email: email, Password: c.Password}, code, rejected)
+		}
+		return "", code, rejected
 	case err != nil:
 		return "", "", fmt.Errorf("authent: looking up password: %w", err)
 	}
 	rehash, err := a.hasher.Upgrade(ctx, c.Password, hash)
 	switch {
 	case errors.Is(err, password.ErrMismatch):
+		if migrate && a.hooks.MigratePassword != nil {
+			// Give the legacy verifier the same opportunity to run on a
+			// miss. Its answer cannot override a local password.
+			t.verifyLegacyPassword(ctx, Password{Email: email, Password: c.Password})
+		}
 		return "", "", invalid
 	case ctx.Err() != nil:
 		return "", "", fmt.Errorf("authent: verifying password: %w", err)
@@ -366,7 +391,7 @@ func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, 
 		return "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
 	if rehash != "" {
-		if _, err := a.core.ReplacePassword(ctx, t.id, id.ID, hash, rehash); err != nil {
+		if _, err := a.core.ReplacePassword(core.WithPasswordRehash(ctx), t.id, id.ID, hash, rehash); err != nil {
 			return "", "", fmt.Errorf("authent: upgrading password hash: %w", err)
 		}
 	}

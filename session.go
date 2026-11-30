@@ -213,7 +213,7 @@ func (t *Tenant) hasSecondFactor(ctx context.Context, subject string) (bool, err
 // token is not an error.
 func (t *Tenant) SignOut(ctx context.Context, token string) error {
 	o := t.observe(OpSignOut)
-	err := t.sessions.Destroy(ctx, token)
+	err := t.sessions.Destroy(core.WithSessionEvent(ctx, core.AccountSessionRevoked), token)
 	if err != nil {
 		err = fmt.Errorf("authent: ending session: %w", err)
 	}
@@ -281,6 +281,7 @@ func (t *Tenant) RevokeOtherSessions(ctx context.Context, sessionToken string) e
 // s. A session that rotates meanwhile ends too: its rotation fails once
 // its old record is gone.
 func (t *Tenant) revokeOtherSessions(ctx context.Context, s *Session) error {
+	ctx = core.WithSessionEvent(ctx, core.AccountSessionRevoked)
 	sessions, err := t.sessions.List(ctx, s.Subject)
 	if err != nil {
 		return fmt.Errorf("authent: listing sessions: %w", err)

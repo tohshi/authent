@@ -117,13 +117,16 @@ func (s *Store) ResetWithToken(ctx context.Context, tenant, hash, newHash string
 			return err
 		}
 		if changed {
+			if err := s.writeAccountEvent(ctx, tx, tenant, id, core.AccountEmailVerified, ""); err != nil {
+				return err
+			}
 			// Whoever registered the unverified address may have
 			// linked an account of their own.
 			if err := s.removeLinks(ctx, tx, tenant, arg); err != nil {
 				return err
 			}
 		}
-		return s.DeleteSessions(ctx, tenant, id)
+		return s.DeleteSessions(core.WithSessionEvent(ctx, core.AccountSessionRevoked), tenant, id)
 	})
 }
 
@@ -150,7 +153,10 @@ func (s *Store) VerifyWithToken(ctx context.Context, tenant, hash string, now ti
 		}
 		// As for a reset: links made before the address was proven may
 		// be anyone's.
-		return s.removeLinks(ctx, tx, tenant, arg)
+		if err := s.removeLinks(ctx, tx, tenant, arg); err != nil {
+			return err
+		}
+		return s.writeAccountEvent(ctx, tx, tenant, id, core.AccountEmailVerified, "")
 	})
 	return err
 }
