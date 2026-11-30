@@ -19,11 +19,16 @@ import (
 
 const refreshTTL = 30 * 24 * time.Hour
 
-// OAuthTokenRequest is the input to the authorization code or refresh grant.
+// OAuthTokenRequest is the input to the token endpoint.
 type OAuthTokenRequest struct {
 	Client                                                          OAuthClientAuth
 	GrantType, Code, RedirectURI, CodeVerifier, RefreshToken, Scope string
 	Resource                                                        string
+	// Audience, SubjectToken, SubjectTokenType, ActorToken,
+	// ActorTokenType and RequestedTokenType are the parameters of token
+	// exchange (RFC 8693).
+	Audience, SubjectToken, SubjectTokenType, ActorToken, ActorTokenType string
+	RequestedTokenType                                                   string
 }
 
 // OAuthTokens is the successful OAuth token endpoint response.
@@ -35,6 +40,8 @@ type OAuthTokens struct {
 	IDToken      string `json:"id_token,omitempty"`
 	RefreshToken string `json:"refresh_token,omitempty"`
 	Scope        string `json:"scope"`
+	// IssuedTokenType is the type of a token from token exchange.
+	IssuedTokenType string `json:"issued_token_type,omitempty"`
 }
 
 type oauthGrant struct {
@@ -43,9 +50,27 @@ type oauthGrant struct {
 	Generation int64
 	// CreatedAt is when the code was exchanged for the grant.
 	CreatedAt time.Time `json:",omitzero"`
+	// Client marks a grant of the client credentials grant, which has
+	// no user: the client is its subject.
+	Client bool `json:",omitempty"`
+	// Parent is the grant whose access token was exchanged for this
+	// one, and Actors are the clients that act for the user, the
+	// latest first.
+	Parent string   `json:",omitempty"`
+	Actors []string `json:",omitempty"`
 }
 
-// Token exchanges a single-use code or rotates a refresh token.
+// subject returns the subject of the grant's tokens.
+func (g oauthGrant) subject() string {
+	if g.Client {
+		return g.Request.ClientID
+	}
+	return g.Session.Subject
+}
+
+// Token serves the token endpoint: it exchanges a single-use code,
+// rotates a refresh token, issues a token for a client itself, or
+// exchanges a user's access token, as the client is registered for.
 func (t *Tenant) Token(ctx context.Context, in OAuthTokenRequest) (out *OAuthTokens, err error) {
 	o := t.observe(OpOAuthToken)
 	defer func() {
@@ -63,14 +88,23 @@ func (t *Tenant) Token(ctx context.Context, in OAuthTokenRequest) (out *OAuthTok
 	if err != nil {
 		return nil, err
 	}
+	var exchange func(context.Context, registeredClient, OAuthTokenRequest) (*OAuthTokens, error)
 	switch in.GrantType {
-	case "authorization_code":
-		return t.exchangeCode(ctx, c, in)
-	case "refresh_token":
-		return t.rotateRefresh(ctx, c, in)
+	case GrantAuthorizationCode:
+		exchange = t.exchangeCode
+	case GrantRefreshToken:
+		exchange = t.rotateRefresh
+	case GrantClientCredentials:
+		exchange = t.clientCredentials
+	case GrantTokenExchange:
+		exchange = t.exchangeToken
 	default:
 		return nil, oauthError(CodeUnsupportedGrant)
 	}
+	if !c.allows(in.GrantType) {
+		return nil, oauthError(CodeUnauthorizedClient)
+	}
+	return exchange(ctx, c, in)
 }
 
 func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthTokenRequest) (*OAuthTokens, error) {
@@ -125,7 +159,7 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 	}
 	grant := oauthGrant{oauthCode: code, SealedSeed: sealed, Generation: 1, CreatedAt: t.a.now()}
 	grantTTL := refreshTTL
-	if c.Metadata && !c.AllowRefresh {
+	if !c.allows(GrantRefreshToken) {
 		grantTTL = oauthTokenTTL
 		grant.SealedSeed, grant.Generation = nil, 0
 	}
@@ -207,18 +241,28 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 	}
 	now := t.a.now()
 	s := g.Session
+	subject := g.subject()
+	// A user token never has the subject of its client, so that a
+	// token whose subject is its client_id is always one of the client
+	// itself (RFC 9068 section 5).
+	if !g.Client && subject == r.ClientID {
+		return nil, oauthError(CodeInvalidGrant)
+	}
 	scope := strings.Join(r.Scopes, " ")
 	claims := jwt.Claims{
-		Issuer: g.Issuer, Subject: s.Subject, Audience: jwt.Audience{r.Audience}, ID: jti,
+		Issuer: g.Issuer, Subject: subject, Audience: jwt.Audience{r.Audience}, ID: jti,
 		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(oauthTokenTTL)),
 		Extra: map[string]any{"client_id": r.ClientID, "scope": scope, "grant_id": id},
+	}
+	if len(g.Actors) != 0 {
+		claims.Extra["act"] = actClaim(g.Actors)
 	}
 	access, err := signer.Sign(claims)
 	if err != nil {
 		return nil, err
 	}
 	out := &OAuthTokens{
-		subject: s.Subject, AccessToken: access, TokenType: "Bearer", ExpiresIn: int(oauthTokenTTL.Seconds()),
+		subject: subject, AccessToken: access, TokenType: "Bearer", ExpiresIn: int(oauthTokenTTL.Seconds()),
 		Scope: scope,
 	}
 	if g.Generation > 0 {
@@ -423,23 +467,49 @@ func (t *Tenant) readAccess(ctx context.Context, raw string) (*jwt.Claims, core.
 		return nil, core.OAuthRecord{}, oauthGrant{}, err
 	}
 	id, _ := claims.Extra["grant_id"].(string)
-	row, g, err := t.loadGrant(ctx, id)
+	row, g, err := t.activeGrant(ctx, id)
 	if err != nil {
 		return nil, row, g, err
 	}
-	if claims.Subject != row.Subject || len(claims.Audience) != 1 || claims.Audience[0] != g.Request.Audience {
+	if row.Subject != g.Session.Subject || claims.Subject != g.subject() || len(claims.Audience) != 1 || claims.Audience[0] != g.Request.Audience {
 		return nil, row, g, oauthError(CodeInvalidGrant)
 	}
-	c, err := t.oauthClient(ctx, g.Request.ClientID)
-	if CodeOf(err) == CodeInvalidClient || err == nil && c.Revision != g.Request.Revision {
-		return nil, row, g, oauthError(CodeInvalidGrant)
+	return claims, row, g, nil
+}
+
+// maxDelegation is how many times a token may be exchanged in a chain.
+const maxDelegation = 4
+
+// activeGrant loads the grant with the given ID and checks that its
+// client registration and resource, and the grants that it was exchanged
+// from, are still in place.
+func (t *Tenant) activeGrant(ctx context.Context, id string) (core.OAuthRecord, oauthGrant, error) {
+	row, g, err := t.loadGrant(ctx, id)
+	if err != nil {
+		return row, g, err
 	}
-	if err == nil {
-		if resourceErr := t.validateTokenResource(g.Request, ""); resourceErr != nil {
-			return nil, row, g, oauthError(CodeInvalidGrant)
+	for parent, depth := g, 0; ; depth++ {
+		c, err := t.oauthClient(ctx, parent.Request.ClientID)
+		if CodeOf(err) == CodeInvalidClient || err == nil && c.Revision != parent.Request.Revision {
+			return row, g, oauthError(CodeInvalidGrant)
+		}
+		if err != nil {
+			return row, g, err
+		}
+		if err := t.validateTokenResource(parent.Request, ""); err != nil {
+			return row, g, oauthError(CodeInvalidGrant)
+		}
+		if parent.Parent == "" {
+			return row, g, nil
+		}
+		if depth >= maxDelegation {
+			return row, g, oauthError(CodeInvalidGrant)
+		}
+		// A revoked grant ends the grants exchanged from it.
+		if _, parent, err = t.loadGrant(ctx, parent.Parent); err != nil {
+			return row, g, err
 		}
 	}
-	return claims, row, g, err
 }
 
 // OAuthIntrospection is the RFC 7662 response to a token status query.
@@ -453,6 +523,9 @@ type OAuthIntrospection struct {
 	TokenType string   `json:"token_type,omitempty"`
 	ExpiresAt int64    `json:"exp,omitempty"`
 	IssuedAt  int64    `json:"iat,omitempty"`
+	// Act is the actor of a token from token exchange (RFC 8693 section
+	// 4.1).
+	Act map[string]any `json:"act,omitempty"`
 }
 
 // Introspect reports whether the access token is valid and visible to the
@@ -485,17 +558,23 @@ func (t *Tenant) Introspect(ctx context.Context, a OAuthClientAuth, raw string) 
 	if c.ID != g.Request.ClientID && (!g.Request.Resource || !slices.Contains(resource.IntrospectionClients, c.ID)) {
 		return OAuthIntrospection{}, nil
 	}
-	if _, err := t.activeGrantUser(ctx, row.Subject); err != nil {
-		if CodeOf(err) == CodeInvalidGrant {
-			return OAuthIntrospection{}, nil
+	if !g.Client {
+		if _, err := t.activeGrantUser(ctx, row.Subject); err != nil {
+			if CodeOf(err) == CodeInvalidGrant {
+				return OAuthIntrospection{}, nil
+			}
+			return OAuthIntrospection{}, err
 		}
-		return OAuthIntrospection{}, err
 	}
 	scope, _ := claims.Extra["scope"].(string)
-	return OAuthIntrospection{
+	out = OAuthIntrospection{
 		Active: true, Subject: claims.Subject, Issuer: claims.Issuer, Audience: claims.Audience, ClientID: g.Request.ClientID,
 		Scope: scope, TokenType: "Bearer", IssuedAt: claims.IssuedAt.Unix(), ExpiresAt: claims.ExpiresAt.Unix(),
-	}, nil
+	}
+	if len(g.Actors) != 0 {
+		out.Act = actClaim(g.Actors)
+	}
+	return out, nil
 }
 
 // Revoke invalidates the grant behind an access or refresh token issued to

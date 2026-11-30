@@ -210,6 +210,10 @@ const (
 	// CodeAPIKeyNotFound is a management request for an API key that
 	// does not exist.
 	CodeAPIKeyNotFound Code = "api_key_not_found"
+	// CodeInvalidToken is an access token that is malformed, expired,
+	// revoked or for another audience, or whose user or client no
+	// longer exists or is disabled.
+	CodeInvalidToken Code = "invalid_token"
 )
 
 // Codes that appear only in Events. Errors carry CodeInvalidCredentials

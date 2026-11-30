@@ -69,7 +69,11 @@ users table as well.
 refer to it in the same way. `Tenant.Check` applies the policies of the
 user's organizations, and `Tenant.CheckAPIKey` checks with the owner of
 an [API key](organizations.md#api-keys), a user or an organization, as
-the subject. The tuple removals appear as deletions in the
+the subject. `Tenant.CheckAccessToken` checks an access token of the
+[OpenID Provider](openid-provider.md#access-tokens-in-the-application)
+with its user, or with `client:<id>` for a client credentials token; add
+a `client` type to the schema to grant clients access, and delete a
+client's tuples when you delete the client. The tuple removals appear as deletions in the
 tenant's history. `Relationships.Prune` discards old history.
 
 ## Query behavior
