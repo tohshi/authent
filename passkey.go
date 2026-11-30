@@ -90,20 +90,25 @@ type passkeyRegistrationState struct {
 }
 
 // FinishPasskeyRegistration verifies the browser response and stores the
-// credential for future sign-ins. The session that began the registration
-// must still be valid; once it has ended, the registration fails with
-// CodeInvalidPending.
-func (t *Tenant) FinishPasskeyRegistration(ctx context.Context, pending string, response []byte) error {
+// credential for future sign-ins, with name, which the user chooses to
+// tell their passkeys apart and may leave empty (see RenamePasskey). The
+// session that began the registration must still be valid; once it has
+// ended, the registration fails with CodeInvalidPending. With a Mailer,
+// the user gets a MailFactorAdded notice.
+func (t *Tenant) FinishPasskeyRegistration(ctx context.Context, pending string, response []byte, name string) error {
 	o := t.observe(OpRegisterPasskey)
-	return o.done(ctx, "", t.finishPasskeyRegistration(ctx, pending, response))
+	return o.done(ctx, "", t.finishPasskeyRegistration(ctx, pending, response, name))
 }
 
-func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, response []byte) error {
+func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, response []byte, name string) error {
 	if err := t.usable(); err != nil {
 		return err
 	}
 	if t.rp == nil {
 		return reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	if err := checkPasskeyName(name); err != nil {
+		return err
 	}
 	p, err := t.takePending(ctx, pending, "passkey_register")
 	if err != nil {
@@ -137,6 +142,7 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 	case err != nil:
 		return err
 	}
+	reg.Credential.Name, reg.Credential.CreatedAt = name, t.a.now()
 	switch err := t.a.core.SavePasskey(ctx, t.id, reg.Credential); {
 	case errors.Is(err, core.ErrExists):
 		// The credential is registered, or another registration of
@@ -150,6 +156,7 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 	if err := t.sessions.RevokeAll(ctx, p.Subject); err != nil {
 		return fmt.Errorf("authent: revoking sessions after passkey enrollment: %w", err)
 	}
+	t.notify(ctx, p.Subject, "", MailFactorAdded, FactorPasskey)
 	return nil
 }
 

@@ -23,7 +23,7 @@ func registerPasskey(t *testing.T, f *fixture, token string) *webauthntest.Authe
 	if err != nil {
 		t.Fatalf("BeginPasskeyRegistration: %v", err)
 	}
-	if err := f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options)); err != nil {
+	if err := f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options), ""); err != nil {
 		t.Fatalf("FinishPasskeyRegistration: %v", err)
 	}
 	return a
@@ -114,11 +114,11 @@ func TestFinishPasskeyRegistrationConflicts(t *testing.T) {
 	// The first finishes while the second is being saved.
 	st.beforeSave = func() {
 		st.beforeSave = nil
-		if err := f.t.FinishPasskeyRegistration(ctx, first.Pending, a.Create(first.Options)); err != nil {
+		if err := f.t.FinishPasskeyRegistration(ctx, first.Pending, a.Create(first.Options), ""); err != nil {
 			t.Error(err)
 		}
 	}
-	err = f.t.FinishPasskeyRegistration(ctx, second.Pending, b.Create(second.Options))
+	err = f.t.FinishPasskeyRegistration(ctx, second.Pending, b.Create(second.Options), "")
 	wantReject(t, err, ErrConflict, CodeFactorAlreadyEnrolled)
 
 	// The same authenticator again, and for another user.
@@ -127,14 +127,14 @@ func TestFinishPasskeyRegistrationConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = f.t.FinishPasskeyRegistration(ctx, again.Pending, a.Create(again.Options))
+	err = f.t.FinishPasskeyRegistration(ctx, again.Pending, a.Create(again.Options), "")
 	wantReject(t, err, ErrConflict, CodeFactorAlreadyEnrolled)
 	_, bob := f.createPasswordSession(t, "bob@example.com")
 	reg, err := f.t.BeginPasskeyRegistration(ctx, bob.Token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options))
+	err = f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options), "")
 	wantReject(t, err, ErrConflict, CodeFactorAlreadyEnrolled)
 }
 
@@ -206,7 +206,7 @@ func TestEnrollmentEndsWithItsSession(t *testing.T) {
 	_, err = f.t.ConfirmTOTP(ctx, enrollment.Pending, "000000")
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidPending)
 	a := webauthntest.New(t, "example.com", "https://example.com")
-	err = f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options))
+	err = f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options), "")
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidPending)
 
 	// The same through Users.RevokeSessions.
@@ -221,7 +221,7 @@ func TestEnrollmentEndsWithItsSession(t *testing.T) {
 	if err := f.t.Users().RevokeSessions(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	err = f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options))
+	err = f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options), "")
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidPending)
 	if creds, err := f.store.ListPasskeys(ctx, f.t.ID(), id); err != nil || len(creds) != 0 {
 		t.Fatalf("passkeys = %v, %v", creds, err)

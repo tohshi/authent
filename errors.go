@@ -64,6 +64,21 @@ const (
 	// is enrolled, or of a passkey that is already registered or that
 	// conflicts with one registered meanwhile.
 	CodeFactorAlreadyEnrolled Code = "factor_already_enrolled"
+	// CodeFactorNotFound is a request for a passkey that the user does not
+	// have, or one that needs a TOTP key when the user has none.
+	CodeFactorNotFound Code = "factor_not_found"
+	// CodeLastSignInMethod is a request to remove the user's last
+	// password, passkey or linked account.
+	CodeLastSignInMethod Code = "last_sign_in_method"
+	// CodeInvalidPasskeyName is a passkey name longer than 64 characters,
+	// or with control characters or invalid UTF-8.
+	CodeInvalidPasskeyName Code = "invalid_passkey_name"
+	// CodeNoPassword is a password change of a user who has no password.
+	// AddPassword sets one.
+	CodeNoPassword Code = "no_password"
+	// CodePasswordExists is an AddPassword for a user who has a password.
+	// ChangePassword changes it.
+	CodePasswordExists Code = "password_exists"
 
 	// CodeInvalidEmail is an email address that NormalizeEmail rejects.
 	CodeInvalidEmail Code = "invalid_email"

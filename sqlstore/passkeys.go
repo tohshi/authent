@@ -109,10 +109,6 @@ func (s *Store) savePasskey(ctx context.Context, tenant string, c webauthn.Crede
 	})
 }
 func (s *Store) UpdatePasskey(ctx context.Context, tenant string, c webauthn.Credential) error {
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		q := "SELECT data, sign_count FROM " + s.table("passkeys") + " WHERE tenant_id = ? AND credential_id = ?"
 		if s.dialect != SQLite {
@@ -136,6 +132,12 @@ func (s *Store) UpdatePasskey(ctx context.Context, tenant string, c webauthn.Cre
 		}
 		if count < 0 || (c.SignCount != 0 && int64(c.SignCount) <= count) || (c.SignCount == 0 && count != 0) {
 			return webauthn.ErrSignCount
+		}
+		// A rename since c was read is kept.
+		c.Name, c.CreatedAt = old.Name, old.CreatedAt
+		raw, err := json.Marshal(c)
+		if err != nil {
+			return err
 		}
 		q = s.rebind("UPDATE " + s.table("passkeys") + " SET sign_count = ?, data = ? WHERE tenant_id = ? AND credential_id = ?")
 		_, err = tx.ExecContext(ctx, q, c.SignCount, raw, tenant, hex.EncodeToString(c.ID))

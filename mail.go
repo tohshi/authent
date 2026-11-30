@@ -22,10 +22,30 @@ const (
 	// has a verified account. Its Token is a password reset token, so
 	// that the owner can sign in again if they forgot their password.
 	MailAccountExists MailKind = "account_exists"
+	// MailConfirmEmailChange goes to the new address of an email change.
+	// Its Token confirms the change with Tenant.ConfirmEmailChange.
+	MailConfirmEmailChange MailKind = "confirm_email_change"
 )
 
-// Mail contains a short-lived bearer token. A Mailer must deliver it only
-// to To, over a private channel, and must not log it.
+// The security notifications. They go to a user's verified address after
+// a change that the user made from a session, so that the owner learns
+// of a change they did not make. They carry no Token.
+const (
+	// MailPasswordChanged follows ChangePassword and AddPassword.
+	MailPasswordChanged MailKind = "password_changed"
+	// MailEmailChanged goes to the old address after ConfirmEmailChange.
+	MailEmailChanged MailKind = "email_changed"
+	// MailFactorAdded follows the enrollment of a TOTP key or a passkey,
+	// and new recovery codes. Mail.Factor names the factor.
+	MailFactorAdded MailKind = "factor_added"
+	// MailFactorRemoved follows RemovePasskey and RemoveTOTP. Mail.Factor
+	// names the factor.
+	MailFactorRemoved MailKind = "factor_removed"
+)
+
+// Mail is a message for a user. A Token, if it has one, is a short-lived
+// bearer token: a Mailer must deliver it only to To, over a private
+// channel, and must not log it.
 type Mail struct {
 	// Tenant is the ID of the tenant whose flow sent the mail, for
 	// example to choose the link that carries Token.
@@ -34,9 +54,12 @@ type Mail struct {
 	Kind      MailKind
 	Token     string
 	ExpiresAt time.Time
+	// Factor is the factor of MailFactorAdded and MailFactorRemoved.
+	Factor FactorKind
 }
 
-// Mailer delivers password reset and email verification messages.
+// Mailer delivers password reset, email verification and security
+// notification messages.
 //
 // SignUp, RequestPasswordReset and RequestEmailVerification call Send only
 // for some addresses, depending on their accounts, and return the same

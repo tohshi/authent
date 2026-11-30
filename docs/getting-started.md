@@ -91,6 +91,12 @@ tokens. With SQL, configure the [Disabled flag](storage.md#mapping-an-existing-u
 Use `SetDisabled(ctx, userID, false)` to re-enable the user. Revoke sessions
 before re-enabling if you want the user to sign in again.
 
+`Get(ctx, userID)` returns a user, and `List` a page of users, optionally
+by email prefix. `RemoveFactors` and `RequirePasswordReset` help a user
+who lost a second factor or whose password leaked. Users manage their own
+password, email, factors, sessions and connected applications from a
+session; see [account self-service](account.md).
+
 ## Errors
 
 A rejected request returns an `*authent.Error`. It wraps one of a few

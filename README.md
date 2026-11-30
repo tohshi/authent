@@ -57,12 +57,12 @@ The handler serves sign-up and sign-in at `POST /auth/sign-up` and
 
 For a custom transport, use `a.Default()` or resolve a tenant for each
 request. Call that tenant's sign-in and session methods directly. Trusted
-application code can use `tenant.Users()` to create accounts, suspend users,
-and revoke sessions. [Getting started](docs/getting-started.md)
+application code can use `tenant.Users()` to create, list, suspend and
+delete users and revoke their sessions. [Getting started](docs/getting-started.md)
 
 ## Guides
 
-- [Accounts and sessions](docs/getting-started.md) · [Passwords](docs/passwords.md) · [Email verification and recovery](docs/email-recovery.md)
+- [Accounts and sessions](docs/getting-started.md) · [Account self-service](docs/account.md) · [Passwords](docs/passwords.md) · [Email verification and recovery](docs/email-recovery.md)
 - [Passkeys](docs/passkeys.md) · [TOTP and recovery codes](docs/mfa.md) · [Social login](docs/social-login.md)
 - [HTTP](docs/http.md) · [Tenants](docs/tenants.md) · [Storage](docs/storage.md) · [Observability](docs/observability.md)
 - [ReBAC](docs/rebac.md) · [OpenID Connect provider](docs/openid-provider.md) · [MCP authorization](docs/mcp.md)

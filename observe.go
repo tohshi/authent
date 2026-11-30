@@ -79,6 +79,31 @@ const (
 	OpConfirmTOTP              Op = "confirm_totp"
 	OpBeginPasskeyRegistration Op = "begin_passkey_registration"
 	OpRegisterPasskey          Op = "register_passkey"
+
+	// The self-service operations of a signed-in user.
+	OpChangePassword       Op = "change_password"
+	OpAddPassword          Op = "add_password"
+	OpRequestEmailChange   Op = "request_email_change"
+	OpConfirmEmailChange   Op = "confirm_email_change"
+	OpListFactors          Op = "list_factors"
+	OpRemovePasskey        Op = "remove_passkey"
+	OpRenamePasskey        Op = "rename_passkey"
+	OpRemoveTOTP           Op = "remove_totp"
+	OpRegenerateRecovery   Op = "regenerate_recovery_codes"
+	OpDeleteAccount        Op = "delete_account"
+	OpListSessions         Op = "list_sessions"
+	OpRevokeSession        Op = "revoke_session"
+	OpRevokeOtherSessions  Op = "revoke_other_sessions"
+	OpListGrants           Op = "list_grants"
+	OpRevokeGrant          Op = "revoke_grant"
+	OpGetUser              Op = "get_user"
+	OpListUsers            Op = "list_users"
+	OpListUserFactors      Op = "list_user_factors"
+	OpRemoveUserFactors    Op = "remove_user_factors"
+	OpRequirePasswordReset Op = "require_password_reset"
+	// OpNotify is a security notification mail. Its Event is an error
+	// when the Mailer fails; the operation that sent it still succeeds.
+	OpNotify Op = "notify"
 )
 
 // Outcome is how a flow ended.

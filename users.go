@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/tohshi/authent/internal/core"
 )
@@ -183,4 +184,79 @@ func (u *Users) Delete(ctx context.Context, id string) error {
 		err = fmt.Errorf("authent: deleting user: %w", err)
 	}
 	return o.done(ctx, id, err)
+}
+
+// Get returns user id. An unknown user fails with CodeUserNotFound.
+func (u *Users) Get(ctx context.Context, id string) (*User, error) {
+	o := u.t.observe(OpGetUser)
+	user, err := u.t.a.core.Identity(ctx, u.t.id, id)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return nil, o.done(ctx, "", reject(ErrNotFound, CodeUserNotFound))
+	case err != nil:
+		return nil, o.done(ctx, "", fmt.Errorf("authent: loading user: %w", err))
+	}
+	out := u.t.user(user)
+	return &out, o.done(ctx, user.ID, nil)
+}
+
+func (t *Tenant) user(id core.Identity) User {
+	return User{Tenant: t.id, ID: id.ID, Email: id.Email, EmailVerified: id.EmailVerified, Disabled: id.Disabled}
+}
+
+// UserQuery selects a page of users for Users.List.
+type UserQuery struct {
+	// EmailPrefix selects the users whose email starts with it, compared
+	// with the normal form of their emails, which is lowercase.
+	EmailPrefix string
+	// After is UserPage.Next of the previous page, or empty for the first
+	// page.
+	After string
+	// Limit is the most users on the page: 100 if it is 0, and at most
+	// 1000.
+	Limit int
+}
+
+// UserPage is a page of users.
+type UserPage struct {
+	// Users are in byte order of their emails. A page may have fewer
+	// users than the limit even if more follow.
+	Users []User
+	// Next is UserQuery.After for the next page, or empty if this page
+	// is the last.
+	Next string
+}
+
+// List returns a page of the users of the tenant. Pages see users created
+// meanwhile if their emails sort after the page's.
+func (u *Users) List(ctx context.Context, q UserQuery) (*UserPage, error) {
+	o := u.t.observe(OpListUsers)
+	out, err := u.list(ctx, q)
+	return out, o.done(ctx, "", err)
+}
+
+func (u *Users) list(ctx context.Context, q UserQuery) (*UserPage, error) {
+	limit := q.Limit
+	switch {
+	case limit == 0:
+		limit = 100
+	case limit < 0 || limit > 1000:
+		return nil, reject(ErrInvalidInput, CodeInvalidRequest)
+	}
+	prefix := strings.ToLower(q.EmailPrefix)
+	ids, err := u.t.a.core.ListIdentities(ctx, u.t.id, prefix, q.After, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("authent: listing users: %w", err)
+	}
+	out := &UserPage{Users: []User{}}
+	if len(ids) > limit {
+		ids = ids[:limit]
+		out.Next = ids[limit-1].Email
+	}
+	for _, id := range ids {
+		if strings.HasPrefix(id.Email, prefix) {
+			out.Users = append(out.Users, u.t.user(id))
+		}
+	}
+	return out, nil
 }

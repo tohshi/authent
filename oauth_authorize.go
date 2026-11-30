@@ -385,8 +385,9 @@ func (t *Tenant) CompleteConsent(ctx context.Context, id, token string, approve 
 	}
 	subject = s.Subject
 	if !r.Metadata {
-		record := core.OAuthRecord{Kind: "consent", Key: r.consentKey(s.Subject), Subject: s.Subject, Data: []byte("true")}
-		if err := t.a.core.WriteOAuth(ctx, t.id, record); err != nil && !errors.Is(err, core.ErrOAuthChanged) {
+		record := core.OAuthRecord{Kind: "consent", Key: r.consentKey(s.Subject), Subject: s.Subject}
+		consent := oauthConsent{ClientID: r.ClientID, ClientName: r.ClientName, Audience: r.Audience, Scopes: r.Scopes, CreatedAt: t.a.now()}
+		if err := oauthWrite(ctx, t, record, consent); err != nil && !errors.Is(err, core.ErrOAuthChanged) {
 			return nil, err
 		}
 	}
@@ -408,7 +409,11 @@ func (t *Tenant) issueCode(ctx context.Context, r authorizationRequest, s *Sessi
 		return nil, err
 	}
 	row := core.OAuthRecord{Kind: "code", Key: pendingHash(raw), Subject: s.Subject, ExpiresAt: t.a.now().Add(oauthTokenTTL)}
-	if err := oauthWrite(ctx, t, row, oauthCode{Request: r, Session: *s, Issuer: t.settings.Issuer}); err != nil {
+	// The code and its grant keep what the tokens need, not where the
+	// user's device is.
+	sess := *s
+	sess.IP, sess.UserAgent, sess.LastUsedAt, sess.Current = "", "", time.Time{}, false
+	if err := oauthWrite(ctx, t, row, oauthCode{Request: r, Session: sess, Issuer: t.settings.Issuer}); err != nil {
 		return nil, err
 	}
 	return t.authorizationResponse(r, "code", raw), nil

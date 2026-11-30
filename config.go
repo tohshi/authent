@@ -176,6 +176,8 @@ type User struct {
 	ID            string
 	Email         string
 	EmailVerified bool
+	// Disabled reports whether Users.SetDisabled suspended the user.
+	Disabled bool
 }
 
 // DBTX is the part of *sql.DB and *sql.Tx that database/sql hooks use.

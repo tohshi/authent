@@ -422,6 +422,9 @@ func (s *Store) SetPassword(ctx context.Context, tenant, id, hash string) error 
 }
 
 func (s *Store) ReplacePassword(ctx context.Context, tenant, id, old, hash string) (bool, error) {
+	if old == "" {
+		return s.addPassword(ctx, tenant, id, hash)
+	}
 	arg, err := s.idArg(id)
 	if err != nil {
 		return false, nil

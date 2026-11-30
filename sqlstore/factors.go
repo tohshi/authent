@@ -77,13 +77,37 @@ func (s *Store) ReplaceRecovery(ctx context.Context, tenant, id string, hashes [
 	if err != nil {
 		return core.ErrNotFound
 	}
-	if _, err = s.Identity(ctx, tenant, id); err != nil {
-		return err
-	}
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		q := s.rebind("DELETE FROM " + s.table("recovery_codes") + " WHERE tenant_id = ? AND user_id = ?")
-		if _, err := tx.ExecContext(ctx, q, tenant, arg); err != nil {
+		deleteCodes := func() error {
+			q := s.rebind("DELETE FROM " + s.table("recovery_codes") + " WHERE tenant_id = ? AND user_id = ?")
+			_, err := tx.ExecContext(ctx, q, tenant, arg)
 			return err
+		}
+		// In SQLite, write first, so that the transaction holds the write
+		// lock before it reads.
+		if s.dialect == SQLite {
+			if err := deleteCodes(); err != nil {
+				return err
+			}
+		}
+		// Lock the key before the codes, in the order of RemoveTOTP, so
+		// that a concurrent RemoveTOTP either waits for the new codes,
+		// which it then deletes, or ends the key first.
+		q := "SELECT last_counter FROM " + s.table("totp") + " WHERE tenant_id = ? AND user_id = ?"
+		if s.dialect != SQLite {
+			q += " FOR UPDATE"
+		}
+		var counter int64
+		switch err := tx.QueryRowContext(ctx, s.rebind(q), tenant, arg).Scan(&counter); {
+		case errors.Is(err, sql.ErrNoRows):
+			return core.ErrNotFound
+		case err != nil:
+			return fmt.Errorf("sqlstore: reading TOTP: %w", err)
+		}
+		if s.dialect != SQLite {
+			if err := deleteCodes(); err != nil {
+				return err
+			}
 		}
 		q = s.rebind("INSERT INTO " + s.table("recovery_codes") + " (tenant_id,user_id,hash) VALUES (?,?,?)")
 		for _, h := range hashes {

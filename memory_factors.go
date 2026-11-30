@@ -37,7 +37,7 @@ func (m *MemoryStore) ReplaceRecovery(_ context.Context, tenant, id string, hash
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
-	if _, ok := m.identities[k]; !ok {
+	if _, ok := m.totp[k]; !ok {
 		return core.ErrNotFound
 	}
 	m.recovery[k] = make(map[totp.RecoveryCodeHash]struct{}, len(hashes))

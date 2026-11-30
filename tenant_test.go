@@ -304,7 +304,7 @@ func TestDisabledTenant(t *testing.T) {
 		"ConfirmTOTP":              func(tn *Tenant) error { _, err := tn.ConfirmTOTP(ctx, "pending", "123456"); return err },
 		"BeginPasskeyRegistration": func(tn *Tenant) error { _, err := tn.BeginPasskeyRegistration(ctx, s.Token); return err },
 		"FinishPasskeyRegistration": func(tn *Tenant) error {
-			return tn.FinishPasskeyRegistration(ctx, "pending", nil)
+			return tn.FinishPasskeyRegistration(ctx, "pending", nil, "")
 		},
 		"PasskeyOptions":           func(tn *Tenant) error { _, err := tn.PasskeyOptions(ctx, PasskeyOptionsRequest{}); return err },
 		"RequestPasswordReset":     func(tn *Tenant) error { return tn.RequestPasswordReset(ctx, "alice@example.com") },
@@ -407,7 +407,7 @@ func TestPasskeysPerTenant(t *testing.T) {
 		t.Errorf("RP = %+v", reg.Options.RP)
 	}
 	auth := webauthntest.New(t, "a.example.com", "https://a.example.com")
-	if err := a.FinishPasskeyRegistration(ctx, reg.Pending, auth.Create(reg.Options)); err != nil {
+	if err := a.FinishPasskeyRegistration(ctx, reg.Pending, auth.Create(reg.Options), ""); err != nil {
 		t.Fatal(err)
 	}
 
