@@ -34,7 +34,7 @@ func (s *fakeStore) UpdateCredential(_ context.Context, subject, hash string) er
 
 func TestAuthenticate(t *testing.T) {
 	h := newTestHasher(t)
-	hash, _ := h.Hash("s3cret")
+	hash, _ := h.Hash(t.Context(), "s3cret")
 	store := &fakeStore{
 		creds:   map[string]Credential{"alice": {Subject: "u-1", Hash: hash}},
 		updated: map[string]string{},
@@ -71,7 +71,7 @@ func TestAuthenticate(t *testing.T) {
 
 func TestAuthenticateRehashesOutdatedHash(t *testing.T) {
 	old, _ := NewHasher(Params{Memory: 32, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32})
-	hash, _ := old.Hash("s3cret")
+	hash, _ := old.Hash(t.Context(), "s3cret")
 	store := &fakeStore{
 		creds:   map[string]Credential{"alice": {Subject: "u-1", Hash: hash}},
 		updated: map[string]string{},
@@ -88,7 +88,7 @@ func TestAuthenticateRehashesOutdatedHash(t *testing.T) {
 	if needs, _ := h.NeedsRehash(newHash); needs {
 		t.Fatal("upgraded hash still needs rehash")
 	}
-	if err := h.Verify("s3cret", newHash); err != nil {
+	if err := h.Verify(t.Context(), "s3cret", newHash); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -113,7 +113,7 @@ func TestAuthenticateRehashPreservesNFC(t *testing.T) {
 	if !strings.Contains(updated, ",norm=nfc$") {
 		t.Fatalf("NFC tag lost during rehash: %q", updated)
 	}
-	if err := h.Verify("cafe\u0301", updated); err != nil {
+	if err := h.Verify(t.Context(), "cafe\u0301", updated); err != nil {
 		t.Fatalf("upgraded hash does not verify: %v", err)
 	}
 }

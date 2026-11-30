@@ -147,24 +147,24 @@ func TestPolicyHashNormalizesAndTags(t *testing.T) {
 		t.Fatalf("normalization missing: checker saw %q; hash %q", checker.seen, encoded)
 	}
 	for _, submitted := range []string{"café", "cafe\u0301"} {
-		if err := h.Verify(submitted, encoded); err != nil {
+		if err := h.Verify(t.Context(), submitted, encoded); err != nil {
 			t.Fatalf("Verify(%q) = %v", submitted, err)
 		}
 	}
-	if err := h.Verify("cafe", encoded); !errors.Is(err, ErrMismatch) {
+	if err := h.Verify(t.Context(), "cafe", encoded); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("wrong password: %v", err)
 	}
-	if err := h.Verify(string([]byte{0xff}), encoded); !errors.Is(err, ErrMismatch) {
+	if err := h.Verify(t.Context(), string([]byte{0xff}), encoded); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("invalid UTF-8 matched: %v", err)
 	}
-	legacy, err := h.Hash("cafe\u0301")
+	legacy, err := h.Hash(t.Context(), "cafe\u0301")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Verify("café", legacy); !errors.Is(err, ErrMismatch) {
+	if err := h.Verify(t.Context(), "café", legacy); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("legacy hash unexpectedly normalized: %v", err)
 	}
-	if err := h.Verify("cafe\u0301", legacy); err != nil {
+	if err := h.Verify(t.Context(), "cafe\u0301", legacy); err != nil {
 		t.Fatalf("legacy hash no longer verifies: %v", err)
 	}
 }

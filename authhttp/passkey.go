@@ -86,6 +86,11 @@ func (h *Handler) passkeyStepUp(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
+	done, ok := h.limitAccount(w, r, secretAccount("session", token))
+	if !ok {
+		return
+	}
 	res, err := h.tenant(r).StepUp(r.Context(), token, authent.PasskeyAssertion{Pending: in.Pending, Response: in.Response})
+	done(err)
 	h.result(w, r, res, err)
 }

@@ -1,59 +1,189 @@
-package authhttp
+package authhttp_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tohshi/authent"
+	"github.com/tohshi/authent/authhttp"
 )
 
-type testLimiter struct {
-	calls   int
-	allowed bool
+// recordingLimiter records the attempts it sees and their outcomes. It
+// refuses the attempts that refuse returns true for.
+type recordingLimiter struct {
+	mu       sync.Mutex
+	attempts []authhttp.Attempt
+	reports  []report
+	refuse   func(authhttp.Attempt) bool
+	err      error
+}
+
+type report struct {
+	attempt authhttp.Attempt
 	err     error
 }
 
-func (l *testLimiter) Allow(_ context.Context, _ *http.Request) (bool, error) {
-	l.calls++
-	return l.allowed, l.err
+func (l *recordingLimiter) Allow(_ context.Context, a authhttp.Attempt) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.attempts = append(l.attempts, a)
+	return l.refuse == nil || !l.refuse(a), l.err
 }
 
-func TestLimiterRejectsBeforeSignUp(t *testing.T) {
-	st := authent.NewMemoryStore()
-	a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{}, Tenant: &authent.TenantSettings{Domain: "example.com"}})
-	if err != nil {
-		t.Fatal(err)
+func (l *recordingLimiter) Report(_ context.Context, a authhttp.Attempt, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.reports = append(l.reports, report{a, err})
+}
+
+func (l *recordingLimiter) reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.attempts, l.reports = nil, nil
+}
+
+func refuseAll(authhttp.Attempt) bool { return true }
+
+func digest(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestLimiterRunsBeforeTenantResolution(t *testing.T) {
+	l := &recordingLimiter{refuse: refuseAll}
+	c := &client{t: t, h: authhttp.New(newAuth(t, nil), authhttp.Options{Limiter: l})}
+	// The host has no tenant, but the limiter answers first.
+	c.do("POST", "/sign-in", signUpBody("a@example.com"), func(r *http.Request) { r.Host = "unknown.example" }).
+		want(t, http.StatusTooManyRequests, authent.CodeRateLimited)
+	if len(l.attempts) != 1 || l.attempts[0].Endpoint != "POST /sign-in" || l.attempts[0].Tenant != "" ||
+		l.attempts[0].Account != "" || l.attempts[0].Request == nil {
+		t.Fatalf("attempts = %+v", l.attempts)
 	}
-	l := &testLimiter{}
-	h := New(a, Options{Limiter: l, Carrier: Header{}})
-	req := httptest.NewRequest(http.MethodPost, "/sign-up", strings.NewReader(`{"email":"a@example.com","password":"a long enough password"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "rate_limited") || l.calls != 1 {
-		t.Fatalf("status=%d body=%s calls=%d", w.Code, w.Body.String(), l.calls)
+	l.refuse = nil
+	c.do("GET", "/session", "", func(r *http.Request) { r.Host = "unknown.example" }).
+		want(t, http.StatusNotFound, authent.CodeTenantNotFound)
+	if len(l.attempts) != 2 || l.attempts[1].Endpoint != "GET /session" {
+		t.Fatalf("attempts = %+v", l.attempts)
 	}
-	l.allowed = true
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, req.Clone(context.Background()))
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "method_disabled") || l.calls != 2 {
-		t.Fatalf("allowed request status=%d body=%s", w.Code, w.Body.String())
+}
+
+func TestLimiterSkipsUnknownRoutes(t *testing.T) {
+	l := &recordingLimiter{refuse: refuseAll}
+	c := &client{t: t, h: authhttp.New(newAuth(t, nil), authhttp.Options{Limiter: l})}
+	if res := c.do("GET", "/no-such-endpoint", ""); res.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", res.Code)
+	}
+	if res := c.do("DELETE", "/sign-in", ""); res.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d", res.Code)
+	}
+	if len(l.attempts) != 0 {
+		t.Fatalf("attempts = %+v", l.attempts)
+	}
+}
+
+func TestLimiterSeesAccountAndOutcome(t *testing.T) {
+	a := newAuth(t, nil)
+	provisionPassword(t, a.Default(), "alice@example.com")
+	l := &recordingLimiter{}
+	c := &client{t: t, h: authhttp.New(a, authhttp.Options{Limiter: l, Carrier: authhttp.Header{}})}
+
+	c.do("POST", "/sign-in", `{"email":"Alice@Example.COM","password":"wrong password"}`).
+		want(t, http.StatusUnauthorized, authent.CodeInvalidCredentials)
+	if len(l.attempts) != 2 {
+		t.Fatalf("attempts = %+v", l.attempts)
+	}
+	account := l.attempts[1]
+	if account.Endpoint != "POST /sign-in" || account.Tenant != authent.DefaultTenantID || account.Account != "email:alice@example.com" {
+		t.Fatalf("account attempt = %+v", account)
+	}
+	if len(l.reports) != 1 || l.reports[0].attempt.Account != account.Account || !errors.Is(l.reports[0].err, authent.ErrUnauthenticated) {
+		t.Fatalf("reports = %+v", l.reports)
+	}
+
+	l.reset()
+	c.do("POST", "/sign-in", signUpBody("alice@example.com")).want(t, http.StatusOK, "")
+	if len(l.reports) != 1 || l.reports[0].err != nil {
+		t.Fatalf("reports = %+v", l.reports)
+	}
+
+	// A refused account attempt checks no credential and is not
+	// reported.
+	l.reset()
+	l.refuse = func(a authhttp.Attempt) bool { return a.Account != "" }
+	c.do("POST", "/sign-in", signUpBody("alice@example.com")).want(t, http.StatusTooManyRequests, authent.CodeRateLimited)
+	if len(l.attempts) != 2 || len(l.reports) != 0 {
+		t.Fatalf("attempts = %+v, reports = %+v", l.attempts, l.reports)
+	}
+
+	// An address that cannot be normalized has no account.
+	l.reset()
+	c.do("POST", "/sign-in", `{"email":"not an address","password":"x"}`)
+	if len(l.attempts) != 1 {
+		t.Fatalf("attempts = %+v", l.attempts)
+	}
+}
+
+func TestLimiterAccountsHideSecrets(t *testing.T) {
+	a := newAuth(t, nil)
+	provisionPassword(t, a.Default(), "alice@example.com")
+	l := &recordingLimiter{}
+	c := &client{t: t, h: authhttp.New(a, authhttp.Options{Limiter: l, Carrier: authhttp.Header{}})}
+	res := c.do("POST", "/sign-in", signUpBody("alice@example.com"))
+	res.want(t, http.StatusOK, "")
+	token := res.body["session"].(map[string]any)["token"].(string)
+	c.header = http.Header{"Authorization": {"Bearer " + token}}
+
+	const pending = "pending-id-that-the-limiter-must-not-see"
+	for _, tc := range []struct {
+		path, body, account string
+	}{
+		{"/continue", `{"pending":"` + pending + `","totp":"123456"}`, "pending:" + digest(pending)},
+		{"/totp/confirm", `{"pending":"` + pending + `","code":"123456"}`, "pending:" + digest(pending)},
+		{"/password-reset/complete", `{"token":"` + pending + `","password":"x"}`, "token:" + digest(pending)},
+		{"/email-verification/complete", `{"token":"` + pending + `"}`, "token:" + digest(pending)},
+		{"/password-reset/request", `{"email":"Alice@example.com"}`, "email:alice@example.com"},
+		{"/email-verification/request", `{"email":"Alice@example.com"}`, "email:alice@example.com"},
+		{"/step-up", `{"email":"alice@example.com","password":"wrong"}`, "session:" + digest(token)},
+	} {
+		l.reset()
+		c.do("POST", tc.path, tc.body)
+		if len(l.attempts) != 2 || l.attempts[1].Account != tc.account || l.attempts[1].Endpoint != "POST "+tc.path {
+			t.Errorf("%s: attempts = %+v", tc.path, l.attempts)
+		}
+		if len(l.reports) != 1 {
+			t.Errorf("%s: reports = %+v", tc.path, l.reports)
+		}
 	}
 }
 
 func TestLimiterFailureIsServerError(t *testing.T) {
-	a, err := authent.New(authent.Config{Store: authent.NewMemoryStore(), Tenant: &authent.TenantSettings{Domain: "example.com"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	l := &testLimiter{err: errors.New("unavailable")}
-	w := httptest.NewRecorder()
-	New(a, Options{Limiter: l, Carrier: Header{}}).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sign-in", nil))
-	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d", w.Code)
+	l := &recordingLimiter{err: errors.New("unavailable")}
+	c := &client{t: t, h: authhttp.New(newAuth(t, nil), authhttp.Options{Limiter: l, Carrier: authhttp.Header{}})}
+	c.do("POST", "/sign-in", signUpBody("a@example.com")).want(t, http.StatusInternalServerError, authhttp.CodeInternal)
+}
+
+func TestLimiterRejectionOnOAuthEndpoints(t *testing.T) {
+	l := &recordingLimiter{refuse: refuseAll}
+	h := authhttp.New(newAuth(t, nil), authhttp.Options{Limiter: l})
+	for _, path := range []string{"/token", "/authorize?client_id=x", "/jwks"} {
+		method := http.MethodPost
+		if path != "/token" {
+			method = http.MethodGet
+		}
+		r := httptest.NewRequest(method, "https://app.example"+path, strings.NewReader(url.Values{"grant_type": {"x"}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusTooManyRequests || strings.TrimSpace(w.Body.String()) != `{"error":"temporarily_unavailable"}` {
+			t.Errorf("%s: status = %d, body = %s", path, w.Code, w.Body)
+		}
 	}
 }

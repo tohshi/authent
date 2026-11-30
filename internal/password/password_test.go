@@ -21,25 +21,25 @@ func newTestHasher(t *testing.T) *Hasher {
 
 func TestHashAndVerify(t *testing.T) {
 	h := newTestHasher(t)
-	encoded, err := h.Hash("correct horse")
+	encoded, err := h.Hash(t.Context(), "correct horse")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(encoded, "$argon2id$v=19$m=64,t=1,p=1$") {
 		t.Fatalf("unexpected encoding: %s", encoded)
 	}
-	if err := h.Verify("correct horse", encoded); err != nil {
+	if err := h.Verify(t.Context(), "correct horse", encoded); err != nil {
 		t.Fatalf("Verify(correct) = %v", err)
 	}
-	if err := h.Verify("wrong horse", encoded); !errors.Is(err, ErrMismatch) {
+	if err := h.Verify(t.Context(), "wrong horse", encoded); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("Verify(wrong) = %v, want ErrMismatch", err)
 	}
 }
 
 func TestHashUsesRandomSalt(t *testing.T) {
 	h := newTestHasher(t)
-	a, _ := h.Hash("pw")
-	b, _ := h.Hash("pw")
+	a, _ := h.Hash(t.Context(), "pw")
+	b, _ := h.Hash(t.Context(), "pw")
 	if a == b {
 		t.Fatal("two hashes of the same password are identical")
 	}
@@ -53,7 +53,7 @@ const referenceHash = "$argon2id$v=19$m=65536,t=2,p=4$c29tZXNhbHQ$GpZ3sK/oH9p7VI
 
 func TestVerifyReferenceVector(t *testing.T) {
 	h := newTestHasher(t)
-	if err := h.Verify("password", referenceHash); err != nil {
+	if err := h.Verify(t.Context(), "password", referenceHash); err != nil {
 		t.Fatalf("Verify(reference) = %v", err)
 	}
 }
@@ -78,7 +78,7 @@ func TestVerifyMalformed(t *testing.T) {
 		"$argon2id$v=19$m=64,t=1,p=1$c29tZX\nNhbHQ$GpZ3sK/oH9p7VIiV56G/64Zo/8GaUw434IimaPqxwCo",
 		"$argon2id$v=19$m=64,t=1,p=1$c29tZXNhbHQ$GpZ3sK/oH9p7VIiV\r\n56G/64Zo/8GaUw434IimaPqxwCo",
 	} {
-		if err := h.Verify("password", encoded); !errors.Is(err, ErrMalformedHash) {
+		if err := h.Verify(t.Context(), "password", encoded); !errors.Is(err, ErrMalformedHash) {
 			t.Errorf("Verify(%q) = %v, want ErrMalformedHash", encoded, err)
 		}
 	}
@@ -86,7 +86,7 @@ func TestVerifyMalformed(t *testing.T) {
 
 func TestNeedsRehash(t *testing.T) {
 	h := newTestHasher(t)
-	current, _ := h.Hash("pw")
+	current, _ := h.Hash(t.Context(), "pw")
 	if needs, err := h.NeedsRehash(current); err != nil || needs {
 		t.Fatalf("NeedsRehash(current) = %v, %v", needs, err)
 	}
@@ -126,30 +126,30 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	const pw = "correct horse battery staple"
-	raw, _ := old.Hash(pw)
+	raw, _ := old.Hash(t.Context(), pw)
 	nfc, err := (&Policy{minLength: 1, maxLength: 100, checker: noBreach{}}).Hash(context.Background(), old, pw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, encoded := range map[string]string{"raw": raw, "nfc": nfc} {
-		if _, err := cur.Upgrade("wrong", encoded); !errors.Is(err, ErrMismatch) {
+		if _, err := cur.Upgrade(t.Context(), "wrong", encoded); !errors.Is(err, ErrMismatch) {
 			t.Errorf("%s: Upgrade(wrong) err = %v, want ErrMismatch", name, err)
 		}
-		up, err := cur.Upgrade(pw, encoded)
+		up, err := cur.Upgrade(t.Context(), pw, encoded)
 		if err != nil || up == "" {
 			t.Fatalf("%s: Upgrade = %q, %v", name, up, err)
 		}
-		if err := cur.Verify(pw, up); err != nil {
+		if err := cur.Verify(t.Context(), pw, up); err != nil {
 			t.Errorf("%s: upgraded hash does not verify: %v", name, err)
 		}
 		if strings.Contains(up, "norm=nfc") != strings.Contains(encoded, "norm=nfc") {
 			t.Errorf("%s: Upgrade changed the normalization: %s", name, up)
 		}
-		if again, err := cur.Upgrade(pw, up); again != "" || err != nil {
+		if again, err := cur.Upgrade(t.Context(), pw, up); again != "" || err != nil {
 			t.Errorf("%s: Upgrade of a current hash = %q, %v", name, again, err)
 		}
 	}
-	if _, err := cur.Upgrade(pw, "$2b$nope"); !errors.Is(err, ErrMalformedHash) {
+	if _, err := cur.Upgrade(t.Context(), pw, "$2b$nope"); !errors.Is(err, ErrMalformedHash) {
 		t.Errorf("Upgrade(malformed) err = %v", err)
 	}
 }
@@ -166,7 +166,7 @@ func TestWithConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc, _ := h.Hash("pw")
+	enc, _ := h.Hash(t.Context(), "pw")
 	// The slot is released after each hash, also on a mismatch.
 	done := make(chan error, 8)
 	for i := range 8 {
@@ -175,7 +175,7 @@ func TestWithConcurrency(t *testing.T) {
 			if i%2 == 1 {
 				pw = "wrong"
 			}
-			done <- h.Verify(pw, enc)
+			done <- h.Verify(t.Context(), pw, enc)
 		}()
 	}
 	for i := range 8 {
@@ -185,5 +185,74 @@ func TestWithConcurrency(t *testing.T) {
 	}
 	if len(h.slots) != 0 {
 		t.Errorf("%d slots still held", len(h.slots))
+	}
+}
+
+func TestHasherHonorsContext(t *testing.T) {
+	h, err := NewHasher(testParams, WithConcurrency(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := h.Hash(t.Context(), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A request that is already gone is not hashed.
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := h.Hash(done, "pw"); !errors.Is(err, context.Canceled) {
+		t.Errorf("Hash with a done context = %v, want context.Canceled", err)
+	}
+	if err := h.Verify(done, "pw", enc); !errors.Is(err, context.Canceled) {
+		t.Errorf("Verify with a done context = %v, want context.Canceled", err)
+	}
+	if _, err := h.Upgrade(done, "pw", enc); !errors.Is(err, context.Canceled) {
+		t.Errorf("Upgrade with a done context = %v, want context.Canceled", err)
+	}
+
+	// A request waiting for the only slot gives up when it is abandoned.
+	h.slots <- struct{}{}
+	waiting, cancelWaiting := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	go func() { result <- h.Verify(waiting, "pw", enc) }()
+	cancelWaiting()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Errorf("Verify abandoned while waiting = %v, want context.Canceled", err)
+	}
+	<-h.slots
+	if len(h.slots) != 0 {
+		t.Errorf("%d slots still held", len(h.slots))
+	}
+	if err := h.Verify(t.Context(), "pw", enc); err != nil {
+		t.Errorf("Verify after the slot is free: %v", err)
+	}
+}
+
+func TestArgon2idCostBounds(t *testing.T) {
+	const tail = "$c29tZXNhbHQ$GpZ3sK/oH9p7VIiV56G/64Zo/8GaUw434IimaPqxwCo"
+	h := newTestHasher(t)
+	for costs, ok := range map[string]bool{
+		"m=1048576,t=4,p=4": true, // 1 GiB, 4 passes
+		"m=131072,t=32,p=4": true, // 128 MiB, 32 passes
+		"m=7168,t=5,p=1":    true, // Keycloak
+		"m=19456,t=2,p=1":   true, // OWASP
+		"m=1048577,t=1,p=4": false,
+		"m=2097152,t=1,p=4": false, // RFC 9106 first option
+		"m=64,t=33,p=1":     false,
+		"m=1048576,t=5,p=4": false, // memory times passes
+		"m=131073,t=32,p=4": false,
+	} {
+		encoded := "$argon2id$v=19$" + costs + tail
+		_, err := h.NeedsRehash(encoded)
+		if ok && err != nil {
+			t.Errorf("%s rejected: %v", costs, err)
+		}
+		if !ok && !errors.Is(err, ErrMalformedHash) {
+			t.Errorf("%s: NeedsRehash = %v, want ErrMalformedHash", costs, err)
+		}
+	}
+	if _, err := NewHasher(Params{Memory: 1048576, Iterations: 5, Parallelism: 4, SaltLength: 16, KeyLength: 32}); err == nil {
+		t.Error("NewHasher accepted 1 GiB and 5 passes")
 	}
 }

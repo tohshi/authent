@@ -94,7 +94,11 @@ func TestEnrollmentNeedsRecentAuthentication(t *testing.T) {
 }
 
 func TestFinishPasskeyRegistrationConflicts(t *testing.T) {
-	f := newFixture(t, passkeyConfig)
+	st := &revokingStore{MemoryStore: NewMemoryStore()}
+	f := newFixture(t, func(c *Config) {
+		passkeyConfig(c)
+		c.Store = st
+	})
 	_, s := f.createPasswordSession(t, "alice@example.com")
 	// Two tabs start a first registration, each with a new user handle.
 	first, err := f.t.BeginPasskeyRegistration(ctx, s.Token)
@@ -106,10 +110,14 @@ func TestFinishPasskeyRegistrationConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := webauthntest.New(t, "example.com", "https://example.com")
-	if err := f.t.FinishPasskeyRegistration(ctx, first.Pending, a.Create(first.Options)); err != nil {
-		t.Fatal(err)
-	}
 	b := webauthntest.New(t, "example.com", "https://example.com")
+	// The first finishes while the second is being saved.
+	st.beforeSave = func() {
+		st.beforeSave = nil
+		if err := f.t.FinishPasskeyRegistration(ctx, first.Pending, a.Create(first.Options)); err != nil {
+			t.Error(err)
+		}
+	}
 	err = f.t.FinishPasskeyRegistration(ctx, second.Pending, b.Create(second.Options))
 	wantReject(t, err, ErrConflict, CodeFactorAlreadyEnrolled)
 
@@ -130,10 +138,19 @@ func TestFinishPasskeyRegistrationConflicts(t *testing.T) {
 	wantReject(t, err, ErrConflict, CodeFactorAlreadyEnrolled)
 }
 
-// revokingStore signs out a session while a passkey assertion is checked.
+// revokingStore signs out a session while a passkey assertion is checked,
+// and runs beforeSave before a passkey is saved.
 type revokingStore struct {
 	*MemoryStore
-	during func()
+	during     func()
+	beforeSave func()
+}
+
+func (s *revokingStore) SavePasskey(ctx context.Context, tenant string, c webauthn.Credential) error {
+	if s.beforeSave != nil {
+		s.beforeSave()
+	}
+	return s.MemoryStore.SavePasskey(ctx, tenant, c)
 }
 
 func (s *revokingStore) UpdatePasskey(ctx context.Context, tenant string, c webauthn.Credential) error {
@@ -163,4 +180,50 @@ func TestPasskeyStepUpOfSessionEndedMeanwhile(t *testing.T) {
 	}
 	_, err = f.t.StepUp(ctx, s.Token, PasskeyAssertion{Pending: opts.Pending, Response: a.Get(opts.Options)})
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidSession)
+}
+
+func TestEnrollmentEndsWithItsSession(t *testing.T) {
+	f := newFixture(t, func(c *Config) {
+		passkeyConfig(c)
+		c.TOTP = &TOTPPolicy{}
+	})
+	id, s := f.createPasswordSession(t, "alice@example.com")
+	enrollment, err := f.t.BeginTOTP(ctx, s.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := f.t.BeginPasskeyRegistration(ctx, s.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another session of the same user does not keep them alive.
+	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.SignOut(ctx, s.Token); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.t.ConfirmTOTP(ctx, enrollment.Pending, "000000")
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidPending)
+	a := webauthntest.New(t, "example.com", "https://example.com")
+	err = f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options))
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidPending)
+
+	// The same through Users.RevokeSessions.
+	res, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err = f.t.BeginPasskeyRegistration(ctx, res.Session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.Users().RevokeSessions(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	err = f.t.FinishPasskeyRegistration(ctx, reg.Pending, a.Create(reg.Options))
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidPending)
+	if creds, err := f.store.ListPasskeys(ctx, f.t.ID(), id); err != nil || len(creds) != 0 {
+		t.Fatalf("passkeys = %v, %v", creds, err)
+	}
 }

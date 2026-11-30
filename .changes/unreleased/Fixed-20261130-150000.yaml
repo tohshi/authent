@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`sqlstore` keys a user created by an `InsertUser` hook by the ID the database stores, such as a lowercase PostgreSQL UUID, and rejects a hook that returns the ID of no inserted user. On PostgreSQL, `Store.Check` reads the column types of the users table that the search path finds. `storetest` also checks `store.CounterStore` implementations.'
+time: 2026-11-30T15:00:00.000000+09:00

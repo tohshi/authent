@@ -184,9 +184,20 @@ func TestOpenIDProvider(t *testing.T) {
 	again.Del("prompt")
 	again.Del("max_age")
 	again.Set("state", "again")
-	second := location(call("GET", "/authorize?"+again.Encode(), "", "", cookie))
+	// By form POST too (OIDC Core 3.1.2.1). Posted from the client's
+	// site, the browser leaves out the Lax cookie, so it signs in again.
+	crossSite := func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }
+	if got := location(call("POST", "/authorize", again.Encode(), "application/x-www-form-urlencoded", crossSite)); got.Path != "/login" {
+		t.Fatalf("cross-site POST authorization = %q", got)
+	}
+	second := location(call("POST", "/authorize", again.Encode(), "application/x-www-form-urlencoded", cookie))
 	if second.Host != "portal.example.test" || second.Query().Get("code") == "" {
 		t.Fatalf("second authorization = %q", second)
+	}
+	assertStatus(call("POST", "/authorize?client_id=portal", again.Encode(), "application/x-www-form-urlencoded", cookie), 400)
+	tooLarge := call("POST", "/token", "grant_type="+strings.Repeat("x", 64<<10), "application/x-www-form-urlencoded", basic)
+	if tooLarge.Code != http.StatusRequestEntityTooLarge || !strings.Contains(tooLarge.Body.String(), `"invalid_request"`) {
+		t.Fatalf("large token request = %d %s", tooLarge.Code, tooLarge.Body)
 	}
 	form.Set("code", second.Query().Get("code"))
 	decode(exchange(form), &tokens)
@@ -225,7 +236,7 @@ func TestOpenIDProvider(t *testing.T) {
 	if status.Active {
 		t.Fatal("refresh token replay did not revoke the grant")
 	}
-	// Step-up gives the session a new ID; the ID token still signs it out.
+	// Step-up gives the session a new token; the ID token still signs it out.
 	stepped := call("POST", "/step-up", creds, "application/json", cookie)
 	assertStatus(stepped, 200)
 	if got := stepped.Result().Cookies(); len(got) != 1 {
@@ -234,8 +245,28 @@ func TestOpenIDProvider(t *testing.T) {
 		cookies = got
 	}
 	logout := url.Values{"id_token_hint": {tokens.IDToken}, "post_logout_redirect_uri": {logoutURI}, "state": {"logged-out"}}
+	// The relying party's form needs an ID token, and goes on as a GET,
+	// which carries the Lax cookie.
+	assertStatus(call("POST", "/end-session", url.Values{"state": {"x"}}.Encode(), "application/x-www-form-urlencoded", crossSite), 400)
+	posted := call("POST", "/end-session", logout.Encode(), "application/x-www-form-urlencoded", crossSite)
+	if posted.Code != http.StatusSeeOther || posted.Header().Get("Location") != "end-session?"+logout.Encode() {
+		t.Fatalf("cross-site logout = %d, Location %q", posted.Code, posted.Header().Get("Location"))
+	}
+	assertStatus(call("GET", "/session", "", "", cookie), 200)
 	if got := location(call("GET", "/end-session?"+logout.Encode(), "", "", cookie)); got.String() != logoutURI+"?state=logged-out" {
 		t.Fatalf("logout redirect = %q", got)
 	}
 	assertStatus(call("GET", "/session", "", "", cookie), 401)
+	// Without a post-logout URI, the browser gets a page to stay on.
+	page := call("GET", "/end-session?id_token_hint="+tokens.IDToken, "", "", nil)
+	assertStatus(page, 200)
+	if page.Header().Get("Content-Type") != "text/html; charset=utf-8" || page.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(page.Body.String(), "signed out") {
+		t.Fatalf("signed-out page = %v %s", page.Header(), page.Body)
+	}
+	for _, path := range []string{"/jwks", "/.well-known/openid-configuration"} {
+		if got := call("GET", path, "", "", nil).Header().Get("Cache-Control"); got != "public, max-age=300" {
+			t.Errorf("%s Cache-Control = %q", path, got)
+		}
+	}
 }

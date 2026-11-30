@@ -37,6 +37,8 @@ func (u *Users) CreatePassword(ctx context.Context, in SignUp) (string, error) {
 
 // SetDisabled suspends or enables a user. Suspension blocks sign-in and
 // use of existing sessions. To end those sessions, call RevokeSessions.
+// Password reset and email verification tokens of a disabled user fail
+// with CodeInvalidFlowToken and change nothing.
 // With sqlstore, the users mapping must have a Disabled flag.
 func (u *Users) SetDisabled(ctx context.Context, id string, disabled bool) error {
 	o := u.t.observe(OpSetUserDisabled)
@@ -77,9 +79,29 @@ func (u *Users) RevokeSession(ctx context.Context, id, sessionID string) error {
 	o := u.t.observe(OpRevokeUserSession)
 	subject, err := u.sessionSubject(ctx, id)
 	if err == nil {
-		err = u.t.sessions.Revoke(ctx, subject, sessionID)
+		err = u.revokeSession(ctx, subject, sessionID)
 	}
 	return o.done(ctx, subject, err)
+}
+
+func (u *Users) revokeSession(ctx context.Context, subject, sessionID string) error {
+	if sessionID == "" {
+		return nil
+	}
+	sessions, err := u.t.sessions.List(ctx, subject)
+	if err != nil {
+		return err
+	}
+	// A session being rotated is briefly stored under both tokens; end
+	// both. Rotation fails if its old record is deleted underneath it.
+	for _, s := range sessions {
+		if s.ID() == sessionID {
+			if err := u.t.sessions.Revoke(ctx, subject, s.Handle()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // RevokeSessions ends all sessions of the user in this tenant.
@@ -115,6 +137,11 @@ func (u *Users) sessionSubject(ctx context.Context, id string) (string, error) {
 // does not have fails with CodeInvalidPasswordHash. A hash other than a
 // current Argon2id hash is only used to verify the password: the next
 // successful sign-in replaces it.
+//
+// The cost limits admit the defaults of common systems: Argon2id with at
+// most 1 GiB, 32 passes and 4 GiB of memory times passes; bcrypt cost 14;
+// scrypt with N·r·p up to 2^22 and 256 MiB of memory; PBKDF2 with
+// 2,000,000 iterations.
 //
 // The user must exist; otherwise it fails with CodeUserNotFound. To import
 // many users in one transaction, pass a context from sqlstore.WithTx.

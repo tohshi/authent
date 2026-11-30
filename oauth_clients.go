@@ -28,7 +28,22 @@ type OAuthClient struct {
 	Scopes                 []string
 	Secret                 string          `json:"-"`
 	JWKS                   json.RawMessage `json:",omitempty"`
+	// IDTokenSigningAlg is the algorithm of the client's ID tokens, its
+	// id_token_signed_response_alg: "RS256", the default of OpenID
+	// Connect, or "ES256". The tenant needs an active key of that
+	// algorithm; without one, the token endpoint fails.
+	IDTokenSigningAlg string `json:",omitempty"`
 }
+
+// idTokenAlg returns the algorithm of the client's ID tokens.
+func (c OAuthClient) idTokenAlg() string {
+	if c.IDTokenSigningAlg == "" {
+		return "RS256"
+	}
+	return c.IDTokenSigningAlg
+}
+
+func validIDTokenAlg(alg string) bool { return alg == "" || alg == "RS256" || alg == "ES256" }
 
 type registeredClient struct {
 	OAuthClient
@@ -70,7 +85,7 @@ func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
 }
 
 func validClient(c OAuthClient) bool {
-	if !visibleOAuth(c.ID, 128) || strings.Contains(c.ID, "://") || len(c.RedirectURIs) == 0 || len(c.RedirectURIs) > 32 || len(c.PostLogoutRedirectURIs) > 32 || len(c.Scopes) > 64 {
+	if !visibleOAuth(c.ID, 128) || strings.Contains(c.ID, "://") || !validIDTokenAlg(c.IDTokenSigningAlg) || len(c.RedirectURIs) == 0 || len(c.RedirectURIs) > 32 || len(c.PostLogoutRedirectURIs) > 32 || len(c.Scopes) > 64 {
 		return false
 	}
 	if c.Public && (c.Secret != "" || len(c.JWKS) != 0) || !c.Public && (c.Secret == "") == (len(c.JWKS) == 0) || c.Secret != "" && (len(c.Secret) < 32 || !visibleOAuth(c.Secret, 1024)) {
@@ -113,7 +128,7 @@ func (m *OAuthClients) Delete(ctx context.Context, id string) error {
 func (t *Tenant) oauthClient(ctx context.Context, id string) (registeredClient, error) {
 	var c registeredClient
 	if t.settings.ClientMetadataDocuments && validMetadataURL(id) {
-		return t.a.metadataClients.client(ctx, id)
+		return t.a.metadataClients.client(ctx, t.id, id)
 	}
 	if !visibleOAuth(id, 128) || strings.Contains(id, "://") {
 		return c, oauthError(CodeInvalidClient)

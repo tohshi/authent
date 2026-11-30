@@ -30,7 +30,12 @@ func (h *Handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidRequest, Kind: authent.ErrInvalidInput})
 		return
 	}
+	done, ok := h.limitAccount(w, r, secretAccount("pending", in.Pending))
+	if !ok {
+		return
+	}
 	res, err := h.tenant(r).Continue(r.Context(), in.Pending, c)
+	done(err)
 	h.result(w, r, res, err)
 }
 func (h *Handler) beginTOTP(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +59,12 @@ func (h *Handler) confirmTOTP(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
+	done, ok := h.limitAccount(w, r, secretAccount("pending", in.Pending))
+	if !ok {
+		return
+	}
 	codes, err := h.tenant(r).ConfirmTOTP(r.Context(), in.Pending, in.Code)
+	done(err)
 	if err != nil {
 		h.fail(w, r, err)
 		return

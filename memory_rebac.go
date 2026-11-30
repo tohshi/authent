@@ -74,7 +74,7 @@ func (m *MemoryStore) DeleteIdentity(ctx context.Context, tenant, id string) err
 		}
 	}
 	for token, flow := range m.flowTokens {
-		if flow.tenant == tenant && flow.id == id {
+		if token.tenant == tenant && flow.id == id {
 			delete(m.flowTokens, token)
 		}
 	}

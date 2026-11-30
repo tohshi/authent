@@ -307,7 +307,7 @@ func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, 
 		return "", "", invalid
 	}
 	unknown := func() (string, Code, error) {
-		_ = a.hasher.Verify(c.Password, a.dummyHash)
+		_ = a.hasher.Verify(ctx, c.Password, a.dummyHash)
 		return "", CodeUnknownUser, invalid
 	}
 	email, err := NormalizeEmail(c.Email)
@@ -321,10 +321,12 @@ func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, 
 	case err != nil:
 		return "", "", fmt.Errorf("authent: looking up password: %w", err)
 	}
-	rehash, err := a.hasher.Upgrade(c.Password, hash)
+	rehash, err := a.hasher.Upgrade(ctx, c.Password, hash)
 	switch {
 	case errors.Is(err, password.ErrMismatch):
 		return "", "", invalid
+	case ctx.Err() != nil:
+		return "", "", fmt.Errorf("authent: verifying password: %w", err)
 	case err != nil:
 		return "", "", fmt.Errorf("authent: stored password hash of user %q: %w", id.ID, err)
 	}

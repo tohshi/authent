@@ -308,7 +308,9 @@ func (t *Tenant) ResumeAuthorization(ctx context.Context, id, token string) (out
 	if err != nil {
 		return nil, err
 	}
-	if s.ID == in.SID || s.AuthTime.Before(in.Started) {
+	// The session that was present when the interaction started keeps its
+	// ID through a step-up, so it must have authenticated strictly later.
+	if s.AuthTime.Before(in.Started) || s.ID == in.SID && !s.AuthTime.After(in.Started) {
 		return nil, reject(ErrUnauthenticated, CodeReauthenticationRequired)
 	}
 	if _, err := t.takePending(ctx, id, "op-login"); err != nil {

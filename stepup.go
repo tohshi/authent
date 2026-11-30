@@ -10,9 +10,18 @@ import (
 	"github.com/tohshi/authent/internal/totp"
 )
 
-// StepUp authenticates the owner of token again with a password and rotates
-// the session token. The previous token is invalid after success. A
-// credential for another account is rejected without changing the session.
+// StepUp authenticates the owner of token again and rotates the session
+// token. The credential is a Password, a TOTPCode, a RecoveryCode or a
+// PasskeyAssertion. The previous token is invalid after success. A
+// credential for another account is rejected without changing the
+// session.
+//
+// A session may fail a step-up with a password, TOTP code or recovery
+// code at most MaxStepUpFailures times between successful step-ups; the
+// last failure ends the session and fails with CodeInvalidSession, so
+// that a stolen session cannot guess a TOTP code. Each attempt is counted
+// in the session before its credential is checked, so concurrent requests
+// cannot exceed the limit.
 func (t *Tenant) StepUp(ctx context.Context, token string, c Credential) (*Result, error) {
 	o := t.observe(OpStepUp)
 	res, subject, code, err := t.stepUp(ctx, token, c)
@@ -32,6 +41,88 @@ func (t *Tenant) stepUp(ctx context.Context, token string, c Credential) (*Resul
 	if err != nil {
 		return nil, "", "", err
 	}
+	failures, err := t.reserveStepUp(ctx, token)
+	if err != nil {
+		return nil, "", "", err
+	}
+	res, subject, code, err := t.stepUpWith(ctx, token, s, c)
+	switch {
+	case err == nil:
+		// The rotated session carries the count of this attempt.
+		t.clearStepUpFailures(ctx, res.Session.Token)
+	case errors.Is(err, ErrUnauthenticated) && failures+1 >= MaxStepUpFailures:
+		if destroyErr := t.sessions.Destroy(ctx, token); destroyErr != nil {
+			return nil, "", code, errors.Join(err, fmt.Errorf("authent: ending session after failed step-ups: %w", destroyErr))
+		}
+		return nil, "", code, &Error{Code: CodeInvalidSession, Kind: ErrUnauthenticated, Err: err}
+	}
+	return res, subject, code, err
+}
+
+// MaxStepUpFailures is how many times a session may fail StepUp with a
+// password, TOTP code or recovery code before it is ended.
+const MaxStepUpFailures = 5
+
+// stepUpFailures counts the attempts of a session to step up since its
+// last successful step-up. It carries over when the session rotates.
+var stepUpFailures = session.Key[int]("authent.step_up_attempts")
+
+// reserveStepUp counts an attempt to step up the session of token before
+// its credential is checked, and returns the count before it. Each
+// attempt is a compare-and-swap of the session, so concurrent attempts
+// are all counted. A session that has used up its attempts is ended.
+func (t *Tenant) reserveStepUp(ctx context.Context, token string) (int, error) {
+	for range 5 {
+		s, err := t.sessions.Get(ctx, token)
+		if errors.Is(err, session.ErrInvalidSession) {
+			return 0, reject(ErrUnauthenticated, CodeInvalidSession)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("authent: loading session: %w", err)
+		}
+		n, _, err := stepUpFailures.Get(s)
+		if err != nil {
+			return 0, fmt.Errorf("authent: reading step-up attempts: %w", err)
+		}
+		if n >= MaxStepUpFailures {
+			if err := t.sessions.Destroy(ctx, token); err != nil {
+				return 0, fmt.Errorf("authent: ending session after failed step-ups: %w", err)
+			}
+			return 0, reject(ErrUnauthenticated, CodeInvalidSession)
+		}
+		if err := stepUpFailures.Set(s, n+1); err != nil {
+			return 0, err
+		}
+		err = t.sessions.Save(ctx, s)
+		switch {
+		case err == nil:
+			return n, nil
+		case errors.Is(err, session.ErrInvalidSession):
+			return 0, reject(ErrUnauthenticated, CodeInvalidSession)
+		case !errors.Is(err, session.ErrConflict):
+			return 0, fmt.Errorf("authent: counting step-up attempt: %w", err)
+		}
+	}
+	// The session keeps changing under this request, as it does when
+	// many attempts run at once. Refuse rather than check uncounted.
+	return 0, reject(ErrRateLimited, CodeRateLimited)
+}
+
+// clearStepUpFailures resets the attempts of the session that a step-up
+// has just rotated to token. It is best effort: the step-up has
+// succeeded, and a count left behind only leaves fewer attempts.
+func (t *Tenant) clearStepUpFailures(ctx context.Context, token string) {
+	s, err := t.sessions.Get(ctx, token)
+	if err != nil {
+		return
+	}
+	stepUpFailures.Delete(s)
+	_ = t.sessions.Save(ctx, s)
+}
+
+// stepUpWith checks c for the session s of token and rotates it.
+func (t *Tenant) stepUpWith(ctx context.Context, token string, s *Session, c Credential) (*Result, string, Code, error) {
+	var err error
 	var subject string
 	var code Code
 	var principal authn.Principal

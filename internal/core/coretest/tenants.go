@@ -193,4 +193,19 @@ func testCredentialTenants(t *testing.T, _ Config, s core.Store) {
 	if got, err := s.ListPasskeys(ctx, tenantA, alice.ID); err != nil || len(got) != 1 || got[0].Subject != alice.ID || !slices.Equal(got[0].UserHandle, cred.UserHandle) {
 		t.Errorf("ListPasskeys(a, alice) = %+v, %v", got, err)
 	}
+
+	// The same token hash may belong to a user of another tenant, and
+	// each tenant's token stays its own.
+	if err := s.IssueToken(ctx, tenantB, bob.ID, "reset", "reset-hash", now.Add(time.Minute)); err != nil {
+		t.Fatalf("IssueToken(b, bob) with a's token hash: %v", err)
+	}
+	if id, err := s.FlowToken(ctx, tenantA, "reset-hash", "reset", now); err != nil || id != alice.ID {
+		t.Errorf("FlowToken(a) after b issued the same hash = %q, %v, want alice", id, err)
+	}
+	if id, err := s.ResetWithToken(ctx, tenantB, "reset-hash", "hb2", now); err != nil || id != bob.ID {
+		t.Errorf("ResetWithToken(b) = %q, %v, want bob", id, err)
+	}
+	if id, err := s.FlowToken(ctx, tenantA, "reset-hash", "reset", now); err != nil || id != alice.ID {
+		t.Errorf("FlowToken(a) after b's reset = %q, %v, want alice", id, err)
+	}
 }

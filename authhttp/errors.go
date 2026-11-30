@@ -20,12 +20,21 @@ type ErrorBody struct {
 // rejection, such as a store failure. Its details are not sent.
 const CodeInternal authent.Code = "internal_error"
 
+// CodeRequestTooLarge is the code of a request whose body is larger than
+// the Codec, or the OAuth endpoints, accept. Its kind is
+// authent.ErrInvalidInput.
+const CodeRequestTooLarge authent.Code = "request_too_large"
+
 // DefaultErrorMapper maps the error kinds of authent to statuses: 401 for
 // ErrUnauthenticated, 403 for ErrForbidden, 409 for ErrConflict, 400 for
-// ErrInvalidInput, 429 for ErrRateLimited and 404 for ErrNotFound. Other
-// errors get 500 and CodeInternal.
+// ErrInvalidInput, 429 for ErrRateLimited and 404 for ErrNotFound. A body
+// that is too large, CodeRequestTooLarge, gets 413. Other errors get 500
+// and CodeInternal.
 func DefaultErrorMapper(err error) (int, any) {
 	code := authent.CodeOf(err)
+	if code == CodeRequestTooLarge && errors.Is(err, authent.ErrInvalidInput) {
+		return http.StatusRequestEntityTooLarge, ErrorBody{Code: code}
+	}
 	for _, m := range []struct {
 		kind   error
 		status int

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/jwt"
-	"github.com/tohshi/authent/internal/oidcprovider"
 )
 
 const refreshTTL = 30 * 24 * time.Hour
@@ -100,7 +100,7 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 	_, registered := c.redirectURI(r.RedirectURI)
 	if code.Issuer != t.settings.Issuer || r.ClientID != c.ID || r.Revision != c.Revision ||
 		r.RedirectURI != in.RedirectURI || !registered ||
-		!row.ExpiresAt.After(t.a.now()) || !oidcprovider.VerifyPKCE(in.CodeVerifier, r.Challenge) {
+		!row.ExpiresAt.After(t.a.now()) || !verifyPKCE(in.CodeVerifier, r.Challenge) {
 		return nil, oauthError(CodeInvalidGrant)
 	}
 	if err := t.validateTokenResource(r, in.Resource); err != nil {
@@ -127,7 +127,7 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 		grantTTL = oauthTokenTTL
 		grant.SealedSeed, grant.Generation = nil, 0
 	}
-	out, err := t.signOAuthTokens(ctx, id, grant, []byte(seed), true)
+	out, err := t.signOAuthTokens(ctx, c, id, grant, []byte(seed), true)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +146,23 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 		return nil, invalidGrantWrite(err)
 	}
 	return out, nil
+}
+
+// verifyPKCE verifies an S256 PKCE verifier against its challenge (RFC
+// 7636 section 4.6). The verifier must have the length and characters of
+// section 4.1.
+func verifyPKCE(verifier, challenge string) bool {
+	if len(verifier) < 43 || len(verifier) > 128 {
+		return false
+	}
+	for _, b := range []byte(verifier) {
+		if !('A' <= b && b <= 'Z' || 'a' <= b && b <= 'z' || '0' <= b && b <= '9' || b == '-' || b == '.' || b == '_' || b == '~') {
+			return false
+		}
+	}
+	h := sha256.Sum256([]byte(verifier))
+	got := base64.RawURLEncoding.EncodeToString(h[:])
+	return subtle.ConstantTimeCompare([]byte(got), []byte(challenge)) == 1
 }
 
 // revokeGrant deletes the grant with the given ID, if it exists.
@@ -167,8 +184,14 @@ func invalidGrantWrite(err error) error {
 	return err
 }
 
-func (t *Tenant) signOAuthTokens(ctx context.Context, id string, g oauthGrant, seed []byte, withID bool) (*OAuthTokens, error) {
-	key, priv, err := t.oauthSigner(ctx)
+// signOAuthTokens signs the tokens of grant id for client c. The ID
+// token uses the client's algorithm, as OpenID Connect requires. Without
+// an ID token, the access token may use another active key, since only
+// authent and resource servers read it.
+func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id string, g oauthGrant, seed []byte, withID bool) (*OAuthTokens, error) {
+	r := g.Request
+	withID = withID && slices.Contains(r.Scopes, "openid")
+	key, priv, err := t.oauthSigner(ctx, c.idTokenAlg(), withID)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +204,6 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, id string, g oauthGrant, s
 		return nil, err
 	}
 	now := t.a.now()
-	r := g.Request
 	s := g.Session
 	scope := strings.Join(r.Scopes, " ")
 	claims := jwt.Claims{
@@ -200,7 +222,7 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, id string, g oauthGrant, s
 	if g.Generation > 0 {
 		out.RefreshToken = refreshValue(id, g.Generation, seed)
 	}
-	if withID && slices.Contains(r.Scopes, "openid") {
+	if withID {
 		signer, err := jwt.NewSigner(jwt.Algorithm(key.Algorithm), priv, jwt.WithKeyID(key.ID))
 		if err != nil {
 			return nil, err
@@ -315,7 +337,7 @@ func (t *Tenant) rotateRefresh(ctx context.Context, c registeredClient, in OAuth
 	}
 	g.Generation++
 	narrowed.Generation = g.Generation
-	out, err := t.signOAuthTokens(ctx, row.Key, narrowed, seed, false)
+	out, err := t.signOAuthTokens(ctx, c, row.Key, narrowed, seed, false)
 	if err != nil {
 		return nil, err
 	}

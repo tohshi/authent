@@ -3,11 +3,14 @@ package authhttp
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tohshi/authent"
 )
@@ -16,6 +19,7 @@ const clientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bea
 
 func (h *Handler) registerOpenID() {
 	h.mux.HandleFunc("GET /authorize", h.authorize)
+	h.mux.HandleFunc("POST /authorize", h.authorize)
 	h.mux.HandleFunc("GET /authorize/consent", h.authorizationConsent)
 	h.mux.HandleFunc("POST /authorize/consent", h.completeConsent)
 	h.mux.HandleFunc("POST /token", h.oauthToken)
@@ -30,10 +34,36 @@ func (h *Handler) registerOpenID() {
 	h.mux.HandleFunc("GET /.well-known/oauth-authorization-server", h.authorizationServerMetadata)
 }
 
+// isOAuthPath reports whether p is an OAuth endpoint, whose errors have
+// the OAuth shape {"error": ...}.
+func isOAuthPath(p string) bool {
+	switch p {
+	case "/authorize", "/authorize/consent", "/end-session":
+		return true
+	}
+	return isCORSPath(p)
+}
+
 func oauthJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
+	writeJSON(w, status, body)
+}
+
+// publicMaxAge is how long relying parties may cache the keys and
+// discovery documents of the OP. Stage a new signing key at least this
+// long before activating it.
+const publicMaxAge = 5 * time.Minute
+
+// oauthPublicJSON writes a public document that clients may cache.
+func oauthPublicJSON(w http.ResponseWriter, body any) {
+	w.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(int(publicMaxAge.Seconds())))
+	writeJSON(w, http.StatusOK, body)
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
 }
@@ -42,6 +72,19 @@ func oauthFail(w http.ResponseWriter, err error) {
 	code := authent.CodeOf(err)
 	status := http.StatusBadRequest
 	switch {
+	case code == CodeRequestTooLarge:
+		status = http.StatusRequestEntityTooLarge
+		code = authent.CodeInvalidRequest
+	case errors.Is(err, authent.ErrRateLimited):
+		// RFC 6749 has no error for this. temporarily_unavailable is
+		// the closest code it defines, and 429 tells clients to back
+		// off.
+		status = http.StatusTooManyRequests
+		code = "temporarily_unavailable"
+	case errors.Is(err, authent.ErrConflict):
+		// A concurrent change, such as of the client registration. The
+		// request can be retried.
+		code = authent.CodeInvalidRequest
 	case code == authent.CodeInvalidClient:
 		status = http.StatusUnauthorized
 		w.Header().Set("WWW-Authenticate", `Basic realm="oauth"`)
@@ -86,8 +129,19 @@ func oauthQuery(r *http.Request) (url.Values, error) {
 	return v, nil
 }
 
+// authorize serves authorization requests, by GET or by a form POST
+// (OIDC Core 3.1.2.1). A form that another site posts does not carry
+// the SameSite=Lax session cookie, so the request continues as one
+// without a session: the browser goes to the LoginURL, and the
+// interaction resumes after sign-in.
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) {
-	v, err := oauthQuery(r)
+	var v url.Values
+	var err error
+	if r.Method == http.MethodPost {
+		v, err = oauthFormValues(w, r)
+	} else {
+		v, err = oauthQuery(r)
+	}
 	if err != nil {
 		oauthFail(w, err)
 		return
@@ -154,16 +208,34 @@ func (h *Handler) completeConsent(w http.ResponseWriter, r *http.Request) {
 	oauthJSON(w, http.StatusOK, map[string]string{"url": out.URL})
 }
 
-func oauthForm(w http.ResponseWriter, r *http.Request, repeatable ...string) (url.Values, error) {
+// oauthMaxBodyBytes limits the form bodies of OAuth requests.
+const oauthMaxBodyBytes = 32 << 10
+
+// oauthFormValues returns the parameters of a form-encoded request
+// without a query.
+func oauthFormValues(w http.ResponseWriter, r *http.Request) (url.Values, error) {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/x-www-form-urlencoded" || r.URL.RawQuery != "" {
 		return nil, invalidOAuthRequest()
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, oauthMaxBodyBytes)
 	if err := r.ParseForm(); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return nil, decodeError(err)
+		}
 		return nil, invalidOAuthRequest()
 	}
-	for name, values := range r.PostForm {
+	return r.PostForm, nil
+}
+
+// oauthForm is oauthFormValues for requests in which only the
+// repeatable parameters may appear more than once.
+func oauthForm(w http.ResponseWriter, r *http.Request, repeatable ...string) (url.Values, error) {
+	form, err := oauthFormValues(w, r)
+	if err != nil {
+		return nil, err
+	}
+	for name, values := range form {
 		if len(values) > 1 && !slices.Contains(repeatable, name) {
 			return nil, invalidOAuthRequest()
 		}
@@ -289,8 +361,26 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 		oauthFail(w, err)
 		return
 	}
+	// A request from another site, such as the form of a relying party,
+	// must identify the user with an ID token, as a GET must. The
+	// browser does not send the SameSite=Lax session cookie with such a
+	// POST, but it does with a top-level GET, so send it there.
+	crossSite := r.Method == http.MethodPost && h.checkOrigin(r) != nil
+	if (r.Method != http.MethodPost || crossSite) && strings.TrimSpace(v.Get("id_token_hint")) == "" {
+		oauthFail(w, invalidOAuthRequest())
+		return
+	}
+	if crossSite {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		// Relative, so that it keeps the prefix the Handler is mounted
+		// under.
+		w.Header().Set("Location", "end-session?"+v.Encode())
+		w.WriteHeader(http.StatusSeeOther)
+		return
+	}
 	token, err := h.carrier.Token(r)
-	if err != nil || r.Method != http.MethodPost && strings.TrimSpace(v.Get("id_token_hint")) == "" {
+	if err != nil {
 		oauthFail(w, invalidOAuthRequest())
 		return
 	}
@@ -303,12 +393,38 @@ func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.carrier.Clear(w, r)
-	if out != nil {
+	switch {
+	case out != nil:
 		oauthRedirect(w, r, out, nil)
-		return
+	case r.Method == http.MethodGet:
+		// A browser that navigated here would otherwise stay on the
+		// page of the relying party.
+		signedOut(w)
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusNoContent)
+}
+
+const signedOutPage = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signed out</title>
+<p>You are signed out.</p>
+</html>
+`
+
+// signedOut answers a logout without a post-logout redirect.
+func signedOut(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, signedOutPage)
 }
 
 func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {
@@ -317,7 +433,7 @@ func (h *Handler) jwks(w http.ResponseWriter, r *http.Request) {
 		oauthFail(w, err)
 		return
 	}
-	oauthJSON(w, http.StatusOK, out)
+	oauthPublicJSON(w, out)
 }
 
 func (h *Handler) openIDConfiguration(w http.ResponseWriter, r *http.Request) {
@@ -326,7 +442,7 @@ func (h *Handler) openIDConfiguration(w http.ResponseWriter, r *http.Request) {
 		oauthFail(w, err)
 		return
 	}
-	oauthJSON(w, http.StatusOK, out)
+	oauthPublicJSON(w, out)
 }
 
 // AuthorizationServerMetadata returns a handler to mount at the absolute
@@ -337,6 +453,10 @@ func (h *Handler) AuthorizationServerMetadata() http.Handler {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if err := h.allow(r.Context(), Attempt{Request: r, Endpoint: "GET /.well-known/oauth-authorization-server"}); err != nil {
+			oauthFail(w, err)
 			return
 		}
 		r, err := h.prepare(r)
@@ -360,5 +480,5 @@ func (h *Handler) authorizationServerMetadata(w http.ResponseWriter, r *http.Req
 		oauthFail(w, err)
 		return
 	}
-	oauthJSON(w, http.StatusOK, out)
+	oauthPublicJSON(w, out)
 }

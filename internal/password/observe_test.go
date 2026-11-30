@@ -14,7 +14,7 @@ func TestObserver(t *testing.T) {
 	const secret = "pw-SECRET-7f3a"
 	const typedIntoUsername = "user-SECRET-91c2"
 	h := newTestHasher(t)
-	hash, _ := h.Hash(secret)
+	hash, _ := h.Hash(t.Context(), secret)
 	store := &fakeStore{creds: map[string]Credential{"alice": {Subject: "u-1", Hash: hash}}}
 	rec := &observetest.Recorder{}
 	a, err := NewAuthenticator(store, h, WithObserver(rec))
@@ -49,7 +49,7 @@ func TestObserver(t *testing.T) {
 
 func TestObserverCannotChangeTheResult(t *testing.T) {
 	h := newTestHasher(t)
-	hash, _ := h.Hash("s3cret")
+	hash, _ := h.Hash(t.Context(), "s3cret")
 	store := &fakeStore{creds: map[string]Credential{"alice": {Subject: "u-1", Hash: hash}}}
 
 	newAuthenticator := func(o authn.Observer) *Authenticator {

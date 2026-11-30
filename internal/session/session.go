@@ -64,6 +64,7 @@ type Session struct {
 // Subject, which is Record.Subject.
 type state struct {
 	Subject    string                    `json:"-"`
+	ID         string                    `json:"id"`
 	Issuer     string                    `json:"iss,omitempty"`
 	Factors    []Factor                  `json:"factors"`
 	CSRFToken  string                    `json:"csrf"`
@@ -74,6 +75,12 @@ type state struct {
 
 // Subject returns the authenticated subject.
 func (s *Session) Subject() string { return s.st.Subject }
+
+// ID is a random identifier of the session, unrelated to its token. It
+// is created with the session and stays the same when the token is
+// rotated or the session steps up, so that it can name the session to
+// other parties, such as the "sid" claim of OpenID Connect.
+func (s *Session) ID() string { return s.st.ID }
 
 // Handle identifies the session without revealing its token, for showing
 // a subject's sessions and revoking one with Manager.Revoke. It changes
@@ -159,8 +166,8 @@ func decode(key string, r Record) (*Session, error) {
 		return nil, fmt.Errorf("session: decoding stored session: %w", err)
 	}
 	s.st.Subject = r.Subject
-	if s.st.Subject == "" || len(s.st.Factors) == 0 {
-		return nil, errors.New("session: stored session has no subject or factors")
+	if s.st.Subject == "" || s.st.ID == "" || len(s.st.Factors) == 0 {
+		return nil, errors.New("session: stored session has no subject, ID or factors")
 	}
 	return s, nil
 }
@@ -271,9 +278,14 @@ func (m *Manager) CreateFactors(ctx context.Context, principals ...authn.Princip
 	if p.Subject == "" || p.Method == "" {
 		return "", nil, errors.New("session: principal without subject or method")
 	}
+	id, err := newToken()
+	if err != nil {
+		return "", nil, err
+	}
 	now := m.now()
 	s := &Session{st: state{
 		Subject:    p.Subject,
+		ID:         id,
 		Issuer:     p.Issuer,
 		Factors:    []Factor{m.factor(p)},
 		CreatedAt:  now,
@@ -543,6 +555,31 @@ func (m *Manager) Revoke(ctx context.Context, subject, handle string) error {
 		return fmt.Errorf("session: deleting: %w", err)
 	}
 	return nil
+}
+
+// Active reports whether the session with the given handle exists,
+// belongs to subject and has not timed out, for example to check that the
+// session that began a flow has not been revoked since. It does not extend
+// the session's idle timeout.
+func (m *Manager) Active(ctx context.Context, subject, handle string) (bool, error) {
+	if _, ok := decodeToken(handle); !ok {
+		return false, nil
+	}
+	r, err := m.store.Load(ctx, handle)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("session: loading: %w", err)
+	}
+	if r.Subject != subject {
+		return false, nil
+	}
+	s, err := decode(handle, r)
+	if err != nil {
+		return false, err
+	}
+	return m.now().Before(m.expiresAt(s)), nil
 }
 
 // RevokeAll ends every session of subject ("log out everywhere"), for

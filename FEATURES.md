@@ -12,14 +12,14 @@ This list describes the API on `main`.
 | Password sign-in | `Tenant.SignIn` verifies a dummy hash for unknown users. Disabled users get the same error as an incorrect password. |
 | Email normalization | WHATWG email syntax with an ASCII local part, A-label domains, lowercase, and a 254-byte limit. `NormalizeEmail` is available for migrations. |
 | Password policy | Defaults to 15–1024 Unicode code points after NFC normalization. Supports an exact-match blocklist and Pwned Passwords range queries. A breach check must succeed for the request to proceed. |
-| Password hashing | Argon2id PHC hashes use bounded parameters. The defaults follow the RFC 9106 second recommendation of 64 MiB, three passes, and four lanes. Optional HMAC-SHA-256 peppers carry a key ID, and hashes using retired peppers are upgraded on sign-in. |
-| Password import | `Users.ImportPasswordHash` accepts Argon2id, bcrypt, Werkzeug scrypt, and Django PBKDF2-SHA256 with bounded costs. Outdated hashes are upgraded on successful password sign-in. |
+| Password hashing | Argon2id PHC hashes use bounded parameters. Hashing waits for one of `GOMAXPROCS` slots, and a request that is abandoned while waiting is not hashed. The defaults follow the RFC 9106 second recommendation of 64 MiB, three passes, and four lanes. Optional HMAC-SHA-256 peppers carry a key ID, and hashes using retired peppers are upgraded on sign-in. |
+| Password import | `Users.ImportPasswordHash` accepts Argon2id, bcrypt, Werkzeug scrypt, and Django PBKDF2-SHA256 with costs bounded near common defaults: Argon2id up to 1 GiB, 32 passes and 4 GiB·passes, bcrypt cost 14, scrypt N·r·p up to 2^22 and 256 MiB, and PBKDF2 2,000,000 iterations. Outdated hashes are upgraded on successful password sign-in. |
 | Trusted provisioning | `Users.CreatePassword` creates a password account and returns its ID. `InsertUser` and `UserCreated` run inside the creation transaction. |
-| Suspension and deletion | `Users.SetDisabled` changes a mapped boolean or timestamp flag. `Users.Delete` removes the user, credentials, and live relationships in one transaction. |
+| Suspension and deletion | `Users.SetDisabled` changes a mapped boolean or timestamp flag; reset and verification tokens of a disabled user are refused. `Users.Delete` removes the user, credentials, and live relationships in one transaction. |
 | Email verification and password reset | Single-use tokens expire after 30 minutes. A sign-up password takes effect only when its verification token is used. Password reset revokes existing sessions. A failing Mailer does not change the response. |
-| TOTP and recovery codes | Confirmed enrollment, encrypted TOTP secrets, and single-use recovery codes. |
-| Passkeys | WebAuthn registration, discoverable sign-in, and use as a second factor. |
-| Step-up authentication | Password, TOTP, recovery code, or passkey reauthentication rotates the session token. |
+| TOTP and recovery codes | Confirmed enrollment, encrypted TOTP secrets, and single-use recovery codes. An enrollment ends with the session that began it. |
+| Passkeys | WebAuthn registration, discoverable sign-in, and use as a second factor. A registration ends with the session that began it. |
+| Step-up authentication | Password, TOTP, recovery code, or passkey reauthentication rotates the session token. Five failed password, TOTP, or recovery code attempts end the session; each attempt is counted before it is checked. |
 
 ## Social login
 
@@ -30,6 +30,7 @@ This list describes the API on `main`.
 | Account linking | Automatic linking requires a trusted provider and verified addresses on both sides, and happens after the user's second factor. Users can also link from a recent session and manage links with `Users.Links` and `Users.Unlink`. |
 | Unverified addresses | With a `Mailer`, sign-in with an address that a trusted provider has not verified yields `link_required` whether the address is new or already in use. Verifying an address by email removes links created before it was verified. |
 | Login continuation | A social login can resume the original request or OpenID Connect interaction after MFA. |
+| Provider requests | Without `Config.HTTPClient`, provider requests reach only public IP addresses, use no proxy, and follow redirects only within one origin, since tenant administrators choose OpenID issuers. A failed discovery is retried after 30 seconds. |
 
 ## Sessions
 
@@ -66,7 +67,7 @@ This list describes the API on `main`.
 | Bearer tokens | The `Header` carrier accepts session tokens in the `Authorization` header. |
 | Request protection | `http.CrossOriginProtection` checks state-changing requests when using cookies. The default codec accepts JSON bodies. OAuth endpoints for browser-based clients allow CORS instead. |
 | Customization | Replace the carrier, codec, error mapper, tenant resolver, or social callback response. Default error responses contain a code. |
-| Rate limiting | `authhttp.Options.Limiter` lets the application supply a policy and counters. |
+| Rate limiting | `authhttp.Options.Limiter` lets the application supply a policy and counters. It is asked before the tenant is resolved, and again per account (normalized email, or a digest of the session, pending ID or mailed token) after the body is decoded; `authhttp.Reporter` reports the outcome. |
 | Tenant resolution | Requests resolve by host by default. `authhttp.PathValue` and custom resolvers support other routing schemes. Unknown hosts return `tenant_not_found`. |
 | Social endpoints | `/social/{provider}/start` and `/callback` bind the flow to the browser with a short-lived `__Host-` cookie. |
 
@@ -105,7 +106,7 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | Feature | Details |
 |---|---|
 | OpenID Connect provider | Authorization code with S256 PKCE, confidential client authentication, ID tokens, UserInfo, consent, and RP-initiated logout. |
-| Discovery and key rotation | OpenID Connect discovery, RFC 8414 authorization-server metadata, and tenant JWKS with staged, active, and retired signing keys. |
+| Discovery and key rotation | OpenID Connect discovery, RFC 8414 authorization-server metadata, and tenant JWKS with staged, active, and retired RS256 and ES256 signing keys. ID tokens follow the client's `id_token_signed_response_alg`, RS256 by default. |
 | Access and refresh tokens | RFC 9068 JWT access tokens, introspection, revocation, and rotating refresh tokens. |
 | MCP authorization server | Targets MCP 2026-07-28. Supports public clients, Client ID Metadata Documents, and resource indicators that bind audience and scope to the resource. |
 | Protected resources | `authent/resource` verifies access tokens by JWT or introspection, checks audience and scopes, and supports DPoP proof binding and replay detection. Serves RFC 9728 metadata and authorization challenges. |

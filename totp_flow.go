@@ -123,7 +123,7 @@ func (t *Tenant) beginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 	if t.a.totp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, err := t.recentSession(ctx, sessionToken)
+	s, st, err := t.recentSessionState(ctx, sessionToken)
 	if err != nil {
 		return nil, err
 	}
@@ -144,9 +144,13 @@ func (t *Tenant) beginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 	if err != nil {
 		return nil, err
 	}
-	data, err := t.sealTOTP(key, purposeTOTPEnrollment, s.Subject)
+	sealed, err := t.sealTOTP(key, purposeTOTPEnrollment, s.Subject)
 	if err != nil {
 		return nil, err
+	}
+	data, err := json.Marshal(totpEnrollmentState{Key: sealed, Session: st.Handle()})
+	if err != nil {
+		return nil, fmt.Errorf("authent: encoding TOTP enrollment: %w", err)
 	}
 	pending, err := t.newPending(ctx, "enroll_totp", s.Subject, data)
 	if err != nil {
@@ -155,8 +159,19 @@ func (t *Tenant) beginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 	return &TOTPEnrollment{Pending: pending, URI: uri, Secret: key.EncodedSecret()}, nil
 }
 
+// totpEnrollmentState is the pending data of a TOTP enrollment.
+type totpEnrollmentState struct {
+	// Key is the sealed key that waits for its confirmation code.
+	Key []byte `json:"key"`
+	// Session is the handle of the session that began the enrollment.
+	Session string `json:"session"`
+}
+
 // ConfirmTOTP activates a key and returns ten recovery codes, which must
-// be shown once and stored by the user.
+// be shown once and stored by the user. The session that began the
+// enrollment must still be valid; once it has ended, for example by
+// signing out or RevokeSessions, the enrollment fails with
+// CodeInvalidPending.
 func (t *Tenant) ConfirmTOTP(ctx context.Context, pending, code string) ([]string, error) {
 	o := t.observe(OpConfirmTOTP)
 	out, err := t.confirmTOTP(ctx, pending, code)
@@ -174,7 +189,14 @@ func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	key, err := t.openTOTP(p.Data, purposeTOTPEnrollment, p.Subject)
+	var state totpEnrollmentState
+	if err := json.Unmarshal(p.Data, &state); err != nil {
+		return nil, fmt.Errorf("authent: decoding TOTP enrollment: %w", err)
+	}
+	if err := t.enrollingSession(ctx, p.Subject, state.Session); err != nil {
+		return nil, err
+	}
+	key, err := t.openTOTP(state.Key, purposeTOTPEnrollment, p.Subject)
 	if err != nil {
 		return nil, fmt.Errorf("authent: pending TOTP key: %w", err)
 	}
@@ -210,6 +232,20 @@ func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]strin
 		return nil, fmt.Errorf("authent: revoking sessions after TOTP enrollment: %w", err)
 	}
 	return codes, nil
+}
+
+// enrollingSession checks that the session with handle, which began an
+// enrollment of subject, has not ended since, so that revoking a session
+// also stops the enrollments it began.
+func (t *Tenant) enrollingSession(ctx context.Context, subject, handle string) error {
+	active, err := t.sessions.Active(ctx, subject, handle)
+	if err != nil {
+		return fmt.Errorf("authent: checking enrolling session: %w", err)
+	}
+	if !active {
+		return reject(ErrUnauthenticated, CodeInvalidPending)
+	}
+	return nil
 }
 
 type totpAdapter struct{ t *Tenant }

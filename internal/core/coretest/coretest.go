@@ -53,6 +53,9 @@ func Run(t *testing.T, c Config) {
 		{"ConcurrentLink", testConcurrentLink},
 		{"Relationships", testRelationships},
 		{"ConcurrentUserDeletionAndGrant", testConcurrentUserDeletionAndGrant},
+		{"ConcurrentTOTP", testConcurrentTOTP},
+		{"PasskeySignCount", testPasskeySignCount},
+		{"DeleteIdentityCascade", testDeleteIdentityCascade},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

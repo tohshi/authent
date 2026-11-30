@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -66,7 +67,10 @@ func keyChange(err error) error {
 }
 
 // Stage generates the next key and publishes its public key in JWKS.
-// algorithm is RS256 (the default) or ES256.
+// algorithm is RS256 (the default) or ES256. Each algorithm has its own
+// staged and active key: a client gets ID tokens signed with its
+// IDTokenSigningAlg, RS256 by default, so a tenant whose clients do not
+// all register ES256 needs an active RS256 key.
 func (k *OAuthKeys) Stage(ctx context.Context, algorithm string) (SigningKey, error) {
 	t := k.t
 	if t.a.secrets == nil || t.settings.Issuer == "" {
@@ -76,11 +80,11 @@ func (k *OAuthKeys) Stage(ctx context.Context, algorithm string) (SigningKey, er
 	if err != nil {
 		return SigningKey{}, err
 	}
-	if slices.ContainsFunc(keys, func(s storedSigningKey) bool { return s.State == "next" }) || len(keys) >= 32 {
-		return SigningKey{}, reject(ErrConflict, CodeOAuthChanged)
-	}
 	if algorithm == "" {
 		algorithm = "RS256"
+	}
+	if slices.ContainsFunc(keys, func(s storedSigningKey) bool { return s.State == "next" && s.Algorithm == algorithm }) || len(keys) >= 32 {
+		return SigningKey{}, reject(ErrConflict, CodeOAuthChanged)
 	}
 	var key crypto.Signer
 	switch algorithm {
@@ -114,7 +118,8 @@ func (k *OAuthKeys) Stage(ctx context.Context, algorithm string) (SigningKey, er
 	return info, keyChange(oauthWrite(ctx, t, r, append(keys, storedSigningKey{info, public, private})))
 }
 
-// Activate promotes the staged key and retires the previously active key.
+// Activate promotes the staged key and retires the previously active key
+// of the same algorithm.
 func (k *OAuthKeys) Activate(ctx context.Context, id string) error {
 	keys, r, err := k.read(ctx)
 	if err != nil {
@@ -125,7 +130,7 @@ func (k *OAuthKeys) Activate(ctx context.Context, id string) error {
 		return reject(ErrNotFound, CodeOAuthKeyNotFound)
 	}
 	for j := range keys {
-		if keys[j].State == "active" {
+		if keys[j].State == "active" && keys[j].Algorithm == keys[i].Algorithm {
 			keys[j].State = "retired"
 			keys[j].RetiredAt = k.t.a.now()
 			keys[j].Private = nil
@@ -165,13 +170,21 @@ func (k *OAuthKeys) List(ctx context.Context) ([]SigningKey, error) {
 	return out, nil
 }
 
-func (t *Tenant) oauthSigner(ctx context.Context) (storedSigningKey, any, error) {
+// oauthSigner returns the active key for algorithm. Unless exact, it
+// falls back to another active key, RS256 first.
+func (t *Tenant) oauthSigner(ctx context.Context, algorithm string, exact bool) (storedSigningKey, any, error) {
 	keys, _, err := t.Keys().read(ctx)
 	if err != nil {
 		return storedSigningKey{}, nil, err
 	}
-	for _, k := range keys {
-		if k.State == "active" {
+	order := []string{algorithm}
+	if !exact {
+		order = append(order, "RS256", "ES256")
+	}
+	for _, alg := range order {
+		i := slices.IndexFunc(keys, func(k storedSigningKey) bool { return k.State == "active" && k.Algorithm == alg })
+		if i >= 0 {
+			k := keys[i]
 			if t.a.secrets == nil {
 				return k, nil, errors.New("authent: OpenID signing requires Config.Secrets")
 			}
@@ -183,7 +196,7 @@ func (t *Tenant) oauthSigner(ctx context.Context) (storedSigningKey, any, error)
 			return k, p, err
 		}
 	}
-	return storedSigningKey{}, nil, errors.New("authent: no active OpenID signing key")
+	return storedSigningKey{}, nil, fmt.Errorf("authent: no active %s OpenID signing key", algorithm)
 }
 
 // JWKS returns the public JSON Web Key Set of the tenant.

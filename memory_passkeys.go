@@ -60,9 +60,11 @@ func (m *MemoryStore) UpdatePasskey(_ context.Context, tenant string, c webauthn
 	k := tenantKey{tenant, hex.EncodeToString(c.ID)}
 	old, ok := m.passkeys[k]
 	if !ok || old.Subject != c.Subject {
-		return core.ErrNotFound
+		return webauthn.ErrCredentialNotFound
 	}
-	if c.SignCount != 0 && c.SignCount <= old.SignCount {
+	// As sqlstore: a counter must grow, and one that was in use cannot
+	// drop back to 0, which authenticators without a counter report.
+	if c.SignCount != 0 && c.SignCount <= old.SignCount || c.SignCount == 0 && old.SignCount != 0 {
 		return webauthn.ErrSignCount
 	}
 	old.SignCount = c.SignCount

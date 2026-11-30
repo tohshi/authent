@@ -139,7 +139,7 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 		}
 		id := core.Identity{Email: n.Email, EmailVerified: n.EmailVerified}
 		if h.Insert != nil {
-			id.ID, err = h.Insert(ctx, hookTransaction(tx), tenant, n)
+			id.ID, err = s.insertUserWithHook(ctx, tx, tenant, n, h.Insert)
 		} else {
 			id.ID, err = s.insertUser(ctx, tx, tenant, n)
 		}
@@ -173,6 +173,31 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 		return nil
 	})
 	return out, err
+}
+
+// insertUserWithHook creates the user row with insert and returns its ID
+// as the database stores it. The hook may return an ID in another form,
+// such as an uppercase UUID, that the database compares as equal; using
+// it as given would key passwords, links and sessions by a string that
+// other lookups never produce.
+func (s *Store) insertUserWithHook(ctx context.Context, tx Connection, tenant string, n core.NewIdentity,
+	insert func(context.Context, any, string, core.NewIdentity) (string, error)) (string, error) {
+	got, err := insert(ctx, hookTransaction(tx), tenant, n)
+	if err != nil {
+		return "", err
+	}
+	arg, err := s.idArg(got)
+	if err != nil {
+		return "", fmt.Errorf("sqlstore: InsertUser returned %q: %w", got, err)
+	}
+	u, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(got))
+	if errors.Is(err, core.ErrNotFound) || err == nil && u.Email != n.Email {
+		return "", fmt.Errorf("sqlstore: InsertUser returned %q, which is not the ID of the user it was asked to insert", got)
+	}
+	if err != nil {
+		return "", err
+	}
+	return u.ID, nil
 }
 
 // emailTaken reports whether a user of tenant has exactly email. A

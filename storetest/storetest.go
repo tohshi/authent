@@ -24,7 +24,8 @@ import (
 
 // Run runs the conformance suite as subtests of t. newStore must return a
 // new, empty store on every call; it may use t.Cleanup to release it. The
-// suite uses the real clock and takes a few seconds.
+// suite uses the real clock and takes a few seconds. It also checks
+// store.PendingStore and store.CounterStore if the store implements them.
 //
 // Tenants in the suite are ASCII strings of at most 64 bytes. Subjects are
 // valid UTF-8 without NUL bytes and at most 255 bytes long, the limit
@@ -45,6 +46,9 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	}
 	if p, ok := newStore(t).(store.PendingStore); ok {
 		t.Run("PendingTenants", func(t *testing.T) { testPendingTenants(t, p) })
+	}
+	if c, ok := newStore(t).(store.CounterStore); ok {
+		t.Run("Counter", func(t *testing.T) { testCounter(t, c) })
 	}
 }
 

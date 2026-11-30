@@ -175,6 +175,11 @@ type Store interface {
 	ListPasskeys(ctx context.Context, tenant, id string) ([]webauthn.Credential, error)
 	Passkey(ctx context.Context, tenant string, credentialID []byte) (webauthn.Credential, error)
 	SavePasskey(ctx context.Context, tenant string, c webauthn.Credential) error
+	// UpdatePasskey atomically stores the new signature counter of a
+	// passkey of c.Subject. A counter that is not 0 must exceed the stored
+	// one, and 0 is accepted only while the stored one is 0; otherwise it
+	// returns webauthn.ErrSignCount. An unknown passkey, or one of another
+	// subject, is webauthn.ErrCredentialNotFound.
 	UpdatePasskey(ctx context.Context, tenant string, c webauthn.Credential) error
 	// IdentityByLink returns the identity linked to the account subject
 	// at issuer, or ErrNotFound.

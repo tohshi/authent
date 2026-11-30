@@ -8,8 +8,9 @@ import (
 	"github.com/tohshi/authent/internal/core"
 )
 
+// flowToken is a flow token, by tenant and hash.
 type flowToken struct {
-	tenant, id, kind string
+	id, kind string
 	// passwordHash is set by a sign-up token.
 	passwordHash string
 	expires      time.Time
@@ -30,7 +31,7 @@ func (m *MemoryStore) IssueToken(_ context.Context, tenant, id, kind, hash strin
 	if _, ok := m.identities[tenantKey{tenant, id}]; !ok {
 		return core.ErrNotFound
 	}
-	m.flowTokens[hash] = flowToken{tenant: tenant, id: id, kind: kind, expires: expires}
+	m.flowTokens[tenantKey{tenant, hash}] = flowToken{id: id, kind: kind, expires: expires}
 	return nil
 }
 func (m *MemoryStore) IssueSignUpToken(_ context.Context, tenant, id, hash, passwordHash string, expires time.Time) error {
@@ -42,14 +43,14 @@ func (m *MemoryStore) IssueSignUpToken(_ context.Context, tenant, id, hash, pass
 	if _, ok := m.identities[tenantKey{tenant, id}]; !ok {
 		return core.ErrNotFound
 	}
-	m.flowTokens[hash] = flowToken{tenant: tenant, id: id, kind: "verify", passwordHash: passwordHash, expires: expires}
+	m.flowTokens[tenantKey{tenant, hash}] = flowToken{id: id, kind: "verify", passwordHash: passwordHash, expires: expires}
 	return nil
 }
 func (m *MemoryStore) FlowToken(_ context.Context, tenant, hash, kind string, now time.Time) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	tok, ok := m.flowTokens[hash]
-	if !ok || tok.tenant != tenant || tok.kind != kind || !tok.expires.After(now) {
+	tok, ok := m.flowTokens[tenantKey{tenant, hash}]
+	if !ok || tok.kind != kind || !tok.expires.After(now) {
 		return "", core.ErrNotFound
 	}
 	return tok.id, nil
@@ -57,18 +58,18 @@ func (m *MemoryStore) FlowToken(_ context.Context, tenant, hash, kind string, no
 func (m *MemoryStore) ResetWithToken(ctx context.Context, tenant, hash, newHash string, now time.Time) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	tok, ok := m.flowTokens[hash]
-	if !ok || tok.tenant != tenant || tok.kind != "reset" || !tok.expires.After(now) {
+	tok, ok := m.flowTokens[tenantKey{tenant, hash}]
+	if !ok || tok.kind != "reset" || !tok.expires.After(now) {
 		return "", core.ErrNotFound
 	}
-	delete(m.flowTokens, hash)
+	delete(m.flowTokens, tenantKey{tenant, hash})
 	k := tenantKey{tenant, tok.id}
 	id, ok := m.identities[k]
 	if !ok {
 		return "", core.ErrNotFound
 	}
 	for h, other := range m.flowTokens {
-		if other.tenant == tenant && other.id == tok.id && other.kind == "reset" {
+		if h.tenant == tenant && other.id == tok.id && other.kind == "reset" {
 			delete(m.flowTokens, h)
 		}
 	}
@@ -88,11 +89,11 @@ func (m *MemoryStore) ResetWithToken(ctx context.Context, tenant, hash, newHash 
 func (m *MemoryStore) VerifyWithToken(_ context.Context, tenant, hash string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	tok, ok := m.flowTokens[hash]
-	if !ok || tok.tenant != tenant || tok.kind != "verify" || !tok.expires.After(now) {
+	tok, ok := m.flowTokens[tenantKey{tenant, hash}]
+	if !ok || tok.kind != "verify" || !tok.expires.After(now) {
 		return core.ErrNotFound
 	}
-	delete(m.flowTokens, hash)
+	delete(m.flowTokens, tenantKey{tenant, hash})
 	k := tenantKey{tenant, tok.id}
 	id, ok := m.identities[k]
 	if !ok {
@@ -102,7 +103,7 @@ func (m *MemoryStore) VerifyWithToken(_ context.Context, tenant, hash string, no
 		return nil
 	}
 	for h, other := range m.flowTokens {
-		if other.tenant == tenant && other.id == tok.id && other.kind == "verify" {
+		if h.tenant == tenant && other.id == tok.id && other.kind == "verify" {
 			delete(m.flowTokens, h)
 		}
 	}

@@ -67,7 +67,9 @@ failure.
 Errors are `{"code": "..."}` with the code of the `authent.Error`: 401 for
 `ErrUnauthenticated`, 400 for `ErrInvalidInput`, 409 for `ErrConflict`, 403
 for `ErrForbidden`, 404 for `ErrNotFound` and 429 for `ErrRateLimited`.
-Other errors are 500 with `internal_error` and no details.
+A body larger than the codec accepts is 413 `request_too_large`. Other
+errors are 500 with `internal_error` and no details. The OAuth endpoints
+answer in the OAuth shape, `{"error": "..."}`, instead.
 
 Signing in while the request carries a session ends that session.
 
@@ -78,7 +80,7 @@ Signing in while the request carries a session ends that session.
 | `Carrier` | `Cookie{}` | How the session token travels |
 | `Codec` | `JSON{}` | How bodies are decoded and encoded |
 | `ErrorMapper` | `DefaultErrorMapper` | How errors become responses; wrap it to log server errors |
-| `Limiter` | nil | Called before POST bodies are decoded, and for the GET endpoints of social login; return false for 429, or an error for 500. Use shared atomic counters across server processes. |
+| `Limiter` | nil | Decides whether a request may go on; see [rate limiting](#rate-limiting) |
 | `TenantResolver` | `Host(a)` | Which tenant a request is for; see [tenants](#tenants) |
 | `CrossOrigin` | `http.NewCrossOriginProtection()` | Cross-origin checks for cookie carriers |
 | `SocialResponse` | `Handler.DefaultSocialResponse` | How the browser that a provider sends back is answered |
@@ -94,6 +96,38 @@ Signing in while the request carries a session ends that session.
   browsers.
 - `JSON` accepts only `application/json` bodies of up to 64 KiB, and
   rejects duplicate members.
+
+## Rate limiting
+
+Six-digit codes and passwords are guessable without throttling, so set
+`Options.Limiter`. Its `Allow` receives an `authhttp.Attempt` and returns
+false to refuse the request with 429 `rate_limited`
+(`temporarily_unavailable` on the OAuth endpoints), or an error for 500.
+Keep its counters in shared storage, such as a `store.CounterStore`, when
+there is more than one server process.
+
+`Allow` is called twice for a credential:
+
+1. For every request the Handler routes, before it resolves the tenant,
+   with only `Request` and `Endpoint`, such as `"POST /sign-in"`. Count
+   these by client address; requests for unknown tenants are limited
+   here, before they read the store.
+2. Once a credential endpoint has decoded its body, with `Tenant` and
+   `Account`: `email:` and the normalized address for sign-up, sign-in
+   and mail requests, or `session:`, `pending:` or `token:` and the hex
+   SHA-256 digest of the session token, pending ID or mailed token. Count
+   these per account, so that guesses at one account from many client
+   addresses are still limited.
+
+A Limiter that also implements `authhttp.Reporter` gets the outcome of
+each attempt it allowed in step 2: nil for success, or the error. Use it
+to count only failures or to reset a counter after a success.
+
+Behind a reverse proxy, `RemoteAddr` is the proxy's address. Take the
+client address from the header your own proxy sets: for
+`X-Forwarded-For`, the rightmost entry once those your own proxies
+appended are removed. The leftmost entries are chosen by the client.
+`Require` and `Optional` do not call the Limiter.
 
 ## Social login
 
@@ -154,8 +188,8 @@ mux.HandleFunc("/t/{tenant}/auth/", func(w http.ResponseWriter, r *http.Request)
 
 Any `func(*http.Request) (*authent.Tenant, error)` can be a resolver. The
 Handler, `Require` and `Optional` resolve the tenant before anything else
-reads the request, and store it for `authhttp.TenantFrom`; a custom
-`Limiter` can use it to count per tenant. An unknown tenant is answered
+reads the request, and store it for `authhttp.TenantFrom`; the Handler
+asks the `Limiter` first. An unknown tenant is answered
 with 404 `tenant_not_found`, and a disabled one with 403
 `tenant_disabled`. Resolving reads the tenant from the store, once per
 request.
@@ -180,6 +214,14 @@ origin skip this check, since they authenticate the client or a bearer
 token and never read the session cookie: `/token`, `/revoke`,
 `/introspect`, `/userinfo`, `/jwks` and the discovery documents. They send
 `Access-Control-Allow-Origin: *` and answer CORS preflight requests.
+
+Relying parties may also post forms to `POST /authorize` and
+`POST /end-session` from their own site. An authorization request is
+answered as the same GET would be; the browser leaves the `SameSite=Lax`
+cookie out of such a POST, so the user signs in again through the
+`LoginURL`. A cross-site logout must carry an `id_token_hint` and is
+redirected to `GET /end-session` with the same parameters, which the
+browser sends with the cookie.
 
 ## Other frameworks
 

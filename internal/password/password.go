@@ -23,6 +23,7 @@ package password
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -74,11 +75,18 @@ var DefaultParams = Params{
 	KeyLength:   32,
 }
 
-// Bounds applied to parameters read from stored hashes, so that a tampered
-// hash cannot make verification allocate unbounded memory or CPU.
+// Bounds applied to parameters, including those read from stored or
+// imported hashes, so that a tampered hash cannot make verification take
+// unbounded memory or CPU. They admit the defaults of common systems
+// (RFC 9106 second option: 64 MiB and 3 passes; OWASP: 19 MiB and 2
+// passes; Keycloak: 7 MiB and 5 passes) with room to spare, and allow at
+// most 4 GiB of memory passes per hash, such as 1 GiB and 4 passes or
+// 128 MiB and 32 passes. The first option of RFC 9106 (2 GiB, 1 pass) is
+// not accepted: every concurrent verification would hold 2 GiB.
 const (
-	maxMemory     = 4 * 1024 * 1024 // 4 GiB in KiB
-	maxIterations = 1 << 10
+	maxMemory     = 1024 * 1024 // 1 GiB in KiB
+	maxIterations = 32
+	maxMemoryCost = 4 * 1024 * 1024 // memory times passes, in KiB
 	maxLength     = 1024
 	minSaltLength = 8
 	minKeyLength  = 16
@@ -94,6 +102,8 @@ func (p Params) validate() error {
 		return errors.New("memory is too large")
 	case p.Iterations == 0 || p.Iterations > maxIterations:
 		return errors.New("iterations out of range")
+	case uint64(p.Memory)*uint64(p.Iterations) > maxMemoryCost:
+		return errors.New("memory times iterations is too large")
 	case p.SaltLength < minSaltLength || p.SaltLength > maxLength:
 		return errors.New("salt length out of range")
 	case p.KeyLength < minKeyLength || p.KeyLength > maxLength:
@@ -129,13 +139,22 @@ func WithConcurrency(n int) HasherOption {
 	}
 }
 
-// run calls fn in a slot.
-func (h *Hasher) run(fn func()) {
+// run calls fn in a slot. If ctx is done before fn starts, run returns
+// ctx's error without calling fn, so that the hash of an abandoned
+// request takes neither a slot nor memory.
+func (h *Hasher) run(ctx context.Context, fn func()) error {
 	if h.slots != nil {
-		h.slots <- struct{}{}
-		defer func() { <-h.slots }()
+		select {
+		case h.slots <- struct{}{}:
+			defer func() { <-h.slots }()
+		case <-ctx.Done():
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("password: hashing abandoned: %w", err)
 	}
 	fn()
+	return nil
 }
 
 // HasherOption configures a Hasher.
@@ -211,14 +230,15 @@ func NewHasher(p Params, opts ...HasherOption) (*Hasher, error) {
 	return h, nil
 }
 
-// Hash returns the PHC-encoded Argon2id hash of password with a fresh salt.
-func (h *Hasher) Hash(password string) (string, error) {
-	return h.hash(password, false)
+// Hash returns the PHC-encoded Argon2id hash of password with a fresh
+// salt. It returns ctx's error if ctx is done before hashing starts.
+func (h *Hasher) Hash(ctx context.Context, password string) (string, error) {
+	return h.hash(ctx, password, false)
 }
 
 // hash creates either a raw hash or an NFC-tagged hash. NFC-tagged
 // hashes are created by Policy.Hash and normalized again during verification.
-func (h *Hasher) hash(password string, normalize bool) (string, error) {
+func (h *Hasher) hash(ctx context.Context, password string, normalize bool) (string, error) {
 	a := &argon2idHash{
 		params:    h.params,
 		salt:      make([]byte, h.params.SaltLength),
@@ -229,30 +249,35 @@ func (h *Hasher) hash(password string, normalize bool) (string, error) {
 	if _, err := rand.Read(a.salt); err != nil {
 		return "", fmt.Errorf("password: generating salt: %w", err)
 	}
-	h.run(func() { a.key = a.derive(password) })
+	if err := h.run(ctx, func() { a.key = a.derive(password) }); err != nil {
+		return "", err
+	}
 	return a.encode(), nil
 }
 
 // Verify reports whether password matches encoded. It returns nil on a
 // match, ErrMismatch on a mismatch, ErrMalformedHash if encoded is not a
 // valid hash in a supported format and ErrUnknownPepper if it names a pepper
-// the Hasher does not have. The comparison is constant time.
+// the Hasher does not have. The comparison is constant time. If ctx is
+// done before hashing starts, Verify returns ctx's error.
 //
 // The parameters stored in encoded are used, so hashes created with older
 // parameters, a retired pepper or a legacy algorithm still verify; use
 // NeedsRehash to upgrade them.
-func (h *Hasher) Verify(password, encoded string) error {
-	_, err := h.verify(password, encoded)
+func (h *Hasher) Verify(ctx context.Context, password, encoded string) error {
+	_, err := h.verify(ctx, password, encoded)
 	return err
 }
 
-func (h *Hasher) verify(password, encoded string) (storedHash, error) {
+func (h *Hasher) verify(ctx context.Context, password, encoded string) (storedHash, error) {
 	s, err := h.parse(encoded)
 	if err != nil {
 		return nil, err
 	}
 	var ok bool
-	h.run(func() { ok = s.matches(password) })
+	if err := h.run(ctx, func() { ok = s.matches(password) }); err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, ErrMismatch
 	}
@@ -274,15 +299,15 @@ func (h *Hasher) NeedsRehash(encoded string) (bool, error) {
 // returns a new hash of password if encoded is not current (see
 // NeedsRehash), or "" if it is. The new hash keeps the Unicode
 // normalization of encoded, so it accepts exactly the same input.
-func (h *Hasher) Upgrade(password, encoded string) (string, error) {
-	s, err := h.verify(password, encoded)
+func (h *Hasher) Upgrade(ctx context.Context, password, encoded string) (string, error) {
+	s, err := h.verify(ctx, password, encoded)
 	if err != nil {
 		return "", err
 	}
 	if s.current(h) {
 		return "", nil
 	}
-	return h.hash(password, s.normalized())
+	return h.hash(ctx, password, s.normalized())
 }
 
 type storedHash interface {

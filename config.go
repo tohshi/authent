@@ -34,8 +34,16 @@ type Config struct {
 	Mailer Mailer
 	// Passkey enables passkeys, in tenants that have origins.
 	Passkey *PasskeyPolicy
-	// HTTPClient sends the requests to social login providers. The
-	// default is a client that times out after 10 seconds.
+	// HTTPClient sends the requests to social login providers:
+	// discovery, token, key set, UserInfo and GitHub API requests. The
+	// issuer of an OpenID Provider is tenant data, which a tenant
+	// administrator may choose, so the default client connects only to
+	// public IP addresses, uses no proxy, follows redirects only within
+	// the origin of a request, and times out after 10 seconds. A client
+	// set here is trusted to make these decisions itself: set one to
+	// reach an identity provider on a private network or through a
+	// proxy, and restrict it if tenant administrators are less trusted
+	// than the operator.
 	HTTPClient *http.Client
 	// ClientMetadataHTTPClient overrides the HTTPS client for Client ID
 	// Metadata Documents. A custom non-http.Transport RoundTripper is
@@ -138,7 +146,10 @@ type Hooks struct {
 	// InsertUser, if set, creates the row of a new user instead of
 	// authent, for example to fill application columns or to go through
 	// an ORM. It must write the email and verification state it is given
-	// and return the ID of the new row.
+	// and return the ID of the new row. sqlstore reads the row back and
+	// uses its ID as the database stores it, so an uppercase UUID becomes
+	// lowercase on PostgreSQL; an ID that matches no row it wrote fails
+	// the creation.
 	InsertUser func(ctx context.Context, tx DBTX, u NewUser) (id string, err error)
 	// UserCreated, if set, is called after a user and its credentials are
 	// written, for example to create the user's profile.

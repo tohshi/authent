@@ -1,0 +1,3 @@
+kind: Security
+body: '`Users.ImportPasswordHash` and password sign-in accept lower hash costs: Argon2id up to 1 GiB, 32 passes and 4 GiB of memory times passes, bcrypt cost 14, scrypt with N·r·p up to 2^22, and PBKDF2 with 2,000,000 iterations. A request that is abandoned while it waits to hash a password is no longer hashed.'
+time: 2026-11-30T23:00:02.000000+09:00
