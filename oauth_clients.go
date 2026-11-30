@@ -21,8 +21,15 @@ import (
 // Confidential clients use a secret or public JWKS. Scopes defaults to ["openid"].
 type OAuthClient struct {
 	// Public enables PKCE without client authentication.
-	Public                 bool
-	ID                     string
+	Public bool
+	ID     string
+	// GrantTypes are the grants the client may use: GrantAuthorizationCode,
+	// GrantRefreshToken, GrantClientCredentials and GrantTokenExchange.
+	// The default is the authorization code and refresh token grants.
+	// Only confidential clients may use client credentials or token
+	// exchange, and RedirectURIs are required with the authorization
+	// code grant only.
+	GrantTypes             []string `json:",omitempty"`
 	RedirectURIs           []string
 	PostLogoutRedirectURIs []string
 	Scopes                 []string
@@ -44,6 +51,65 @@ func (c OAuthClient) idTokenAlg() string {
 }
 
 func validIDTokenAlg(alg string) bool { return alg == "" || alg == "RS256" || alg == "ES256" }
+
+// The grant types of OAuthClient.GrantTypes.
+const (
+	GrantAuthorizationCode = "authorization_code"
+	GrantRefreshToken      = "refresh_token"
+	GrantClientCredentials = "client_credentials"
+	GrantTokenExchange     = "urn:ietf:params:oauth:grant-type:token-exchange"
+)
+
+// grantTypes returns the grants the client may use.
+func (c OAuthClient) grantTypes() []string {
+	if len(c.GrantTypes) == 0 {
+		return []string{GrantAuthorizationCode, GrantRefreshToken}
+	}
+	return c.GrantTypes
+}
+
+// allows reports whether the client may use grant. A metadata client
+// declares only whether it uses refresh tokens.
+func (c registeredClient) allows(grant string) bool {
+	if c.Metadata {
+		return grant == GrantAuthorizationCode || grant == GrantRefreshToken && c.AllowRefresh
+	}
+	return slices.Contains(c.grantTypes(), grant)
+}
+
+// confidential reports whether the client authenticates.
+func (c registeredClient) confidential() bool {
+	return len(c.SecretHash) != 0 || len(c.JWKS) != 0
+}
+
+func validGrantTypes(c OAuthClient) bool {
+	grants := c.grantTypes()
+	if len(grants) > 8 {
+		return false
+	}
+	for i, g := range grants {
+		if slices.Contains(grants[:i], g) {
+			return false
+		}
+		switch g {
+		case GrantAuthorizationCode:
+			if len(c.RedirectURIs) == 0 {
+				return false
+			}
+		case GrantRefreshToken:
+			if !slices.Contains(grants, GrantAuthorizationCode) {
+				return false
+			}
+		case GrantClientCredentials, GrantTokenExchange:
+			if c.Public {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 type registeredClient struct {
 	OAuthClient
@@ -76,7 +142,8 @@ func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
 		return err
 	}
 	c.Scopes = oauthScopes(c.Scopes)
-	reg := registeredClient{OAuthClient: c, Revision: revision, AllowRefresh: true}
+	c.GrantTypes = slices.Clone(c.GrantTypes)
+	reg := registeredClient{OAuthClient: c, Revision: revision}
 	if c.Secret != "" {
 		sum := sha256.Sum256([]byte(c.Secret))
 		reg.SecretHash = sum[:]
@@ -85,7 +152,7 @@ func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
 }
 
 func validClient(c OAuthClient) bool {
-	if !visibleOAuth(c.ID, 128) || strings.Contains(c.ID, "://") || !validIDTokenAlg(c.IDTokenSigningAlg) || len(c.RedirectURIs) == 0 || len(c.RedirectURIs) > 32 || len(c.PostLogoutRedirectURIs) > 32 || len(c.Scopes) > 64 {
+	if !visibleOAuth(c.ID, 128) || strings.Contains(c.ID, "://") || !validIDTokenAlg(c.IDTokenSigningAlg) || !validGrantTypes(c) || len(c.RedirectURIs) > 32 || len(c.PostLogoutRedirectURIs) > 32 || len(c.Scopes) > 64 {
 		return false
 	}
 	if c.Public && (c.Secret != "" || len(c.JWKS) != 0) || !c.Public && (c.Secret == "") == (len(c.JWKS) == 0) || c.Secret != "" && (len(c.Secret) < 32 || !visibleOAuth(c.Secret, 1024)) {
