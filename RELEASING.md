@@ -1,8 +1,8 @@
 # Release process
 
-Publish the root module first, then the `redis/` and `pgx/` adapters at the
-same version. The `integration/` module is used for tests.
-The current release workflow supports `v0.x.y` versions. Never move a
+The root module and the `redis/` and `pgx/` adapters are released together
+at the same `v0.x.y` version, with their tags on one commit. The
+`integration/` module is used for tests and is not tagged. Never move a
 published Go module tag; publish a new version if a correction is needed.
 
 ## Regular pull requests
@@ -18,57 +18,45 @@ changie new
 Choose Added, Changed, Fixed, or Security, and include the generated file in
 `.changes/unreleased/` in the pull request. Do not assign a version yet.
 
-## 1. Prepare the root module
+## 1. Prepare the release
 
-1. Choose the next `v0.x.y` version based on the public API changes and fixes.
-2. Collect the release notes into a versioned file and `CHANGELOG.md`.
-
-   ```sh
-   changie batch v0.2.0  # Replace with the actual version
-   changie merge
-   ```
-
-3. Leave the adapter dependency bumps for the preparation PR after the core
-   tag is published.
-4. Review the new `CHANGELOG.md` entry and merge the pull request into `main`
-   after CI passes.
-
-## 2. Publish the root module
-
-Open **Actions → Release → Run workflow** on GitHub. Select `main`, set
-`phase` to `core`, and enter the same `v0.x.y` version used in the preparation
-pull request. The workflow checks the version and changelog, runs the existing
-CI, then creates the `v0.x.y` tag and GitHub Release.
-
-If the tag is created but creating the GitHub Release fails, **rerun the same
-workflow**. It retries Release creation without moving the tag.
-
-## 3. Prepare the adapters
-
-Set the root module requirement in each adapter to the published root
-version. Keep the relative `replace` directives for development.
+Choose the next `v0.x.y` version based on the public API changes and fixes,
+then open one pull request that collects the release notes and points the
+nested modules at the new version:
 
 ```sh
-for adapter in redis pgx; do
-  (cd "$adapter" && go mod edit -require=github.com/tohshi/authent@v0.1.0 && go mod tidy)
-  bash .github/scripts/check-adapter-consumer.sh "$adapter"
-done
-(cd integration && go mod tidy)
+changie batch v0.2.0  # Replace with the actual version
+changie merge
+python3 .github/scripts/release.py prepare v0.2.0
 ```
 
-Replace the example version with the current release version. The consumer
-checks fetch the published root module. Merge the dependency bumps after
-CI passes.
+`prepare` sets the root module requirement of `redis/`, `pgx/` and
+`integration/` to the new version and runs `go mod tidy` in each. The version
+is not published yet; the relative `replace` directives keep builds and CI
+working until it is, but the adapters on `main` cannot be fetched by commit
+until the release is published, so publish soon after merging. Review the
+new `CHANGELOG.md` entry and merge the pull request into `main` after CI
+passes.
 
-## 4. Publish each adapter
+## 2. Publish
 
-Run **Actions → Release → Run workflow** with `phase` set to `redis`, then
-run it with `phase` set to `pgx`. Select `main` and use the same version
-as the core release. Each run checks the published dependency, runs CI,
-creates the module tag, and adds it to the root GitHub Release.
+Open **Actions → Release → Run workflow** on GitHub. Select `main` and enter
+the same version used in the preparation pull request. The workflow:
 
-Rerun the corresponding phase if updating the GitHub Release fails after
-tagging. It retries the update using the existing tag.
+1. checks the version, the `CHANGELOG.md` entry, and that every nested module
+   requires the new version;
+2. runs the existing CI;
+3. tags `v0.x.y`, `redis/v0.x.y` and `pgx/v0.x.y` on the same commit and
+   pushes them in one atomic push, then creates the GitHub Release;
+4. builds each adapter from a fresh consumer module against the published
+   root module.
+
+If pushing the tags fails, no tag is published, and the workflow can be run
+again. If the tags are pushed but creating the GitHub Release fails, **rerun
+the same workflow**; it creates the Release without moving the tags.
+
+If the last step fails, the modules are already published. Fix the problem
+and release a new patch version.
 
 ## Verify the published modules
 
@@ -76,7 +64,7 @@ tagging. It retries the update using the existing tag.
 release_check_dir=$(mktemp -d)
 cd "$release_check_dir"
 go mod init example.com/authent-release-check
-GOPROXY=proxy.golang.org go get github.com/tohshi/authent@v0.1.0 github.com/tohshi/authent/redis@v0.1.0 github.com/tohshi/authent/pgx@v0.1.0
+GOPROXY=proxy.golang.org go get github.com/tohshi/authent@v0.2.0 github.com/tohshi/authent/redis@v0.2.0 github.com/tohshi/authent/pgx@v0.2.0
 ```
 
 Replace the example versions with the release version and check the tags
