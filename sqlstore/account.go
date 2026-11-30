@@ -37,14 +37,19 @@ func (s *Store) RemovePassword(ctx context.Context, tenant, id string) error {
 		return core.ErrNotFound
 	}
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if _, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id)); err != nil {
+		user, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
+		if err != nil {
 			return err
 		}
 		q := s.rebind("DELETE FROM " + s.table("passwords") + " WHERE tenant_id = ? AND user_id = ?")
-		if _, err := tx.ExecContext(ctx, q, tenant, arg); err != nil {
+		res, err := tx.ExecContext(ctx, q, tenant, arg)
+		if err != nil {
 			return fmt.Errorf("sqlstore: removing password: %w", err)
 		}
-		return nil
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountPasswordChanged, "")
 	})
 }
 
@@ -63,7 +68,8 @@ func (s *Store) addPassword(ctx context.Context, tenant, id, hash string) (bool,
 		q += s.rebind(" ON CONFLICT (tenant_id, user_id) DO NOTHING")
 	}
 	err = s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if _, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id)); err != nil {
+		user, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
+		if err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, q, tenant, arg, hash, s.now().UnixNano())
@@ -77,7 +83,7 @@ func (s *Store) addPassword(ctx context.Context, tenant, id, hash string) (bool,
 		if n == 0 {
 			return errPasswordSet
 		}
-		return nil
+		return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountPasswordChanged, "")
 	})
 	switch {
 	case err == nil:
@@ -157,7 +163,15 @@ func (s *Store) changeEmail(ctx context.Context, tenant, id, old, email string) 
 			return fmt.Errorf("sqlstore: changing email: %w", err)
 		}
 		if s.dialect != SQLite {
-			return deleteTokens()
+			if err := deleteTokens(); err != nil {
+				return err
+			}
+		}
+		if email != old {
+			return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountEmailChanged, "")
+		}
+		if !user.EmailVerified {
+			return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountEmailVerified, "")
 		}
 		return nil
 	})
@@ -223,7 +237,10 @@ func (s *Store) RemoveTOTP(ctx context.Context, tenant, id string) error {
 		} else if n == 0 {
 			return core.ErrNotFound
 		}
-		return s.deleteUserRows(ctx, tx, tenant, arg, "recovery_codes")
+		if _, err := s.deleteUserRows(ctx, tx, tenant, arg, "recovery_codes"); err != nil {
+			return err
+		}
+		return s.writeAccountEvent(ctx, tx, tenant, id, core.AccountFactorsChanged, "")
 	})
 }
 
@@ -233,24 +250,35 @@ func (s *Store) RemoveFactors(ctx context.Context, tenant, id string) error {
 		return core.ErrNotFound
 	}
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if err := s.deleteUserRows(ctx, tx, tenant, arg, "totp", "recovery_codes", "passkeys"); err != nil {
+		changed, err := s.deleteUserRows(ctx, tx, tenant, arg, "totp", "recovery_codes", "passkeys")
+		if err != nil {
 			return err
 		}
-		_, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
-		return err
+		user, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
+		if err != nil || !changed {
+			return err
+		}
+		return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountFactorsChanged, "")
 	})
 }
 
 // deleteUserRows deletes the rows of the user with the ID argument arg
 // from the named tables of authent.
-func (s *Store) deleteUserRows(ctx context.Context, tx Connection, tenant string, arg any, tables ...string) error {
+func (s *Store) deleteUserRows(ctx context.Context, tx Connection, tenant string, arg any, tables ...string) (bool, error) {
+	changed := false
 	for _, table := range tables {
 		q := s.rebind("DELETE FROM " + s.table(table) + " WHERE tenant_id = ? AND user_id = ?")
-		if _, err := tx.ExecContext(ctx, q, tenant, arg); err != nil {
-			return fmt.Errorf("sqlstore: deleting user's %s: %w", table, err)
+		res, err := tx.ExecContext(ctx, q, tenant, arg)
+		if err != nil {
+			return false, fmt.Errorf("sqlstore: deleting user's %s: %w", table, err)
 		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		changed = changed || n > 0
 	}
-	return nil
+	return changed, nil
 }
 
 // lockPasskey reads the passkey with credentialID of the user id in tx,
@@ -291,6 +319,9 @@ func (s *Store) RenamePasskey(ctx context.Context, tenant, id string, credential
 		if err != nil {
 			return err
 		}
+		if c.Name == name {
+			return nil
+		}
 		c.Name = name
 		raw, err := json.Marshal(c)
 		if err != nil {
@@ -300,7 +331,7 @@ func (s *Store) RenamePasskey(ctx context.Context, tenant, id string, credential
 		if _, err := tx.ExecContext(ctx, q, raw, tenant, hex.EncodeToString(credentialID)); err != nil {
 			return fmt.Errorf("sqlstore: renaming passkey: %w", err)
 		}
-		return nil
+		return s.writeAccountEvent(ctx, tx, tenant, c.Subject, core.AccountFactorsChanged, "")
 	})
 }
 
@@ -338,7 +369,7 @@ func (s *Store) RemovePasskey(ctx context.Context, tenant, id string, credential
 			var one int
 			switch err := tx.QueryRowContext(ctx, s.rebind(q), tenant, arg).Scan(&one); {
 			case err == nil:
-				return nil
+				return s.writeAccountEvent(ctx, tx, tenant, id, core.AccountFactorsChanged, "")
 			case !errors.Is(err, sql.ErrNoRows):
 				return fmt.Errorf("sqlstore: reading user's %s: %w", table, err)
 			}

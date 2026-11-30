@@ -396,6 +396,8 @@ func (t *Tenant) CompleteConsent(ctx context.Context, id, token string, approve 
 		if err := oauthWrite(ctx, t, record, consent); err != nil && !errors.Is(err, core.ErrOAuthChanged) {
 			return nil, err
 		}
+	} else {
+		ctx = core.WithConsentEvent(ctx)
 	}
 	return t.issueCode(ctx, r, s)
 }

@@ -96,7 +96,10 @@ func (s *Store) savePasskey(ctx context.Context, tenant string, c webauthn.Crede
 				return core.ErrExists
 			}
 		}
-		return s.insertPasskey(ctx, tx, tenant, arg, c)
+		if err := s.insertPasskey(ctx, tx, tenant, arg, c); err != nil {
+			return err
+		}
+		return s.writeAccountEvent(ctx, tx, tenant, c.Subject, core.AccountFactorsChanged, "")
 	})
 }
 

@@ -37,12 +37,13 @@ func (s *Store) OAuth(ctx context.Context, tenant, kind, key string) (core.OAuth
 }
 
 func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecord) error {
-	if r.Version != 0 || r.Subject == "" && s.dialect != MySQL {
+	kind := oauthAccountEvent(ctx, r)
+	if kind == "" && (r.Version != 0 || r.Subject == "" && s.dialect != MySQL) {
 		return s.writeOAuth(ctx, s.conn(ctx), tenant, r)
 	}
 	// Serialize new subject-owned rows against deletion of the identity.
 	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if r.Subject != "" {
+		if r.Version == 0 && r.Subject != "" {
 			i, err := s.lockIdentity(ctx, tx, tenant, r.Subject)
 			if err != nil {
 				return err
@@ -51,9 +52,15 @@ func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecor
 				return core.ErrNotFound
 			}
 		}
-		return s.writeOAuth(ctx, tx, tenant, r)
+		if err := s.writeOAuth(ctx, tx, tenant, r); err != nil {
+			return err
+		}
+		if kind != "" {
+			return s.writeAccountEvent(ctx, tx, tenant, r.Subject, kind, "")
+		}
+		return nil
 	})
-	if err != nil && s.dialect == MySQL && !errors.Is(err, core.ErrNotFound) {
+	if err != nil && r.Version == 0 && s.dialect == MySQL && !errors.Is(err, core.ErrNotFound) {
 		// A plain insert makes duplicate detection independent of the
 		// connection's CLIENT_FOUND_ROWS setting.
 		q := s.rebind("SELECT version FROM " + s.table("oauth") + " WHERE tenant_id = ? AND kind = ? AND record_key = ? FOR SHARE")
@@ -63,6 +70,20 @@ func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecor
 		}
 	}
 	return err
+}
+
+func oauthAccountEvent(ctx context.Context, r core.OAuthRecord) core.AccountEventType {
+	if r.Subject == "" {
+		return ""
+	}
+	switch {
+	case r.Data == nil && (r.Kind == "grant" || r.Kind == "consent"):
+		return core.AccountOAuthRevoked
+	case r.Version == 0 && (r.Kind == "consent" || r.Kind == "code" && core.ConsentEvent(ctx)):
+		return core.AccountOAuthConsented
+	default:
+		return ""
+	}
 }
 
 func (s *Store) writeOAuth(ctx context.Context, tx Connection, tenant string, r core.OAuthRecord) error {

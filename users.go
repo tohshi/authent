@@ -90,6 +90,7 @@ func (u *Users) revokeSession(ctx context.Context, subject, sessionID string) er
 	if sessionID == "" {
 		return nil
 	}
+	ctx = core.WithSessionEvent(ctx, core.AccountSessionRevoked)
 	sessions, err := u.t.sessions.List(ctx, subject)
 	if err != nil {
 		return err
@@ -111,7 +112,7 @@ func (u *Users) RevokeSessions(ctx context.Context, id string) error {
 	o := u.t.observe(OpRevokeUserSessions)
 	subject, err := u.sessionSubject(ctx, id)
 	if err == nil {
-		err = u.t.sessions.RevokeAll(ctx, subject)
+		err = u.t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), subject)
 	}
 	return o.done(ctx, subject, err)
 }

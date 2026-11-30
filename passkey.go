@@ -153,7 +153,7 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 	case err != nil:
 		return fmt.Errorf("authent: saving passkey: %w", err)
 	}
-	if err := t.sessions.RevokeAll(ctx, p.Subject); err != nil {
+	if err := t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), p.Subject); err != nil {
 		return fmt.Errorf("authent: revoking sessions after passkey enrollment: %w", err)
 	}
 	t.notify(ctx, p.Subject, "", MailFactorAdded, FactorPasskey)
@@ -304,6 +304,11 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 			return nil, "", fmt.Errorf("authent: stepping up session: %w", err)
 		}
 		return &Result{Next: StepDone, Session: &IssuedSession{Token: newToken, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, id.ID, nil
+	}
+	if expectedMFA == "" {
+		if err := t.beforeSignIn(ctx, id.ID, authn.MethodWebAuthn); err != nil {
+			return nil, "", err
+		}
 	}
 	principals := []authn.Principal{{Subject: id.ID, Method: authn.MethodWebAuthn, AuthTime: t.a.now()}}
 	var returnTo string

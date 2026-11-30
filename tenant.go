@@ -283,7 +283,7 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 	if absolute == 0 {
 		absolute = defaultAbsoluteTimeout
 	}
-	m, err := session.NewManager(session.Scoped(a.ephemeral, id),
+	m, err := session.NewManager(session.Scoped(a.sessionStore, id),
 		session.WithIdleTimeout(idle),
 		session.WithAbsoluteTimeout(absolute),
 		session.WithClock(a.now),

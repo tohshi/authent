@@ -115,7 +115,7 @@ func (s *Store) ReplaceRecovery(ctx context.Context, tenant, id string, hashes [
 				return err
 			}
 		}
-		return nil
+		return s.writeAccountEvent(ctx, tx, tenant, id, core.AccountFactorsChanged, "")
 	})
 }
 func (s *Store) ConsumeRecovery(ctx context.Context, tenant, id string, hash totp.RecoveryCodeHash) error {

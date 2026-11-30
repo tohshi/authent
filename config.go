@@ -154,6 +154,23 @@ func PwnedPasswords(client *http.Client) BreachChecker {
 // rolls back what it wrote. Use the DBTX, not another connection, for
 // writes that must commit with it. With NewMemoryStore, the DBTX is nil.
 type Hooks struct {
+	// BeforeSignUp decides whether a self-service registration may proceed.
+	// Password sign-up acknowledges a denial with StepVerifyEmail, just
+	// like other valid requests, without looking up the account. Other
+	// registration flows report a denial after checking the email proof
+	// or identity-provider response. The hook may run concurrently.
+	BeforeSignUp func(ctx context.Context, user NewUser) bool
+	// BeforeSignIn runs after the first credential is checked and before
+	// prompting for any second factor or issuing a session. It has no
+	// effect on step-up or password recovery.
+	BeforeSignIn func(ctx context.Context, attempt SignInAttempt) bool
+	// Claims adds application claims to ID tokens, access tokens and
+	// UserInfo. An error or reserved claim aborts issuance.
+	Claims func(ctx context.Context, request ClaimsRequest) (map[string]any, error)
+	// MigratePassword verifies credentials against a legacy system when
+	// password sign-in cannot authenticate them locally. See LegacyAccount.
+	MigratePassword func(ctx context.Context, tenant string, credentials Password) (LegacyAccount, error)
+
 	// InsertUser, if set, creates the row of a new user instead of
 	// authent, for example to fill application columns or to go through
 	// an ORM. It must write the email and verification state it is given
