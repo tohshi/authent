@@ -154,7 +154,10 @@ func (m *MemoryStore) ReplacePassword(_ context.Context, tenant, id, old, hash s
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
-	if cur, ok := m.passwords[k]; !ok || cur != old {
+	if _, ok := m.identities[k]; !ok {
+		return false, nil
+	}
+	if cur, ok := m.passwords[k]; ok != (old != "") || cur != old {
 		return false, nil
 	}
 	m.passwords[k] = hash

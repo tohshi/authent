@@ -59,11 +59,12 @@ func (h *Handler) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) 
 	var in struct {
 		Pending  string          `json:"pending"`
 		Response json.RawMessage `json:"response"`
+		Name     string          `json:"name"`
 	}
 	if !h.decode(w, r, &in) {
 		return
 	}
-	if err := h.tenant(r).FinishPasskeyRegistration(r.Context(), in.Pending, in.Response); err != nil {
+	if err := h.tenant(r).FinishPasskeyRegistration(r.Context(), in.Pending, in.Response, in.Name); err != nil {
 		h.fail(w, r, err)
 		return
 	}

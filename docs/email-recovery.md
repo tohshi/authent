@@ -1,6 +1,6 @@
 # Email verification and password recovery
 
-Configure `Config.Mailer` with an implementation of `Send(context.Context, authent.Mail) error`. The mail includes a token and expiration. Send it only to `Mail.To`, and do not log it. The application decides the link and email body for each `Mail.Kind`: `verify`, `reset` and `account_exists`.
+Configure `Config.Mailer` with an implementation of `Send(context.Context, authent.Mail) error`. The mail includes a token and expiration. Send it only to `Mail.To`, and do not log it. The application decides the link and email body for each `Mail.Kind`: `verify`, `reset`, `account_exists` and `confirm_email_change`, and the security notices `password_changed`, `email_changed`, `factor_added` and `factor_removed`, which carry no token (see [account self-service](account.md#notifications)).
 
 `SignUp`, `RequestPasswordReset` and `RequestEmailVerification` send mail only for some addresses and return the same result for all of them. Have `Send` hand the mail to a queue and return without waiting for delivery, so that how long these calls take does not reveal whether an address has an account. When `Send` fails, these calls still succeed; the failure reaches the [Observer](observability.md) as an `error` event.
 

@@ -57,6 +57,12 @@ func Run(t *testing.T, c Config) {
 		{"ConcurrentTOTP", testConcurrentTOTP},
 		{"PasskeySignCount", testPasskeySignCount},
 		{"DeleteIdentityCascade", testDeleteIdentityCascade},
+		{"PasswordOnce", testPasswordOnce},
+		{"ChangeEmail", testChangeEmail},
+		{"ListIdentities", testListIdentities},
+		{"FactorRemoval", testFactorRemoval},
+		{"RemovePasskey", testRemovePasskey},
+		{"OAuthBySubject", testOAuthBySubject},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

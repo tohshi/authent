@@ -166,6 +166,7 @@ func (s *Store) createTable(name string, cols []string, indexes map[string]strin
 // statements are the SQL statements of a Store, built once by New.
 type statements struct {
 	userByEmail, userByID       string
+	listUsers                   string
 	deleteUser                  string
 	emailTaken                  string
 	emailTakenLatest            string
@@ -203,6 +204,10 @@ func (s *Store) buildStatements() statements {
 	var st statements
 	st.userByEmail = selectUser + q(u.email) + " = ?"
 	st.userByID = selectUser + q(u.id) + " = ?"
+	// Compare and sort emails by their bytes, whatever the collation of
+	// the column.
+	email := s.pick(q(u.email)+` COLLATE "C"`, "CAST("+q(u.email)+" AS BINARY)", q(u.email)+" COLLATE BINARY")
+	st.listUsers = selectUser + email + " LIKE ? ESCAPE '!' AND " + email + " > ? ORDER BY " + email
 	st.deleteUser = "DELETE FROM " + users + " WHERE " + q(u.tenant) + " = ? AND " + q(u.id) + " = ?"
 	st.emailTaken = "SELECT " + q(u.tenant) + ", " + q(u.email) + " FROM " + users + " WHERE " + q(u.tenant) + " = ? AND " + q(u.email) + " = ?"
 	// A locking read sees rows committed after the transaction's
@@ -256,7 +261,7 @@ func (s *Store) buildStatements() statements {
 	st.deleteExpiredKey = del + "tenant_id = ? AND token_hash = ? AND expires_at <= ?"
 
 	for _, p := range []*string{
-		&st.userByEmail, &st.userByID, &st.deleteUser, &st.emailTaken, &st.emailTakenLatest, &st.insertUser,
+		&st.userByEmail, &st.userByID, &st.listUsers, &st.deleteUser, &st.emailTaken, &st.emailTakenLatest, &st.insertUser,
 		&st.passwordOf, &st.insertPassword, &st.setPassword, &st.replacePassword,
 		&st.insertSession, &st.updateSession, &st.loadSession, &st.loadAnySession, &st.listSessions,
 		&st.deleteSession, &st.deleteVersion, &st.deleteSubject, &st.deleteExpired, &st.deleteExpiredKey,

@@ -22,4 +22,7 @@ type OAuthStore interface {
 	// WriteOAuth compares the stored version with r.Version. Zero creates a
 	// row; nil Data deletes it. A successful write increments the version.
 	WriteOAuth(ctx context.Context, tenant string, r OAuthRecord) error
+	// OAuthBySubject returns the records of kind that belong to subject,
+	// expired ones included.
+	OAuthBySubject(ctx context.Context, tenant, kind, subject string) ([]OAuthRecord, error)
 }

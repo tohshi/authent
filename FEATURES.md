@@ -18,6 +18,12 @@
 | TOTP and recovery codes | Confirmed enrollment, encrypted TOTP secrets, and single-use recovery codes. An enrollment ends with the session that began it. |
 | Passkeys | WebAuthn registration, discoverable sign-in, and use as a second factor. A registration ends with the session that began it. |
 | Step-up authentication | Password, TOTP, recovery code, or passkey reauthentication rotates the session token. Five failed password, TOTP, or recovery code attempts end the session; each attempt is counted before it is checked. |
+| Password change | `Tenant.ChangePassword` checks the current password from a recent session, applies the policy, and can end the user's other sessions. Wrong current passwords count as failed step-ups. `AddPassword` sets a first password for a social-only account. |
+| Email change | `Tenant.RequestEmailChange` mails a token to the new address without revealing whether it has an account; `ConfirmEmailChange` makes it the verified address, ends tokens mailed to the old one, keeps sessions and links, and notifies the old address. |
+| Factor management | `Tenant.Factors` lists the password, TOTP key, remaining recovery codes, named passkeys and links. From a recent session, users remove passkeys and TOTP and regenerate recovery codes; removing the last password, passkey or link is refused atomically. |
+| Account deletion | `Tenant.DeleteAccount` deletes the user from a recent session, as `Users.Delete` does. |
+| Security notifications | With a Mailer, password and email changes and added or removed factors mail the user's verified address. A failing Mailer does not change the result. |
+| Administration | `Users.Get`, paginated `Users.List` with an email prefix, `Users.Factors`, `RemoveFactors` and `RequirePasswordReset`. |
 
 ## Social login
 
@@ -37,7 +43,8 @@
 | Server-side sessions | Stores use the SHA-256 hash of a 256-bit token. Idle and absolute timeouts are configured per tenant. |
 | Authentication context | Sessions carry `auth_time`, RFC 8176 `amr` values, and an `acr` for single-factor or multifactor authentication. |
 | Session validation | Every use checks the session's tenant and whether the user still exists and is enabled. |
-| Session management | `Users.ListSessions` lists unexpired sessions. `RevokeSession` ends one by ID, and `RevokeSessions` ends all of the user's sessions in that tenant. |
+| Session management | `Users.ListSessions` lists unexpired sessions. `RevokeSession` ends one by ID, and `RevokeSessions` ends all of the user's sessions in that tenant. Users list and end their own sessions with `Tenant.Sessions`, `RevokeSession` and `RevokeOtherSessions`. |
+| Devices | Sessions record the client IP and user agent of `authent.WithClientInfo` and when they were last used, written at most once a minute with the idle timeout. |
 
 ## Storage
 
@@ -59,6 +66,7 @@
 | Feature | Details |
 |---|---|
 | Authentication endpoints | `authhttp.New` serves sign-up, sign-in, sign-out, session lookup, email recovery, MFA, and social login. |
+| Account endpoints | Password and email changes, factors, sessions, connected applications and account deletion, with `reauthentication_required` where a recent session is needed. |
 | Session middleware | `Require` and `Optional` expose the session in the request context and clear invalid cookies. |
 | Permission middleware | `RequirePermission` checks the session in the request's tenant and returns 403 for a denied permission. |
 | Session cookies | Host-only `__Host-` cookies use `Secure`, `HttpOnly`, and `SameSite=Lax`. Each tenant has its own cookie name. Duplicate cookies are rejected. |
@@ -106,6 +114,7 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | OpenID Connect provider | Authorization code with S256 PKCE, confidential client authentication, ID tokens, UserInfo, consent, and RP-initiated logout. |
 | Discovery and key rotation | OpenID Connect discovery, RFC 8414 authorization-server metadata, and tenant JWKS with staged, active, and retired RS256 and ES256 signing keys. ID tokens follow the client's `id_token_signed_response_alg`, RS256 by default. |
 | Access and refresh tokens | RFC 9068 JWT access tokens, introspection, revocation, and rotating refresh tokens. |
+| Connected applications | `Tenant.Grants` lists the clients a user consented to or that hold their tokens; `RevokeGrant` ends their grants and consent. |
 | MCP authorization server | Targets MCP 2026-07-28. Supports public clients, Client ID Metadata Documents, and resource indicators that bind audience and scope to the resource. |
 | Protected resources | `authent/resource` verifies access tokens by JWT or introspection, checks audience and scopes, and supports DPoP proof binding and replay detection. Serves RFC 9728 metadata and authorization challenges. |
 

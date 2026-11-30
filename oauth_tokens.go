@@ -41,6 +41,8 @@ type oauthGrant struct {
 	oauthCode
 	SealedSeed []byte
 	Generation int64
+	// CreatedAt is when the code was exchanged for the grant.
+	CreatedAt time.Time `json:",omitzero"`
 }
 
 // Token exchanges a single-use code or rotates a refresh token.
@@ -121,7 +123,7 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 	if err != nil {
 		return nil, err
 	}
-	grant := oauthGrant{oauthCode: code, SealedSeed: sealed, Generation: 1}
+	grant := oauthGrant{oauthCode: code, SealedSeed: sealed, Generation: 1, CreatedAt: t.a.now()}
 	grantTTL := refreshTTL
 	if c.Metadata && !c.AllowRefresh {
 		grantTTL = oauthTokenTTL
@@ -357,6 +359,8 @@ func (t *Tenant) rejectRefreshReplay(ctx context.Context, row core.OAuthRecord) 
 	return oauthError(CodeInvalidGrant)
 }
 
+// deleteGrant deletes row, or the version of it that a concurrent write
+// left, of any kind.
 func (t *Tenant) deleteGrant(ctx context.Context, row core.OAuthRecord) error {
 	for {
 		row.Data = nil
@@ -364,7 +368,7 @@ func (t *Tenant) deleteGrant(ctx context.Context, row core.OAuthRecord) error {
 		if !errors.Is(err, core.ErrOAuthChanged) {
 			return err
 		}
-		row, err = t.a.core.OAuth(ctx, t.id, "grant", row.Key)
+		row, err = t.a.core.OAuth(ctx, t.id, row.Kind, row.Key)
 		if errors.Is(err, core.ErrNotFound) {
 			return nil
 		}

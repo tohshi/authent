@@ -55,7 +55,7 @@ failure.
 | `POST /passkey/options` | `{}` for discoverable, `{"pending"}` for MFA, or `{"step_up":true}` with session | 200, WebAuthn request options and challenge ID |
 | `POST /passkey/sign-in` | `{"pending", "response"}` | 200, new session |
 | `POST /passkey/register/begin` | Recently authenticated session | 200, WebAuthn creation options and challenge ID; 403 `reauthentication_required` otherwise |
-| `POST /passkey/register/finish` | `{"pending", "response"}` | 204; existing sessions revoked and the session cookie cleared; 409 `factor_already_enrolled` for a registered credential |
+| `POST /passkey/register/finish` | `{"pending", "response", "name"}`; the name may be empty | 204; existing sessions revoked and the session cookie cleared; 409 `factor_already_enrolled` for a registered credential |
 | `POST /passkey/step-up` | Current session and `{"pending", "response"}` | 200, rotated session; obtain options with `{"step_up":true}` |
 | `GET /social/{provider}/start?return_to=` | | 303 to the provider; see [social login](#social-login) |
 | `POST /social/{provider}/start` | `{"return_to", "link"}`; with `"link":true`, a recently authenticated session | 200 `{"url"}` to send the browser to |
@@ -73,6 +73,36 @@ answer in the OAuth shape, `{"error": "..."}`, instead.
 
 Signing in while the request carries a session ends that session.
 
+## Account endpoints
+
+A signed-in user manages their account with these endpoints (see
+[account self-service](account.md)). They need the session of the
+request; those marked *recent* answer 403 `reauthentication_required`
+unless it authenticated within the last 10 minutes, and `POST /step-up`
+makes it recent.
+
+| Request | Body | Response |
+|---|---|---|
+| `POST /password/change` | `{"current_password", "new_password", "sign_out_others"}`; recent | 204; 401 `invalid_credentials` for a wrong current password |
+| `POST /password/add` | `{"password"}`; recent | 204; 409 `password_exists` |
+| `POST /email/change` | `{"email", "password"}`, with the password if the user has one; recent | 204 for every address; mails the new one a token; 401 `invalid_credentials` for a wrong password |
+| `POST /email/change/confirm` | `{"token"}`, without a session | 204; 401 `invalid_flow_token`, 409 `account_exists` |
+| `GET /factors` | | 200 `{"password", "totp", "recovery_codes", "passkeys": [{"id", "name", "created_at", "synced"}], "links": [{"issuer", "subject", "created_at"}]}` |
+| `POST /passkey/rename` | `{"id", "name"}` | 204; 404 `factor_not_found` |
+| `POST /passkey/remove` | `{"id"}`; recent | 204; 409 `last_sign_in_method` |
+| `POST /totp/remove` | recent | 204; 404 `factor_not_found` |
+| `POST /recovery-codes/regenerate` | recent | 200 `{"recovery_codes"}` |
+| `GET /sessions` | | 200 `{"sessions": [{"id", "auth_time", "amr", "acr", "created_at", "expires_at", "last_used_at", "ip", "user_agent", "current"}]}` |
+| `POST /sessions/revoke` | `{"id"}` | 204; revoking the current session clears its cookie |
+| `POST /sessions/revoke-others` | | 204 |
+| `GET /grants` | | 200 `{"grants": [{"client_id", "client_name", "scopes", "resources", "created_at"}]}` |
+| `POST /grants/revoke` | `{"client_id"}` | 204 |
+| `POST /account/delete` | recent | 204; the session cookie is cleared |
+
+`POST /password/change` and `POST /email/change` are credential
+endpoints for the `Limiter`, with the `session:` account, and so is
+`POST /email/change/confirm`, with `token:`.
+
 ## Options
 
 | Option | Default | |
@@ -84,6 +114,7 @@ Signing in while the request carries a session ends that session.
 | `TenantResolver` | `Host(a)` | Which tenant a request is for; see [tenants](#tenants) |
 | `CrossOrigin` | `http.NewCrossOriginProtection()` | Cross-origin checks for cookie carriers |
 | `SocialResponse` | `Handler.DefaultSocialResponse` | How the browser that a provider sends back is answered |
+| `ClientIP` | The host of `RemoteAddr` | The client address that sessions record; see [rate limiting](#rate-limiting) behind a proxy |
 
 - `Cookie` sets a `__Host-` cookie that is `Secure`, `HttpOnly`,
   host-only, for the path `/` and `SameSite=Lax`, named after the tenant

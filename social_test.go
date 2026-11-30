@@ -373,7 +373,7 @@ func TestSocialPasskeyResumesAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	device := webauthntest.New(t, "app.example", appOrigin)
-	if err := sf.t.FinishPasskeyRegistration(ctx, reg.Pending, device.Create(reg.Options)); err != nil {
+	if err := sf.t.FinishPasskeyRegistration(ctx, reg.Pending, device.Create(reg.Options), ""); err != nil {
 		t.Fatal(err)
 	}
 	client := OAuthClient{

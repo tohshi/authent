@@ -834,3 +834,45 @@ func TestDecodeRejectsSessionWithoutID(t *testing.T) {
 		t.Fatal("session without an ID decoded")
 	}
 }
+
+func TestClientIsRecordedOnWrites(t *testing.T) {
+	m, _, c := setup(t)
+	phone := WithClient(context.Background(), Client{IP: "192.0.2.1", UserAgent: "Phone"})
+	token, s, err := m.Create(phone, authn.Principal{Subject: "alice", Method: authn.MethodPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Client(); got != (Client{IP: "192.0.2.1", UserAgent: "Phone"}) {
+		t.Errorf("Client after Create = %+v", got)
+	}
+	laptop := WithClient(context.Background(), Client{IP: "198.51.100.7", UserAgent: strings.Repeat("é", 300)})
+	// Within the touch interval, a request writes nothing.
+	if s, err = m.Get(laptop, token); err != nil || s.Client().IP != "192.0.2.1" {
+		t.Fatalf("Get within the touch interval = %+v, %v", s, err)
+	}
+	c.advance(2 * time.Minute)
+	if _, err = m.Get(laptop, token); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(context.Background(), "alice")
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %v, %v", list, err)
+	}
+	got := list[0].Client()
+	if got.IP != "198.51.100.7" || len(got.UserAgent) > maxUserAgent || !strings.HasPrefix(strings.Repeat("é", 300), got.UserAgent) || got.UserAgent == "" {
+		t.Errorf("Client after a touch = %+v", got)
+	}
+	if !list[0].LastSeenAt().Equal(c.now()) {
+		t.Errorf("LastSeenAt = %v, want %v", list[0].LastSeenAt(), c.now())
+	}
+	// A request without a client keeps the recorded one.
+	c.advance(2 * time.Minute)
+	token, s, err = m.Rotate(context.Background(), token)
+	if err != nil || s.Client().IP != "198.51.100.7" {
+		t.Fatalf("Rotate = %+v, %v", s, err)
+	}
+	if got := truncate("a\xffb", 10); got != "a�b" {
+		t.Errorf("truncate of invalid UTF-8 = %q", got)
+	}
+	_ = token
+}

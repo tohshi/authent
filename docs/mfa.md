@@ -8,4 +8,6 @@ Call `BeginTOTP` with an authenticated session token, show its URI or secret to 
 
 After enrollment, password sign-in returns `second_factor`, a short-lived pending ID, and available factor names. Call `Continue` with a `TOTPCode` or `RecoveryCode`. Each pending ID is single-use, including after an incorrect code. Begin a new sign-in to retry. TOTP counters and recovery code deletion are atomic, so replayed codes fail. Protect all authentication endpoints with an application `authhttp.Options.Limiter`; six-digit codes are guessable without throttling.
 
+From a recent session, `RegenerateRecoveryCodes` replaces the recovery codes with ten new ones, and `RemoveTOTP` removes the key with its recovery codes; `Factors` reports how many codes are left. Recovery codes exist only with a TOTP key. See [account self-service](account.md#factors).
+
 The SQL schema adds `totp`, `recovery_codes`, and `pending` tables under the configured prefix. Add the new statements from `sqlstore.Schema()` to your migration and run `Check` at startup. Existing authent tables are not migrated automatically.

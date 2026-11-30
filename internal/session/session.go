@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/observe"
@@ -70,6 +71,8 @@ type state struct {
 	CSRFToken  string                    `json:"csrf"`
 	CreatedAt  time.Time                 `json:"created"`
 	LastSeenAt time.Time                 `json:"last_seen"`
+	IP         string                    `json:"ip,omitempty"`
+	UserAgent  string                    `json:"ua,omitempty"`
 	Values     map[string]jsontext.Value `json:"values,omitempty"`
 }
 
@@ -105,6 +108,52 @@ func (s *Session) CreatedAt() time.Time { return s.st.CreatedAt }
 // LastSeenAt returns the last recorded activity; the idle timeout counts
 // from it.
 func (s *Session) LastSeenAt() time.Time { return s.st.LastSeenAt }
+
+// Client returns the client of the last request that the session
+// recorded: the one that created it, rotated it or last updated
+// LastSeenAt.
+func (s *Session) Client() Client { return Client{IP: s.st.IP, UserAgent: s.st.UserAgent} }
+
+// Client describes where a request comes from, so that a subject can
+// tell its sessions apart.
+type Client struct {
+	IP        string
+	UserAgent string
+}
+
+// The longest IP and user agent a session keeps, in bytes.
+const (
+	maxIP        = 64
+	maxUserAgent = 512
+)
+
+type clientKey struct{}
+
+// WithClient returns a ctx whose requests come from c. The Manager
+// records c in the sessions it writes with ctx.
+func WithClient(ctx context.Context, c Client) context.Context {
+	return context.WithValue(ctx, clientKey{}, Client{IP: truncate(c.IP, maxIP), UserAgent: truncate(c.UserAgent, maxUserAgent)})
+}
+
+// truncate shortens s to at most n bytes of valid UTF-8.
+func truncate(s string, n int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// recordClient records the client of ctx, if it has one, in s.
+func (s *Session) recordClient(ctx context.Context) {
+	if c, ok := ctx.Value(clientKey{}).(Client); ok {
+		s.st.IP, s.st.UserAgent = c.IP, c.UserAgent
+	}
+}
 
 // Principal returns the authenticated subject of the session. AuthTime is
 // the most recent authentication, and the "amr" claim lists the methods
@@ -297,6 +346,7 @@ func (m *Manager) CreateFactors(ctx context.Context, principals ...authn.Princip
 		}
 		s.addFactor(m.factor(next))
 	}
+	s.recordClient(ctx)
 	token, err := m.assignToken(s)
 	if err != nil {
 		return "", nil, err
@@ -361,6 +411,7 @@ func (m *Manager) get(ctx context.Context, token string) (*Session, error) {
 		return s, nil
 	}
 	s.st.LastSeenAt = now
+	s.recordClient(ctx)
 	err = m.save(ctx, s)
 	if errors.Is(err, ErrConflict) {
 		// A concurrent request saved the session first. Its copy is at
@@ -473,6 +524,7 @@ func (m *Manager) rotate(ctx context.Context, s *Session) (string, *Session, err
 	}
 	s.version = 0
 	s.st.LastSeenAt = m.now()
+	s.recordClient(ctx)
 	if err := m.save(ctx, s); err != nil {
 		return "", nil, err
 	}

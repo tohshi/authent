@@ -73,6 +73,12 @@ parameter.
   `AuthorizationReturnTo`, `ResumeAuthorization`, `AuthorizationConsent`
   and `CompleteConsent` for the interactive steps.
 
+A user lists the clients they consented to, or that hold their tokens,
+with `Tenant.Grants` or `GET /grants`, and disconnects one with
+`Tenant.RevokeGrant` or `POST /grants/revoke`: its refresh tokens stop
+working and it must ask for consent again (see
+[account self-service](account.md#connected-applications)).
+
 The OP honors `prompt=none`, `login`, and `consent`, as well as
 `max_age` and the tenant's single-factor or MFA `acr_values`. Use
 `Config.Ephemeral` with a `store.PendingStore` when moving interactions

@@ -32,6 +32,16 @@ type Session struct {
 	CreatedAt time.Time
 	// ExpiresAt is when the session ends at the latest.
 	ExpiresAt time.Time
+	// LastUsedAt is when the session was last used, to within a minute:
+	// a use is recorded when the previous one is a minute old or more.
+	LastUsedAt time.Time
+	// IP and UserAgent are of the request that created the session or
+	// last recorded its use, if the request had a ClientInfo.
+	IP        string
+	UserAgent string
+	// Current reports, in the list of Tenant.Sessions, whether this is
+	// the session of the token that asked for the list.
+	Current bool
 }
 
 // amrValues maps methods to the values of RFC 8176.
@@ -96,13 +106,17 @@ func (t *Tenant) sessionState(ctx context.Context, token string, o *observation)
 }
 
 func (t *Tenant) describeSession(s *session.Session) Session {
+	client := s.Client()
 	out := Session{
-		ID:        s.ID(),
-		Tenant:    t.id,
-		Subject:   s.Subject(),
-		AuthTime:  s.Principal().AuthTime,
-		CreatedAt: s.CreatedAt(),
-		ExpiresAt: s.CreatedAt().Add(t.absolute),
+		ID:         s.ID(),
+		Tenant:     t.id,
+		Subject:    s.Subject(),
+		AuthTime:   s.Principal().AuthTime,
+		CreatedAt:  s.CreatedAt(),
+		ExpiresAt:  s.CreatedAt().Add(t.absolute),
+		LastUsedAt: s.LastSeenAt(),
+		IP:         client.IP,
+		UserAgent:  client.UserAgent,
 	}
 	for _, f := range s.Factors() {
 		if v, ok := amrValues[f.Method]; ok {
@@ -187,4 +201,80 @@ func (t *Tenant) SignOut(ctx context.Context, token string) error {
 		err = fmt.Errorf("authent: ending session: %w", err)
 	}
 	return o.done(ctx, "", err)
+}
+
+// Sessions returns the unexpired sessions of the owner of sessionToken,
+// oldest first, with Current set on the session of sessionToken.
+func (t *Tenant) Sessions(ctx context.Context, sessionToken string) ([]Session, error) {
+	o := t.observe(OpListSessions)
+	out, subject, err := t.ownSessions(ctx, sessionToken)
+	return out, o.done(ctx, subject, err)
+}
+
+func (t *Tenant) ownSessions(ctx context.Context, token string) ([]Session, string, error) {
+	s, err := t.session(ctx, token, t.observe(OpSession))
+	if err != nil {
+		return nil, "", err
+	}
+	sessions, err := t.sessions.List(ctx, s.Subject)
+	if err != nil {
+		return nil, "", fmt.Errorf("authent: listing sessions: %w", err)
+	}
+	out := make([]Session, 0, len(sessions))
+	for _, listed := range sessions {
+		d := t.describeSession(listed)
+		// While a session rotates, it is stored twice.
+		if slices.ContainsFunc(out, func(o Session) bool { return o.ID == d.ID }) {
+			continue
+		}
+		d.Current = d.ID == s.ID
+		out = append(out, d)
+	}
+	return out, s.Subject, nil
+}
+
+// RevokeSession ends the session with the supplied Session.ID of the
+// owner of sessionToken, which may be the session of sessionToken. An
+// unknown session ID, or one of another user, has no effect.
+func (t *Tenant) RevokeSession(ctx context.Context, sessionToken, sessionID string) error {
+	o := t.observe(OpRevokeSession)
+	s, err := t.session(ctx, sessionToken, t.observe(OpSession))
+	if err != nil {
+		return o.done(ctx, "", err)
+	}
+	err = t.Users().revokeSession(ctx, s.Subject, sessionID)
+	if err != nil {
+		err = fmt.Errorf("authent: revoking session: %w", err)
+	}
+	return o.done(ctx, s.Subject, err)
+}
+
+// RevokeOtherSessions ends every session of the owner of sessionToken
+// except that of sessionToken ("sign out everywhere else").
+func (t *Tenant) RevokeOtherSessions(ctx context.Context, sessionToken string) error {
+	o := t.observe(OpRevokeOtherSessions)
+	s, err := t.session(ctx, sessionToken, t.observe(OpSession))
+	if err != nil {
+		return o.done(ctx, "", err)
+	}
+	return o.done(ctx, s.Subject, t.revokeOtherSessions(ctx, s))
+}
+
+// revokeOtherSessions ends the sessions of the subject of s other than
+// s. A session that rotates meanwhile ends too: its rotation fails once
+// its old record is gone.
+func (t *Tenant) revokeOtherSessions(ctx context.Context, s *Session) error {
+	sessions, err := t.sessions.List(ctx, s.Subject)
+	if err != nil {
+		return fmt.Errorf("authent: listing sessions: %w", err)
+	}
+	for _, other := range sessions {
+		if other.ID() == s.ID {
+			continue
+		}
+		if err := t.sessions.Revoke(ctx, s.Subject, other.Handle()); err != nil {
+			return fmt.Errorf("authent: revoking session: %w", err)
+		}
+	}
+	return nil
 }

@@ -30,6 +30,10 @@ var (
 	ErrExists = errors.New("authent: already exists")
 	// ErrNoDisabledFlag is returned when the store cannot record suspension.
 	ErrNoDisabledFlag = errors.New("authent: no user disabled flag")
+	// ErrLastSignIn is returned when removing a credential would leave
+	// an identity without a password, a passkey or a link to sign in
+	// with.
+	ErrLastSignIn = errors.New("authent: last way to sign in")
 )
 
 // Tenant is a stored tenant. The default tenant is configured in code
@@ -136,8 +140,28 @@ type Store interface {
 	// previous one. It returns ErrNotFound if the identity does not exist.
 	SetPassword(ctx context.Context, tenant, id, hash string) error
 	// ReplacePassword sets the password hash of an identity to hash if it
-	// is still old. It reports whether it did.
+	// is still old. It reports whether it did. An empty old matches an
+	// existing identity that has no password, so that a password is set
+	// only once.
 	ReplacePassword(ctx context.Context, tenant, id, old, hash string) (bool, error)
+	// Password returns the password hash of an identity, or ErrNotFound
+	// if the identity does not exist or has no password.
+	Password(ctx context.Context, tenant, id string) (string, error)
+	// RemovePassword deletes the password of an identity, if it has one.
+	// It returns ErrNotFound if the identity does not exist.
+	RemovePassword(ctx context.Context, tenant, id string) error
+	// ChangeEmail replaces the email of identity id with email, if it is
+	// still old, and marks it verified. In the same transaction, it
+	// deletes the identity's flow tokens, which were mailed to the old
+	// address. It returns ErrNotFound if the identity does not exist or
+	// its email is no longer old, and ErrExists if another identity of the
+	// tenant has email.
+	ChangeEmail(ctx context.Context, tenant, id, old, email string) error
+	// ListIdentities returns identities of the tenant whose email starts
+	// with prefix and sorts after after, in byte order of their emails,
+	// at most limit of them. A store may also return rows whose email
+	// starts with prefix in another case; the caller filters them.
+	ListIdentities(ctx context.Context, tenant, prefix, after string, limit int) ([]Identity, error)
 	// TOTP returns the enrolled key or ErrNotFound.
 	TOTP(ctx context.Context, tenant, id string) (TOTP, error)
 	// EnrollTOTP enrolls a sealed key and replaces the recovery codes in
@@ -147,8 +171,21 @@ type Store interface {
 	EnrollTOTP(ctx context.Context, tenant, id string, k TOTP, hashes []totp.RecoveryCodeHash) error
 	// AdvanceTOTP atomically accepts a strictly newer counter.
 	AdvanceTOTP(ctx context.Context, tenant, id string, counter uint64) error
-	// ReplaceRecovery replaces all unused recovery code hashes.
+	// ReplaceRecovery replaces all unused recovery code hashes. It returns
+	// ErrNotFound if the identity has no TOTP key, so that recovery codes
+	// never outlive the key they belong to.
 	ReplaceRecovery(ctx context.Context, tenant, id string, hashes []totp.RecoveryCodeHash) error
+	// RecoveryCodes returns how many unused recovery codes an identity
+	// has.
+	RecoveryCodes(ctx context.Context, tenant, id string) (int, error)
+	// RemoveTOTP deletes the TOTP key and the recovery codes of an
+	// identity in one transaction. It returns ErrNotFound if there is no
+	// key.
+	RemoveTOTP(ctx context.Context, tenant, id string) error
+	// RemoveFactors deletes the TOTP key, the recovery codes and the
+	// passkeys of an identity in one transaction. It returns ErrNotFound
+	// if the identity does not exist.
+	RemoveFactors(ctx context.Context, tenant, id string) error
 	// ConsumeRecovery atomically deletes one unused hash.
 	ConsumeRecovery(ctx context.Context, tenant, id string, hash totp.RecoveryCodeHash) error
 	// IdentityByEmail returns an identity whether or not it has a password.
@@ -184,6 +221,16 @@ type Store interface {
 	// returns webauthn.ErrSignCount. An unknown passkey, or one of another
 	// subject, is webauthn.ErrCredentialNotFound.
 	UpdatePasskey(ctx context.Context, tenant string, c webauthn.Credential) error
+	// RenamePasskey sets the name of a passkey of identity id. It returns
+	// ErrNotFound for an unknown passkey or one of another identity.
+	// UpdatePasskey keeps the name.
+	RenamePasskey(ctx context.Context, tenant, id string, credentialID []byte, name string) error
+	// RemovePasskey deletes a passkey of identity id. It returns
+	// ErrNotFound for an unknown passkey or one of another identity, and
+	// ErrLastSignIn, deleting nothing, if the identity would have no
+	// password, passkey or link left. Concurrent removals cannot together
+	// remove the last one.
+	RemovePasskey(ctx context.Context, tenant, id string, credentialID []byte) error
 	// IdentityByLink returns the identity linked to the account subject
 	// at issuer, or ErrNotFound.
 	IdentityByLink(ctx context.Context, tenant, issuer, subject string) (Identity, error)

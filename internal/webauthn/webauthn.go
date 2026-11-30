@@ -195,6 +195,10 @@ type Credential struct {
 	// AttestationFormat and AttestationType describe the attestation.
 	AttestationFormat string
 	AttestationType   AttestationType
+	// Name and CreatedAt are kept for the user, who names the credential
+	// to tell it from others. The relying party does not read them.
+	Name      string    `json:",omitempty"`
+	CreatedAt time.Time `json:",omitzero"`
 }
 
 // CredentialStore looks up and updates registered credentials.

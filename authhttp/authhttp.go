@@ -11,6 +11,19 @@
 //	GET  /social/{provider}/start          -> 303 to the provider
 //	GET  /social/{provider}/callback       -> 303 to return_to
 //
+// A signed-in user manages their account with these, among others:
+//
+//	POST /password/change  {"current_password", "new_password", "sign_out_others"} -> 204
+//	POST /email/change     {"email", "password"} -> 204
+//	GET  /factors                          -> 200 factors
+//	GET  /sessions                         -> 200 {"sessions"}
+//	GET  /grants                           -> 200 {"grants"}
+//	POST /account/delete                   -> 204
+//
+// Sensitive ones need a session that authenticated recently; others get
+// 403 with reauthentication_required, and POST /step-up makes the session
+// recent. docs/http.md lists every endpoint.
+//
 // A completed result is {"next": "done", "session": {"expires_at": ...}}.
 // A result needing MFA carries "pending" and "factors" instead. The
 // session token travels in a cookie by default; with the Header carrier
@@ -77,6 +90,11 @@ type Options struct {
 	// trusted origins. It is not used with the Header carrier, whose
 	// token a browser never sends on its own.
 	CrossOrigin *http.CrossOriginProtection
+	// ClientIP returns the address of the client of a request, which
+	// sessions record so that users can tell them apart. The default is
+	// the host of RemoteAddr. Behind a reverse proxy, return the address
+	// that your proxy reports; see Limiter.
+	ClientIP func(r *http.Request) string
 }
 
 // Handler serves the endpoints of authent and provides middleware for the
@@ -92,6 +110,7 @@ type Handler struct {
 	tenants TenantResolver
 
 	socialResponse SocialResponse
+	clientIP       func(*http.Request) string
 }
 
 // Limiter is a caller supplied rate limit policy. It should use a shared,
@@ -146,16 +165,17 @@ type Attempt struct {
 	// followed by the normalized address for sign-up, sign-in, and
 	// requests for reset and verification mails. For the other
 	// credential endpoints it is "session:", "pending:" or "token:"
-	// followed by the hex SHA-256 digest of the session token
-	// (/step-up, /passkey/step-up), the pending ID (/continue,
-	// /totp/confirm) or the mailed token (/password-reset/complete,
-	// /email-verification/complete). Secrets never appear in it.
+	// followed by the hex SHA-256 digest of the session token (/step-up,
+	// /passkey/step-up, /password/change, /email/change), the pending ID
+	// (/continue, /totp/confirm) or the mailed token
+	// (/password-reset/complete, /email-verification/complete,
+	// /email/change/confirm). Secrets never appear in it.
 	Account string
 }
 
 // New returns a Handler for a.
 func New(a *authent.Auth, o Options) *Handler {
-	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter, tenants: o.TenantResolver, socialResponse: o.SocialResponse}
+	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter, tenants: o.TenantResolver, socialResponse: o.SocialResponse, clientIP: o.ClientIP}
 	if h.tenants == nil {
 		h.tenants = Host(a)
 	}
@@ -195,6 +215,21 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("POST /social/{provider}/callback", h.socialCallbackPOST)
 	h.mux.HandleFunc("POST /sign-out", h.signOut)
 	h.mux.HandleFunc("GET /session", h.session)
+	h.mux.HandleFunc("POST /password/change", h.changePassword)
+	h.mux.HandleFunc("POST /password/add", h.addPassword)
+	h.mux.HandleFunc("POST /email/change", h.requestEmailChange)
+	h.mux.HandleFunc("POST /email/change/confirm", h.confirmEmailChange)
+	h.mux.HandleFunc("GET /factors", h.factors)
+	h.mux.HandleFunc("POST /passkey/rename", h.renamePasskey)
+	h.mux.HandleFunc("POST /passkey/remove", h.removePasskey)
+	h.mux.HandleFunc("POST /totp/remove", h.removeTOTP)
+	h.mux.HandleFunc("POST /recovery-codes/regenerate", h.regenerateRecoveryCodes)
+	h.mux.HandleFunc("POST /account/delete", h.deleteAccount)
+	h.mux.HandleFunc("GET /sessions", h.listSessions)
+	h.mux.HandleFunc("POST /sessions/revoke", h.revokeSession)
+	h.mux.HandleFunc("POST /sessions/revoke-others", h.revokeOtherSessions)
+	h.mux.HandleFunc("GET /grants", h.listGrants)
+	h.mux.HandleFunc("POST /grants/revoke", h.revokeGrant)
 	h.registerOpenID()
 	return h
 }
@@ -254,7 +289,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	h.mux.ServeHTTP(w, r)
+	h.mux.ServeHTTP(w, h.withClient(r))
 }
 
 // crossSitePOST are the endpoints that browsers reach with forms that
@@ -325,7 +360,11 @@ func (h *Handler) prepare(r *http.Request) (*http.Request, error) {
 	if err := h.checkOrigin(r); err != nil {
 		return r, err
 	}
-	return h.resolveTenant(r)
+	r, err := h.resolveTenant(r)
+	if err != nil {
+		return r, err
+	}
+	return h.withClient(r), nil
 }
 
 func (h *Handler) resolveTenant(r *http.Request) (*http.Request, error) {
