@@ -22,6 +22,8 @@ const (
 	MailMagicLink MailKind = "magic_link"
 	// MailAccountUnlock carries the token for a password lockout.
 	MailAccountUnlock MailKind = "account_unlock"
+	// MailMFAEnrollment carries the proof for first-factor enrollment.
+	MailMFAEnrollment MailKind = "mfa_enrollment"
 	MailPasswordReset MailKind = "reset"
 	MailVerifyEmail   MailKind = "verify"
 	// MailAccountExists answers a sign-up with an address that already
@@ -113,7 +115,11 @@ func (t *Tenant) sendFlowToken(ctx context.Context, id core.Identity, kind strin
 		return err
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
-	expires := t.a.now().Add(flowTokenTTL)
+	ttl := t.policy.EmailVerificationTTL
+	if kind == "reset" {
+		ttl = t.policy.PasswordResetTTL
+	}
+	expires := t.a.now().Add(ttl)
 	var err error
 	if passwordHash != "" {
 		err = t.a.core.IssueSignUpToken(ctx, t.id, id.ID, pendingHash(token), passwordHash, expires)
@@ -146,7 +152,7 @@ func (t *Tenant) requestPasswordReset(ctx context.Context, email string) (string
 	if err := t.usable(); err != nil {
 		return "", err
 	}
-	if t.a.mailer == nil || t.a.hasher == nil {
+	if t.a.mailer == nil || !t.policy.passwordEnabled {
 		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	norm, err := NormalizeEmail(email)
@@ -205,7 +211,8 @@ func (t *Tenant) requestEmailVerification(ctx context.Context, email string) (st
 // ResetPassword consumes a reset token, sets a new hash, revokes old
 // sessions, and signs the user in. The other reset tokens of the user stop
 // working, and the email counts as verified, since the token was mailed
-// to it. A user with a second factor gets StepSecondFactor. A disabled
+// to it. A user with a second factor gets StepSecondFactor, and a
+// tenant that requires MFA can return StepEnrollFactor. A disabled
 // user's tokens fail with CodeInvalidFlowToken and change nothing.
 func (t *Tenant) ResetPassword(ctx context.Context, token, newPassword string) (*Result, error) {
 	o := t.observe(OpResetPassword)
@@ -218,13 +225,13 @@ func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (
 		return nil, "", err
 	}
 	a := t.a
-	if a.mailer == nil || a.hasher == nil {
+	if a.mailer == nil || !t.policy.passwordEnabled {
 		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	if len(token) != 43 {
 		return nil, "", reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
-	if len(newPassword) > a.maxBytes {
+	if len(newPassword) > t.policy.newPasswordBytes {
 		// Sign-in rejects longer input, whatever its normal form.
 		return nil, "", reject(ErrInvalidInput, CodePasswordTooLong)
 	}
@@ -234,7 +241,7 @@ func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (
 	if err := t.flowTokenUsable(ctx, tokenHash, "reset"); err != nil {
 		return nil, "", err
 	}
-	hash, err := a.policy.Hash(ctx, a.hasher, newPassword)
+	hash, err := t.policy.password.Hash(ctx, a.hasher, newPassword)
 	if err != nil {
 		return nil, "", policyError(err)
 	}

@@ -21,7 +21,7 @@ const rememberedDeviceTTL = 30 * 24 * time.Hour
 // second-factor authentication. It expires within 30 days and is
 // revoked with the originating session or by revoking all sessions.
 func (t *Tenant) RememberDevice(ctx context.Context, sessionToken string) (token string, expiresAt time.Time, err error) {
-	if !t.settings.RememberDevice || len(t.a.deviceKey) == 0 {
+	if !t.settings.RememberDevice || len(t.a.deviceKey) == 0 || t.policy.requireMFA {
 		return "", time.Time{}, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	_, s, err := t.recentSessionState(ctx, sessionToken)

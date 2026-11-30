@@ -632,24 +632,34 @@ func (m *Manager) Revoke(ctx context.Context, subject, handle string) error {
 // session that began a flow has not been revoked since. It does not extend
 // the session's idle timeout.
 func (m *Manager) Active(ctx context.Context, subject, handle string) (bool, error) {
+	s, err := m.ByHandle(ctx, subject, handle)
+	return s != nil, err
+}
+
+// ByHandle returns the unexpired session for a subject and an internal
+// handle, or nil if it has ended. It does not touch the idle timeout.
+func (m *Manager) ByHandle(ctx context.Context, subject, handle string) (*Session, error) {
 	if _, ok := decodeToken(handle); !ok {
-		return false, nil
+		return nil, nil
 	}
 	r, err := m.store.Load(ctx, handle)
 	if errors.Is(err, ErrNotFound) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("session: loading: %w", err)
+		return nil, fmt.Errorf("session: loading: %w", err)
 	}
 	if r.Subject != subject {
-		return false, nil
+		return nil, nil
 	}
 	s, err := decode(handle, r)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return m.now().Before(m.expiresAt(s)), nil
+	if !m.now().Before(m.expiresAt(s)) {
+		return nil, nil
+	}
+	return s, nil
 }
 
 // RevokeAll ends every session of subject ("log out everywhere"), for

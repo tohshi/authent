@@ -48,7 +48,7 @@
 |---|---|
 | Server-side sessions | Stores use the SHA-256 hash of a 256-bit token. Idle and absolute timeouts are configured per tenant. |
 | Authentication context | Sessions carry `auth_time`, RFC 8176 `amr` values, and an `acr` for single-factor or multifactor authentication. |
-| Session validation | Every use checks the session's tenant and whether the user still exists and is enabled. |
+| Session validation | Every use checks the tenant policy and whether the user still exists and is enabled. |
 | Session management | `Users.ListSessions` lists unexpired sessions. `RevokeSession` ends one by ID, and `RevokeSessions` ends all of the user's sessions in that tenant. Users list and end their own sessions with `Tenant.Sessions`, `RevokeSession` and `RevokeOtherSessions`. |
 | Remembered devices | An optional signed, tenant-bound cookie lets a browser skip the second factor on later password sign-ins for up to 30 days. It shares session revocation and records single-factor assurance. |
 | Devices | Sessions record the client IP and user agent of `authent.WithClientInfo` and when they were last used, written at most once a minute with the idle timeout. |
@@ -95,6 +95,7 @@ Applications using a different transport can call `*authent.Tenant` directly.
 |---|---|
 | Isolation | Users, sessions, client registrations, signing keys, and relationships are scoped to a tenant. Core and ephemeral store tests exercise isolation. |
 | Tenant settings | Tenant identity, domain, issuer, origins, and session policy are stored in the database. Configure the default tenant in code. |
+| Tenant authentication policy | `TenantSettings.Policy` controls enrollment, verified email, password rules, allowed methods, mandatory MFA, managed passkey attestation, reauthentication, OAuth lifetimes, and organizations. |
 | Tenant management | `Auth.CreateTenant`, `Tenant.Settings`, and `Tenant.UpdateSettings` manage tenants. Disabling a tenant blocks its authentication flows and sessions. |
 | Passkeys and TOTP | Passkeys use the tenant's relying party and allowed origins. TOTP uses the tenant name as the issuer. |
 | Secret storage | `Config.Secrets` supports AES-256-GCM with key IDs and rotation. Encrypted data is bound to its tenant and purpose, and to the user or provider where applicable. |

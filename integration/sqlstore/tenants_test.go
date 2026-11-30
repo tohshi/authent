@@ -132,3 +132,46 @@ func (e *env) wantNoSecret(t *testing.T, table string, secret []byte) {
 		t.Fatalf("%s: %d rows, %v", table, n, err)
 	}
 }
+
+func TestTenantPolicyRoundTrip(t *testing.T) {
+	forEach(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b)
+		config := authent.Config{Store: e.store(t, sqlstore.Config{}), Password: &authent.PasswordPolicy{}}
+		a, err := authent.New(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := a.CreateTenant(ctx, "policy", authent.TenantSettings{
+			Domain: "policy.example.com",
+			Policy: &authent.TenantPolicy{PasswordSignUp: new(false), PasswordMinLength: 20, PasswordMaxLength: 32},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := stored.Settings()
+		settings.Policy.AccessTokenTTL = 90 * time.Second
+		if _, err := stored.UpdateSettings(ctx, settings); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := authent.New(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := reopened.TenantByDomain(ctx, stored.Settings().Domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := loaded.Settings().Policy
+		if got == nil || got.PasswordSignUp == nil || *got.PasswordSignUp || got.PasswordMinLength != 20 ||
+			got.PasswordMaxLength != 32 || got.AccessTokenTTL != 90*time.Second || got.RefreshEnabled != nil {
+			t.Fatalf("reopened policy = %+v", got)
+		}
+		in := authent.SignUp{Email: "alice@example.com", Password: "short passphrase"}
+		if _, err := loaded.Users().CreatePassword(ctx, in); authent.CodeOf(err) != authent.CodePasswordTooShort {
+			t.Fatalf("provision under stricter policy = %v", err)
+		}
+		if _, err := reopened.Default().Users().CreatePassword(ctx, in); err != nil {
+			t.Fatalf("provision under inherited policy: %v", err)
+		}
+	})
+}

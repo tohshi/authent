@@ -264,7 +264,7 @@ func (t *Tenant) verifyClientAssertion(ctx context.Context, c registeredClient, 
 		return false, err
 	}
 	claims, err := v.Verify(ctx, assertion)
-	if err != nil || claims.Subject != c.ID || !visibleOAuth(claims.ID, 256) || claims.ExpiresAt.After(t.a.now().Add(oauthTokenTTL)) || len(claims.Audience) != 1 {
+	if err != nil || claims.Subject != c.ID || !visibleOAuth(claims.ID, 256) || claims.ExpiresAt.After(t.a.now().Add(clientAssertionTTL)) || len(claims.Audience) != 1 {
 		return false, nil
 	}
 	if t.a.pending == nil {

@@ -194,7 +194,7 @@ func (o *Organizations) resendInvitation(ctx context.Context, org, id string) (*
 	if err != nil {
 		return nil, err
 	}
-	c.TokenHash, c.ExpiresAt = pendingHash(token), a.now().Add(a.orgs.invitationTTL())
+	c.TokenHash, c.ExpiresAt = pendingHash(token), a.now().Add(o.t.policy.orgs.invitationTTL())
 	switch err := a.core.RenewInvitation(ctx, o.t.id, c.ID, c.TokenHash, c.ExpiresAt); {
 	case errors.Is(err, core.ErrNotFound):
 		return nil, reject(ErrNotFound, CodeInvitationNotFound)

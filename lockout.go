@@ -23,7 +23,7 @@ func (t *Tenant) lockKey(email string) string {
 // failed credentials, including attempts against nonexistent addresses.
 func (t *Tenant) passwordAttempt(ctx context.Context, c Password) (string, Code, error) {
 	email, err := NormalizeEmail(c.Email)
-	if err != nil || t.a.hasher == nil {
+	if err != nil || !t.policy.passwordEnabled {
 		return t.authenticatePassword(ctx, c)
 	}
 	key := t.lockKey(email)
@@ -62,7 +62,7 @@ func (t *Tenant) requestAccountUnlock(ctx context.Context, email string) (string
 	if err := t.usable(); err != nil {
 		return "", err
 	}
-	if t.a.mailer == nil || t.a.hasher == nil || t.a.pending == nil {
+	if t.a.mailer == nil || !t.policy.passwordEnabled || t.a.pending == nil {
 		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	email, err := NormalizeEmail(email)
@@ -105,7 +105,7 @@ func (t *Tenant) unlockAccount(ctx context.Context, token string) error {
 	if err := t.usable(); err != nil {
 		return err
 	}
-	if t.a.mailer == nil || t.a.hasher == nil || t.a.pending == nil {
+	if t.a.mailer == nil || !t.policy.passwordEnabled || t.a.pending == nil {
 		return reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	invalid := reject(ErrUnauthenticated, CodeInvalidFlowToken)

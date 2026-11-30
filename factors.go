@@ -250,7 +250,7 @@ func (t *Tenant) regenerateRecoveryCodes(ctx context.Context, token string) ([]s
 	if err := t.usable(); err != nil {
 		return nil, "", err
 	}
-	if t.a.totp == nil {
+	if !t.policy.totpEnabled {
 		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	s, err := t.recentSession(ctx, token)

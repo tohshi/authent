@@ -56,7 +56,7 @@ acme, err := a.CreateTenant(ctx, "acme", authent.TenantSettings{
   origins has no passkeys.
 - `Name` is shown by passkey and authenticator apps; without it, they
   show the RP ID and `authent`.
-- `Issuer` is reserved for the OpenID Provider of a later version.
+- `Issuer` identifies the tenant as an [OpenID Provider](openid-provider.md).
 - `Session` sets the session timeouts of the tenant.
 - `Providers` are its social login providers; see
   [social login](social-login.md). Their client secrets are stored
@@ -99,6 +99,111 @@ The settings of the default tenant are in code: `UpdateSettings` fails for
 it with `default_tenant`.
 
 Changing `RPID` makes the passkeys registered under the old one unusable.
+
+## Account and authentication policy
+
+Set `TenantSettings.Policy` to choose rules for a tenant. Nil booleans
+and zero durations inherit the operator configuration or the built-in
+defaults. A pointer to `false` explicitly turns a setting off. Policies
+live in tenant settings and work with existing stores.
+
+```go
+acme, err := a.CreateTenant(ctx, "acme", authent.TenantSettings{
+	Domain: "acme.example.com",
+	Policy: &authent.TenantPolicy{
+		PasswordSignUp:       new(false),
+		SocialSignUp:         new(false),
+		RequireVerifiedEmail: new(true),
+		RequireMFA:           new(true),
+		PasswordMinLength:    20,
+		ReauthenticationWindow: 5 * time.Minute,
+	},
+})
+```
+
+This configuration needs an enabled passkey or TOTP method. Password
+accounts can be created by the application using `Users.Provision`.
+Set `EmailVerified` only after independently establishing that the user
+owns the address. This lets a provisioned user accept an organization
+invitation even when public enrollment is closed.
+
+- `PasswordSignUp` and `SocialSignUp` control public password
+  registration and creation of new accounts through social or
+  organization providers. Existing links and trusted verified-email
+  auto-linking to an already verified account remain available. Public
+  email and passkey sign-up are controlled by `TenantSettings.Passwordless`.
+- `RequireVerifiedEmail` inherits the presence of a mailer. A tenant
+  without a mailer can rely on a provider that vouches for email,
+  existing verified credentials, or trusted provisioning where a
+  supported method is available. Email sign-in and verified-email
+  auto-linking require verified addresses independently of this setting.
+  To transition existing unverified accounts, enable mail verification
+  before enforcing the requirement.
+- `PasswordEnabled`, `PasskeyEnabled`, and `TOTPEnabled` select methods
+  the operator enabled. Disabling TOTP also disables its recovery codes.
+  Password sign-up, add, change, reset, and trusted password provisioning
+  enforce the effective new-password rules. The operator's explicit
+  minimum is a floor and its maximum is a ceiling. Tenant blocklist
+  entries are added to the operator's entries. `RequireBreachCheck`
+  uses `Config.PasswordBreachChecker` if the operator has not already
+  required a checker in `Config.Password.Breaches`.
+- `RequireMFA` accepts a user-verified passkey or a primary sign-in
+  followed by TOTP or a single-use recovery code. Remembered devices
+  cannot satisfy it. See [mandatory MFA](mfa.md#mandatory-mfa) for enrollment
+  and recovery.
+- `PasskeyAttestation` selects a profile from `Config.Passkey.Attestation`.
+  A profile requires direct attestation trusted by its certificate roots
+  or FIDO metadata. Names use the same character and length rules as
+  tenant IDs. Existing passkeys can still sign in. A registration must
+  satisfy the profile selected when it completes.
+- `OrganizationsEnabled` lets a tenant opt out of the organization
+  capability. Data and relationship tuples stay in the store. Access
+  through organization relationships, organization API keys, SSO, SCIM,
+  and organization operations is disabled until the feature is enabled
+  again. Roles come from the operator's ReBAC schema.
+
+### Flow and token lifetimes
+
+Durations below use whole seconds, except for `InvitationTTL`, which
+accepts any positive duration up to 30 days. A zero value inherits the
+default. `StepUpAttempts` can lower the five-attempt cap to as few as
+one attempt per session.
+
+| Field | Default | Maximum |
+| --- | --- | --- |
+| `ReauthenticationWindow` | 10 minutes | 10 minutes |
+| `PasswordResetTTL`, `EmailVerificationTTL`, `EmailChangeTTL` | 30 minutes each | 1 hour |
+| `MFATTL`, `PasskeyTTL` | 5 minutes each | 10 minutes |
+| `SocialTTL` | 10 minutes | 10 minutes |
+| `AccessTokenTTL`, `IDTokenTTL` | 5 minutes each | 1 hour |
+| `RefreshGrantTTL` | 30 days | 30 days |
+| `InvitationTTL` | `Config.Organizations.InvitationTTL`, normally 7 days | 30 days |
+
+MFA covers second-factor prompts, enrollment proofs, and TOTP enrollment. Passkey
+challenges, browser options, and pending records share the passkey
+lifetime. OpenID interactions and authorization codes retain independent
+bounds. Invitation resends issue a replacement token with the current
+invitation lifetime. `RefreshEnabled` controls whether the tenant issues
+and rotates refresh tokens. Rotating a refresh token preserves the
+original grant expiry. Access tokens cannot outlive their grants.
+
+### Applying changes
+
+Current method and assurance requirements apply when authent accepts a
+session, completes an authentication flow, or uses a user OAuth grant.
+Recent authentication and step-up attempt limits use the current
+policy. Use session or grant revocation when an old credential must
+stay invalid after a policy is relaxed. Relying parties verify already
+issued JWTs according to the claims they were issued with.
+
+Issued flow and invitation tokens keep their original expiry. A
+password sign-up link can activate the hash prepared when the link was
+issued, even after sign-up closes or the password rules change. A
+password reset validates the replacement against the current rules.
+Existing passwords stay usable at sign-in and reauthentication within
+the operator's separate verification byte limit. New OAuth tokens use
+the current lifetimes, and ID tokens remain usable as logout hints
+through their expiry and the logout window.
 
 ## Isolation
 

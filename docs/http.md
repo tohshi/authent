@@ -53,10 +53,11 @@ failure.
 | `POST /account-unlock/complete` | `{"token"}` | 204, clears the lock window |
 | `POST /step-up` | `{"email", "password"}` with current session | 200, rotated session; old token expires |
 | `POST /continue` | `{"pending", "totp"}`, `{"pending", "recovery_code"}`, or `{"pending", "passkey_pending", "passkey_response"}` | 200, new session after second factor, with `return_to` when the social flow had a return URL |
+| `POST /mfa/enrollment/begin` | `{"token", "factor"}` from the MFA enrollment mail, with `totp` or `passkey` | 200, enrollment options without a session |
 | `POST /totp/begin` | Recently authenticated session | 200, pending enrollment ID, otpauth URI, secret; 403 `reauthentication_required` otherwise |
 | `POST /totp/confirm` | `{"pending", "code"}` | 200, ten recovery codes shown once; existing sessions revoked |
 | `POST /password-reset/request` | `{"email"}` | 204 for both known and unknown addresses |
-| `POST /password-reset/complete` | `{"token", "password"}` | 200, new session, or `second_factor`; email counts as verified |
+| `POST /password-reset/complete` | `{"token", "password"}` | 200, new session, `second_factor`, or `enroll_factor`; email counts as verified |
 | `POST /email-verification/request` | `{"email"}` | 204 for known and unknown addresses |
 | `POST /email-verification/complete` | `{"token"}` | 204 |
 | `POST /passkey/options` | `{}` for discoverable, `{"pending"}` for MFA, or `{"step_up":true}` with session | 200, WebAuthn request options and challenge ID |
@@ -87,8 +88,8 @@ browser's pending cookie.
 A signed-in user manages their account with these endpoints (see
 [account self-service](account.md)). They need the session of the
 request; those marked *recent* answer 403 `reauthentication_required`
-unless it authenticated within the last 10 minutes, and `POST /step-up`
-makes it recent.
+unless it meets the tenant's recent authentication policy. The default
+window is 10 minutes. `POST /step-up` refreshes the factor it verifies.
 
 | Request | Body | Response |
 |---|---|---|

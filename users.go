@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/tohshi/authent/internal/core"
 )
@@ -29,11 +30,69 @@ func (u *Users) CreatePassword(ctx context.Context, in SignUp) (string, error) {
 	if err := t.usable(); err != nil {
 		return "", o.done(ctx, "", err)
 	}
-	id, err := t.createPasswordUser(ctx, in)
+	id, err := t.provisionUser(ctx, ProvisionUser{Email: in.Email, Password: in.Password}, true)
 	if errors.Is(err, core.ErrExists) {
 		err = reject(ErrConflict, CodeAccountExists)
 	}
 	return id.ID, o.done(ctx, id.ID, err)
+}
+
+// ProvisionUser describes an account for trusted provisioning. Set
+// EmailVerified only after establishing ownership independently. A blank
+// Password creates an account that can use another sign-in method.
+type ProvisionUser struct {
+	Email         string
+	EmailVerified bool
+	Password      string
+}
+
+// Provision creates an account regardless of public enrollment settings.
+// It runs the user creation hooks without sending mail or issuing a session.
+func (u *Users) Provision(ctx context.Context, in ProvisionUser) (string, error) {
+	t := u.t
+	o := t.observe(OpProvisionUser)
+	if err := t.usable(); err != nil {
+		return "", o.done(ctx, "", err)
+	}
+	id, err := t.provisionUser(ctx, in, false)
+	if errors.Is(err, core.ErrExists) {
+		err = reject(ErrConflict, CodeAccountExists)
+	}
+	return id.ID, o.done(ctx, id.ID, err)
+}
+
+// CreateMFAEnrollmentToken creates the same single-use proof as
+// MailMFAEnrollment for an enabled user with a verified address that
+// has yet to enroll. Only trusted application code should call it.
+// Deliver the proof privately to the verified user, without logging it.
+func (u *Users) CreateMFAEnrollmentToken(ctx context.Context, id string) (string, time.Time, error) {
+	t := u.t
+	o := t.observe(OpCreateMFAEnrollmentToken)
+	if err := t.usable(); err != nil {
+		return "", time.Time{}, o.done(ctx, "", err)
+	}
+	if !t.policy.requireMFA {
+		return "", time.Time{}, o.done(ctx, "", reject(ErrInvalidInput, CodeMethodDisabled))
+	}
+	user, err := t.a.core.Identity(ctx, t.id, id)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return "", time.Time{}, o.done(ctx, "", reject(ErrNotFound, CodeUserNotFound))
+	case err != nil:
+		return "", time.Time{}, o.done(ctx, "", fmt.Errorf("authent: loading user: %w", err))
+	}
+	if user.Disabled || !user.EmailVerified {
+		return "", time.Time{}, o.done(ctx, "", reject(ErrForbidden, CodeMFARequired))
+	}
+	enrolled, err := t.hasSecondFactor(ctx, id)
+	if err != nil {
+		return "", time.Time{}, o.done(ctx, "", err)
+	}
+	if enrolled {
+		return "", time.Time{}, o.done(ctx, "", reject(ErrConflict, CodeFactorAlreadyEnrolled))
+	}
+	token, expires, err := t.newEnrollmentProof(ctx, user)
+	return token, expires, o.done(ctx, id, err)
 }
 
 // SetDisabled suspends or enables a user. Suspension blocks sign-in and

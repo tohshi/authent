@@ -105,10 +105,10 @@ func (t *Tenant) Organizations() *Organizations { return &Organizations{t} }
 
 // enabled returns the organization policy, or an error without one.
 func (o *Organizations) enabled() (*OrganizationPolicy, error) {
-	if o.t.a.orgs == nil {
+	if o.t.policy.orgs == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	return o.t.a.orgs, nil
+	return o.t.policy.orgs, nil
 }
 
 // checkOrganizationName rejects names that are empty, longer than 200

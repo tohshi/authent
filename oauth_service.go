@@ -75,7 +75,7 @@ func (t *Tenant) exchangeToken(ctx context.Context, c registeredClient, in OAuth
 	if !holder {
 		return nil, bad
 	}
-	if _, err := t.activeGrantUser(ctx, row.Subject); err != nil {
+	if _, err := t.activeGrantUser(ctx, row.Subject, &g.Session); err != nil {
 		if CodeOf(err) == CodeInvalidGrant {
 			return nil, bad
 		}
@@ -120,11 +120,12 @@ func (t *Tenant) issueServiceGrant(ctx context.Context, c registeredClient, g oa
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.signOAuthTokens(ctx, c, id, g, nil, false, jkt)
+	expires := g.CreatedAt.Add(t.policy.AccessTokenTTL)
+	out, err := t.signOAuthTokens(ctx, c, id, g, nil, false, jkt, g.CreatedAt, expires)
 	if err != nil {
 		return nil, err
 	}
-	row := core.OAuthRecord{Kind: "grant", Key: id, Subject: g.Session.Subject, ExpiresAt: t.a.now().Add(oauthTokenTTL)}
+	row := core.OAuthRecord{Kind: "grant", Key: id, Subject: g.Session.Subject, ExpiresAt: expires}
 	if err := oauthWrite(ctx, t, row, g); err != nil {
 		return nil, invalidGrantWrite(err)
 	}
@@ -267,7 +268,7 @@ func (t *Tenant) authenticateAccessToken(ctx context.Context, raw, audience stri
 	}
 	subject := rebac.Obj(ClientType, g.Request.ClientID)
 	if !g.Client {
-		if _, err := t.activeGrantUser(ctx, row.Subject); err != nil {
+		if _, err := t.activeGrantUser(ctx, row.Subject, &g.Session); err != nil {
 			if CodeOf(err) == CodeInvalidGrant {
 				return nil, invalid
 			}
@@ -337,11 +338,14 @@ func (t *Tenant) checkAccessToken(ctx context.Context, tok *AccessToken, permiss
 			return false, invalid
 		case err != nil:
 			return false, fmt.Errorf("authent: loading user for permission check: %w", err)
-		case u.Disabled || u.ID != tok.Subject.ID:
+		case u.Disabled || u.ID != tok.Subject.ID || t.requireVerifiedSession() && !u.EmailVerified:
 			return false, invalid
 		}
-		if t.a.orgs != nil {
-			s := tok.session
+		s := tok.session
+		if !t.applySessionPolicy(&s) {
+			return false, invalid
+		}
+		if t.policy.orgs != nil {
 			return t.checkWithPolicies(ctx, &s, u.ID, permission, object, opts)
 		}
 		return e.Check(ctx, object, permission, rebac.Sub(core.UserType, u.ID), opts...)

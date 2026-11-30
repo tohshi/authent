@@ -18,7 +18,19 @@ import (
 	"github.com/tohshi/authent/internal/jwt"
 )
 
-const oauthTokenTTL = 5 * time.Minute
+const (
+	oauthTokenTTL      = 5 * time.Minute
+	oauthCodeTTL       = 5 * time.Minute
+	clientAssertionTTL = 5 * time.Minute
+)
+
+func (t *Tenant) logoutHintLeeway() time.Duration {
+	return min(t.absolute, time.Duration(1<<63-1)-time.Minute) + time.Minute
+}
+
+func (t *Tenant) retiredKeyDeadline(retired time.Time) time.Time {
+	return retired.Add(t.logoutHintLeeway()).Add(maxOAuthTokenTTL)
+}
 
 // OAuthKeys manages the tenant's OpenID signing keys.
 type OAuthKeys struct{ t *Tenant }
@@ -34,8 +46,9 @@ type SigningKey struct {
 
 type storedSigningKey struct {
 	SigningKey
-	Public  json.RawMessage
-	Private []byte
+	Public    json.RawMessage
+	Private   []byte
+	KeepUntil time.Time `json:",omitzero"`
 }
 
 func (k *OAuthKeys) read(ctx context.Context) ([]storedSigningKey, core.OAuthRecord, error) {
@@ -115,7 +128,7 @@ func (k *OAuthKeys) Stage(ctx context.Context, algorithm string) (SigningKey, er
 		return SigningKey{}, err
 	}
 	info := SigningKey{ID: id, Algorithm: algorithm, State: "next"}
-	return info, keyChange(oauthWrite(ctx, t, r, append(keys, storedSigningKey{info, public, private})))
+	return info, keyChange(oauthWrite(ctx, t, r, append(keys, storedSigningKey{SigningKey: info, Public: public, Private: private})))
 }
 
 // Activate promotes the staged key and retires the previously active key
@@ -134,6 +147,7 @@ func (k *OAuthKeys) Activate(ctx context.Context, id string) error {
 			keys[j].State = "retired"
 			keys[j].RetiredAt = k.t.a.now()
 			keys[j].Private = nil
+			keys[j].KeepUntil = k.t.retiredKeyDeadline(keys[j].RetiredAt)
 		}
 	}
 	keys[i].State = "active"
@@ -151,7 +165,7 @@ func (k *OAuthKeys) Remove(ctx context.Context, id string) error {
 		return reject(ErrNotFound, CodeOAuthKeyNotFound)
 	}
 	key := keys[i]
-	if key.State == "active" || key.State == "retired" && k.t.a.now().Before(key.RetiredAt.Add(k.t.absolute+time.Minute)) {
+	if key.State == "active" || key.State == "retired" && (k.t.a.now().Before(key.KeepUntil) || k.t.a.now().Before(k.t.retiredKeyDeadline(key.RetiredAt))) {
 		return reject(ErrConflict, CodeOAuthChanged)
 	}
 	return keyChange(oauthWrite(ctx, k.t, r, slices.Delete(keys, i, i+1)))

@@ -76,6 +76,8 @@ type TenantSettings struct {
 	RememberDevice bool
 	// Session sets how long sessions last.
 	Session SessionPolicy
+	// Policy holds optional tenant-level overrides.
+	Policy *TenantPolicy
 	// Providers are the social login providers of the tenant. Their
 	// client secrets are stored encrypted with Config.Secrets, which is
 	// required to store a provider with a secret.
@@ -111,6 +113,7 @@ type Tenant struct {
 	a             *Auth
 	id            string
 	settings      TenantSettings
+	policy        tenantPolicy
 	sessions      *session.Manager
 	absolute      time.Duration
 	rp            *webauthn.RelyingParty
@@ -127,6 +130,7 @@ func (t *Tenant) ID() string { return t.id }
 func (t *Tenant) Settings() TenantSettings {
 	s := t.settings
 	s.Origins = slices.Clone(s.Origins)
+	s.Policy = s.Policy.clone()
 	s.OAuthResources, _ = normalizeResources(s.OAuthResources)
 	s.ClientRegistration, _ = normalizeRegistration(s.ClientRegistration)
 	s.Providers = slices.Clone(s.Providers)
@@ -182,7 +186,11 @@ func (a *Auth) loadTenant(c core.Tenant, err error) (*Tenant, error) {
 	if err != nil {
 		return nil, fmt.Errorf("authent: settings of tenant %q: %w", c.ID, err)
 	}
-	return a.newTenant(c.ID, s)
+	t, err := a.newTenant(c.ID, s)
+	if err != nil {
+		return nil, fmt.Errorf("authent: settings of tenant %q: %w", c.ID, err)
+	}
+	return t, nil
 }
 
 // CreateTenant stores a new tenant and returns it.
@@ -216,7 +224,8 @@ func (a *Auth) CreateTenant(ctx context.Context, id string, s TenantSettings) (*
 // CodeInvalidTenantSettings. The settings of the default tenant are
 // Config.Tenant, so for it UpdateSettings fails with CodeDefaultTenant.
 //
-// Sessions of the tenant stay valid. To end them, disable the tenant.
+// Session use is subject to the updated policy. Use Users.RevokeSessions
+// to permanently end a user's sessions.
 func (t *Tenant) UpdateSettings(ctx context.Context, s TenantSettings) (*Tenant, error) {
 	a := t.a
 	if t.id == DefaultTenantID {
@@ -279,6 +288,10 @@ func (t *Tenant) usable() error {
 
 // newTenant returns the handle of a tenant with normalized settings s.
 func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
+	policy, err := a.resolvePolicy(s)
+	if err != nil {
+		return nil, err
+	}
 	if s.Passwordless && (a.mailer == nil || a.pending == nil) {
 		return nil, errors.New("authent: passwordless requires a Mailer and PendingStore")
 	}
@@ -305,9 +318,9 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 	if err != nil {
 		return nil, fmt.Errorf("authent: %w", err)
 	}
-	t := &Tenant{a: a, id: id, settings: s, sessions: m, absolute: absolute}
+	t := &Tenant{a: a, id: id, settings: s, policy: policy, sessions: m, absolute: absolute}
 	if a.schema != nil {
-		t.relationships, err = newRelationships(a, id)
+		t.relationships, err = t.newRelationships()
 		if err != nil {
 			return nil, err
 		}
@@ -316,8 +329,8 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 	if t.totpIssuer == "" {
 		t.totpIssuer = "authent"
 	}
-	if a.passkey != nil && len(s.Origins) > 0 {
-		t.rp, err = newRelyingParty(s, passkeyAdapter{t}, a.now)
+	if policy.passkeyEnabled {
+		t.rp, err = newRelyingParty(s, passkeyAdapter{t}, a.now, policy.PasskeyTTL, a.attestation[policy.PasskeyAttestation])
 		if err != nil {
 			return nil, err
 		}
@@ -325,12 +338,18 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 	return t, nil
 }
 
-func newRelyingParty(s TenantSettings, store webauthn.CredentialStore, now func() time.Time) (*webauthn.RelyingParty, error) {
-	rp, err := webauthn.New(webauthn.Config{
+func newRelyingParty(s TenantSettings, store webauthn.CredentialStore, now func() time.Time, timeout time.Duration, profile PasskeyAttestation) (*webauthn.RelyingParty, error) {
+	c := webauthn.Config{
 		RPID: s.RPID, RPName: s.Name, Origins: s.Origins,
 		UserVerification: webauthn.UserVerificationRequired,
 		ResidentKey:      webauthn.ResidentKeyRequired,
-	}, store, webauthn.WithClock(now))
+		Timeout:          timeout,
+	}
+	if profile.Roots != nil || profile.Metadata != nil {
+		c.Attestation = webauthn.ConveyanceDirect
+		c.AttestationRoots, c.Metadata = profile.Roots, profile.Metadata
+	}
+	rp, err := webauthn.New(c, store, webauthn.WithClock(now))
 	if err != nil {
 		return nil, fmt.Errorf("authent: passkey: %w", err)
 	}
@@ -353,6 +372,7 @@ func validTenantID(id string) bool {
 
 // normalizeSettings checks s and returns it in normal form.
 func normalizeSettings(s TenantSettings) (TenantSettings, error) {
+	s.Policy = s.Policy.clone()
 	if len(s.Name) > 200 || !utf8.ValidString(s.Name) || strings.ContainsFunc(s.Name, isControl) {
 		return s, errors.New("invalid name")
 	}
@@ -399,7 +419,7 @@ func normalizeSettings(s TenantSettings) (TenantSettings, error) {
 		}
 	}
 	// The relying party checks the origins against the RP ID.
-	if _, err := newRelyingParty(s, nopCredentials{}, time.Now); err != nil {
+	if _, err := newRelyingParty(s, nopCredentials{}, time.Now, 0, PasskeyAttestation{}); err != nil {
 		return s, err
 	}
 	return s, nil
@@ -464,6 +484,7 @@ func isLoopback(host string) bool {
 // storedSettings are the settings kept in core.Tenant.Settings. The ID,
 // domain and state have columns of their own.
 type storedSettings struct {
+	Policy                  *TenantPolicy             `json:"policy,omitempty"`
 	Passwordless            bool                      `json:"passwordless,omitempty"`
 	RequireChallenge        bool                      `json:"require_challenge,omitempty"`
 	RememberDevice          bool                      `json:"remember_device,omitempty"`
@@ -508,7 +529,7 @@ func clientSecretAAD(tenant string, p storedProvider) []byte {
 
 func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
 	st := storedSettings{
-		Passwordless: s.Passwordless, RequireChallenge: s.RequireChallenge, RememberDevice: s.RememberDevice,
+		Policy: s.Policy, Passwordless: s.Passwordless, RequireChallenge: s.RequireChallenge, RememberDevice: s.RememberDevice,
 		Name: s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, DeviceURL: s.DeviceURL, Origins: s.Origins, RPID: s.RPID,
 		ClientMetadataDocuments: s.ClientMetadataDocuments, OAuthResources: s.OAuthResources, ClientRegistration: s.ClientRegistration,
 		IdleTimeout: s.Session.IdleTimeout, AbsoluteTimeout: s.Session.AbsoluteTimeout,
@@ -542,7 +563,7 @@ func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 		return TenantSettings{}, err
 	}
 	s := TenantSettings{
-		Passwordless: st.Passwordless, RequireChallenge: st.RequireChallenge, RememberDevice: st.RememberDevice,
+		Policy: st.Policy, Passwordless: st.Passwordless, RequireChallenge: st.RequireChallenge, RememberDevice: st.RememberDevice,
 		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, DeviceURL: st.DeviceURL, Origins: st.Origins, RPID: st.RPID,
 		ClientMetadataDocuments: st.ClientMetadataDocuments, OAuthResources: st.OAuthResources, ClientRegistration: st.ClientRegistration,
 		Session:  SessionPolicy{IdleTimeout: st.IdleTimeout, AbsoluteTimeout: st.AbsoluteTimeout},

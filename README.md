@@ -59,6 +59,8 @@ For a custom transport, use `a.Default()` or resolve a tenant for each
 request. Call that tenant's sign-in and session methods directly. Trusted
 application code can use `tenant.Users()` to create, list, suspend and
 delete users and revoke their sessions. [Getting started](docs/getting-started.md)
+Use `TenantSettings.Policy` for tenant-specific enrollment, password rules,
+MFA, and token lifetimes. [Tenant policy guide](docs/tenants.md#account-and-authentication-policy)
 
 ## Guides
 

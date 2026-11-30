@@ -24,6 +24,9 @@ type Config struct {
 	Ephemeral store.Store
 	// Password enables passwords. Self-service sign-up also needs Mailer.
 	Password *PasswordPolicy
+	// PasswordBreachChecker is the checker for tenants that opt in with
+	// TenantPolicy.RequireBreachCheck. Password.Breaches applies to all tenants.
+	PasswordBreachChecker BreachChecker
 	// Secrets encrypts the secrets that authent stores, such as TOTP
 	// keys. It is required with TOTP. Use AESGCM.
 	Secrets Secrets
@@ -97,9 +100,15 @@ type PasswordPolicy struct {
 	// have, after NFC normalization. The default is 15; it may not be less
 	// than 8.
 	MinLength int
-	// MaxLength is the most code points a password may have. The default
+	// MaxLength is the most code points a new password may have. The default
 	// is 1024.
 	MaxLength int
+	// VerificationMaxBytes bounds password verification independently of
+	// the rules for new passwords. It defaults to four times the larger
+	// of MaxLength and 1024, and must accommodate four bytes per code
+	// point of MaxLength. Keep this bound when lowering MaxLength if
+	// users may have longer existing passwords.
+	VerificationMaxBytes int
 	// Blocklist rejects new passwords that equal one of its entries, after
 	// NFC normalization. Substrings are not rejected.
 	Blocklist []string
@@ -124,7 +133,10 @@ type TOTPPolicy struct{}
 // PasskeyPolicy enables passkeys. Each tenant names its relying party
 // with TenantSettings.Origins and RPID; a tenant without origins has no
 // passkeys.
-type PasskeyPolicy struct{}
+type PasskeyPolicy struct {
+	// Attestation profiles can be selected by name in TenantPolicy.
+	Attestation map[string]PasskeyAttestation
+}
 
 // Pepper is a server-side secret for password hashes.
 type Pepper struct {

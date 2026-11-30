@@ -26,8 +26,9 @@ type Session struct {
 	// session, as the values of RFC 8176, such as "pwd", and "fed" for
 	// a social login provider.
 	AMR []string
-	// ACR is "urn:authent:acr:mfa" when the session has two distinct
-	// authentication methods, otherwise "urn:authent:acr:single".
+	// ACR is "urn:authent:acr:mfa" for MFA assurance and
+	// "urn:authent:acr:single" otherwise. A user-verified passkey
+	// satisfies MFA on tenants that require it.
 	ACR string
 	// SSO lists the organizations whose provider signed the user in, in
 	// this session.
@@ -112,6 +113,9 @@ func (t *Tenant) sessionState(ctx context.Context, token string, o *observation)
 		return nil, nil, invalid
 	}
 	out := t.describeSession(s)
+	if !t.applySessionPolicy(&out) || t.requireVerifiedSession() && !id.EmailVerified {
+		return nil, nil, invalid
+	}
 	return &out, s, nil
 }
 
@@ -129,7 +133,9 @@ func (t *Tenant) describeSession(s *session.Session) Session {
 		UserAgent:  client.UserAgent,
 	}
 	var methods int
+	var a assurance
 	for _, f := range s.Factors() {
+		t.addAssurance(&a, f.Method, f.Via)
 		if v, ok := amrValues[f.Method]; ok {
 			out.AMR = append(out.AMR, v)
 			if f.Method != authn.MethodRememberedDevice {
@@ -141,7 +147,7 @@ func (t *Tenant) describeSession(s *session.Session) Session {
 		}
 	}
 	out.ACR = acrSingle
-	if methods > 1 {
+	if t.policy.requireMFA && a.mfa() || !t.policy.requireMFA && methods > 1 {
 		out.ACR = acrMFA
 	}
 	return out
@@ -176,6 +182,13 @@ func (t *Tenant) recentSessionState(ctx context.Context, token string) (*Session
 	if err := o.done(ctx, subject, err); err != nil {
 		return nil, nil, err
 	}
+	cutoff := t.a.now().Add(-t.policy.ReauthenticationWindow)
+	if t.policy.requireMFA {
+		if t.recentMFA(s.Factors(), cutoff) {
+			return out, s, nil
+		}
+		return nil, nil, reject(ErrForbidden, CodeReauthenticationRequired)
+	}
 	var methods []authn.Method
 	enrolled, err := t.hasSecondFactor(ctx, out.Subject)
 	if err != nil {
@@ -184,9 +197,8 @@ func (t *Tenant) recentSessionState(ctx context.Context, token string) (*Session
 	if enrolled {
 		methods = secondFactors
 	}
-	cutoff := t.a.now().Add(-reauthWindow)
 	for _, f := range s.Factors() {
-		if !f.Time.Before(cutoff) && (methods == nil || slices.Contains(methods, f.Method)) {
+		if t.methodAllowed(f.Method) && !f.Time.Before(cutoff) && (methods == nil || slices.Contains(methods, f.Method)) {
 			return out, s, nil
 		}
 	}
@@ -195,12 +207,17 @@ func (t *Tenant) recentSessionState(ctx context.Context, token string) (*Session
 
 // hasSecondFactor reports whether subject has a TOTP key or a passkey.
 func (t *Tenant) hasSecondFactor(ctx context.Context, subject string) (bool, error) {
-	_, err := t.a.core.TOTP(ctx, t.id, subject)
-	switch {
-	case err == nil:
-		return true, nil
-	case !errors.Is(err, core.ErrNotFound):
-		return false, fmt.Errorf("authent: checking second factor: %w", err)
+	if boolOverride(t.policy.TOTPEnabled, true) {
+		_, err := t.a.core.TOTP(ctx, t.id, subject)
+		switch {
+		case err == nil:
+			return true, nil
+		case !errors.Is(err, core.ErrNotFound):
+			return false, fmt.Errorf("authent: checking second factor: %w", err)
+		}
+	}
+	if !boolOverride(t.policy.PasskeyEnabled, true) {
+		return false, nil
 	}
 	creds, err := t.a.core.ListPasskeys(ctx, t.id, subject)
 	if err != nil {

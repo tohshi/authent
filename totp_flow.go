@@ -82,7 +82,7 @@ func (t *Tenant) newMFAPending(ctx context.Context, subject string, state mfaSta
 			return "", fmt.Errorf("authent: encoding MFA state: %w", err)
 		}
 	}
-	return t.newPending(ctx, "mfa", subject, data)
+	return t.putPending(ctx, "mfa", subject, data, t.a.now().Add(t.policy.MFATTL))
 }
 
 func (t *Tenant) takeMFA(ctx context.Context, pending string) (string, mfaState, error) {
@@ -92,6 +92,9 @@ func (t *Tenant) takeMFA(ctx context.Context, pending string) (string, mfaState,
 	}
 	method := authn.Method(p.Data)
 	if method == authn.MethodPassword || method == authn.MethodSocial || method == authn.MethodEmail {
+		if !t.methodAllowed(method) {
+			return "", mfaState{}, reject(ErrUnauthenticated, CodeInvalidPending)
+		}
 		return p.Subject, mfaState{Method: method}, nil
 	}
 	var state mfaState
@@ -100,6 +103,9 @@ func (t *Tenant) takeMFA(ctx context.Context, pending string) (string, mfaState,
 	}
 	if state.Method != authn.MethodSocial || state.Link != nil && (state.Link.Issuer == "" || state.Link.Subject == "") {
 		return "", mfaState{}, errors.New("authent: invalid MFA state")
+	}
+	if state.Via != "" && t.policy.orgs == nil {
+		return "", mfaState{}, reject(ErrUnauthenticated, CodeInvalidPending)
 	}
 	if _, err := t.checkReturnTo(state.ReturnTo); err != nil {
 		return "", mfaState{}, err
@@ -125,19 +131,38 @@ func (t *Tenant) BeginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 }
 
 func (t *Tenant) beginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrollment, error) {
-	if t.a.totp == nil {
+	if !t.policy.totpEnabled {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	s, st, err := t.recentSessionState(ctx, sessionToken)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = t.a.core.TOTP(ctx, t.id, s.Subject); err == nil {
+	return t.startTOTPEnrollment(ctx, s.Subject, st.Handle(), "")
+}
+
+// BeginMFATOTP starts TOTP enrollment with the token from MailMFAEnrollment.
+// After ConfirmTOTP succeeds, sign in again with the new factor.
+func (t *Tenant) BeginMFATOTP(ctx context.Context, token string) (*TOTPEnrollment, error) {
+	o := t.observe(OpBeginTOTP)
+	if !t.policy.totpEnabled {
+		return nil, o.done(ctx, "", reject(ErrInvalidInput, CodeMethodDisabled))
+	}
+	id, err := t.takeEnrollmentProof(ctx, token)
+	if err != nil {
+		return nil, o.done(ctx, "", err)
+	}
+	out, err := t.startTOTPEnrollment(ctx, id.ID, "", id.Email)
+	return out, o.done(ctx, id.ID, err)
+}
+
+func (t *Tenant) startTOTPEnrollment(ctx context.Context, subject, sessionHandle, proofEmail string) (*TOTPEnrollment, error) {
+	if _, err := t.a.core.TOTP(ctx, t.id, subject); err == nil {
 		return nil, reject(ErrConflict, CodeFactorAlreadyEnrolled)
 	} else if !errors.Is(err, core.ErrNotFound) {
 		return nil, err
 	}
-	id, err := t.a.core.Identity(ctx, t.id, s.Subject)
+	id, err := t.a.core.Identity(ctx, t.id, subject)
 	if err != nil {
 		return nil, err
 	}
@@ -149,15 +174,15 @@ func (t *Tenant) beginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := t.sealTOTP(key, purposeTOTPEnrollment, s.Subject)
+	sealed, err := t.sealTOTP(key, purposeTOTPEnrollment, subject)
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(totpEnrollmentState{Key: sealed, Session: st.Handle()})
+	data, err := json.Marshal(totpEnrollmentState{Key: sealed, Session: sessionHandle, Email: proofEmail})
 	if err != nil {
 		return nil, fmt.Errorf("authent: encoding TOTP enrollment: %w", err)
 	}
-	pending, err := t.newPending(ctx, "enroll_totp", s.Subject, data)
+	pending, err := t.putPending(ctx, "enroll_totp", subject, data, t.a.now().Add(t.policy.MFATTL))
 	if err != nil {
 		return nil, err
 	}
@@ -170,6 +195,7 @@ type totpEnrollmentState struct {
 	Key []byte `json:"key"`
 	// Session is the handle of the session that began the enrollment.
 	Session string `json:"session"`
+	Email   string `json:"email,omitempty"`
 }
 
 // ConfirmTOTP activates a key and returns ten recovery codes, which must
@@ -187,7 +213,7 @@ func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]strin
 	if err := t.usable(); err != nil {
 		return nil, err
 	}
-	if t.a.totp == nil {
+	if !t.policy.totpEnabled {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	p, err := t.takePending(ctx, pending, "enroll_totp")
@@ -198,7 +224,7 @@ func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]strin
 	if err := json.Unmarshal(p.Data, &state); err != nil {
 		return nil, fmt.Errorf("authent: decoding TOTP enrollment: %w", err)
 	}
-	if err := t.enrollingSession(ctx, p.Subject, state.Session); err != nil {
+	if err := t.enrollmentAuthorized(ctx, p.Subject, state.Session, state.Email); err != nil {
 		return nil, err
 	}
 	key, err := t.openTOTP(state.Key, purposeTOTPEnrollment, p.Subject)
@@ -216,7 +242,7 @@ func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	if id.Disabled {
+	if id.Disabled || t.requireVerifiedSession() && !id.EmailVerified {
 		return nil, reject(ErrUnauthenticated, CodeInvalidSession)
 	}
 	codes, hashes, err := totp.GenerateRecoveryCodes(10)
@@ -244,14 +270,17 @@ func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]strin
 // enrollment of subject, has not ended since, so that revoking a session
 // also stops the enrollments it began.
 func (t *Tenant) enrollingSession(ctx context.Context, subject, handle string) error {
-	active, err := t.sessions.Active(ctx, subject, handle)
+	s, err := t.sessions.ByHandle(ctx, subject, handle)
 	if err != nil {
 		return fmt.Errorf("authent: checking enrolling session: %w", err)
 	}
-	if !active {
-		return reject(ErrUnauthenticated, CodeInvalidPending)
+	if s != nil {
+		current := t.describeSession(s)
+		if t.applySessionPolicy(&current) {
+			return nil
+		}
 	}
-	return nil
+	return reject(ErrUnauthenticated, CodeInvalidPending)
 }
 
 type totpAdapter struct{ t *Tenant }
@@ -319,10 +348,13 @@ func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) 
 	if err := t.usable(); err != nil {
 		return nil, "", err
 	}
-	if assertion, ok := c.(PasskeyAssertion); ok && t.rp != nil {
+	if assertion, ok := c.(PasskeyAssertion); ok {
+		if pending == "" {
+			return nil, "", reject(ErrUnauthenticated, CodeInvalidPending)
+		}
 		return t.finishPasskey(ctx, assertion, pending, "")
 	}
-	if t.a.totp == nil {
+	if !t.policy.totpEnabled {
 		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	subject, state, err := t.takeMFA(ctx, pending)
@@ -336,7 +368,7 @@ func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) 
 	if err != nil {
 		return nil, "", err
 	}
-	if id.Disabled {
+	if id.Disabled || t.policy.verifiedEmail && !id.EmailVerified {
 		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	adapter := totpAdapter{t}

@@ -89,7 +89,7 @@ func (t *Tenant) changePassword(ctx context.Context, token string, in PasswordCh
 		return "", err
 	}
 	a := t.a
-	if a.hasher == nil {
+	if !t.policy.passwordEnabled {
 		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	s, err := t.recentSession(ctx, token)
@@ -103,13 +103,13 @@ func (t *Tenant) changePassword(ctx context.Context, token string, in PasswordCh
 	case err != nil:
 		return "", fmt.Errorf("authent: loading password: %w", err)
 	}
-	if len(in.New) > a.maxBytes {
+	if len(in.New) > t.policy.newPasswordBytes {
 		return "", reject(ErrInvalidInput, CodePasswordTooLong)
 	}
 	if err := t.verifyCurrentPassword(ctx, token, current, in.Current); err != nil {
 		return "", err
 	}
-	hash, err := a.policy.Hash(ctx, a.hasher, in.New)
+	hash, err := t.policy.password.Hash(ctx, a.hasher, in.New)
 	if err != nil {
 		return "", policyError(err)
 	}
@@ -137,7 +137,7 @@ func (t *Tenant) changePassword(ctx context.Context, token string, in PasswordCh
 func (t *Tenant) verifyCurrentPassword(ctx context.Context, token, hash, given string) error {
 	a := t.a
 	return t.guessLimited(ctx, token, func() error {
-		if len(given) > a.maxBytes {
+		if len(given) > a.verificationBytes {
 			return reject(ErrUnauthenticated, CodeInvalidCredentials)
 		}
 		switch err := a.hasher.Verify(ctx, given, hash); {
@@ -163,7 +163,7 @@ func (t *Tenant) guessLimited(ctx context.Context, token string, check func() er
 	switch {
 	case err == nil:
 		t.clearStepUpFailures(ctx, token)
-	case errors.Is(err, ErrUnauthenticated) && failures+1 >= MaxStepUpFailures:
+	case errors.Is(err, ErrUnauthenticated) && failures+1 >= t.policy.StepUpAttempts:
 		if destroyErr := t.endSession(ctx, token); destroyErr != nil {
 			return errors.Join(err, fmt.Errorf("authent: ending session after failed attempts: %w", destroyErr))
 		}
@@ -188,14 +188,14 @@ func (t *Tenant) addPassword(ctx context.Context, token, newPassword string) (st
 		return "", err
 	}
 	a := t.a
-	if a.hasher == nil {
+	if !t.policy.passwordEnabled {
 		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	s, err := t.recentSession(ctx, token)
 	if err != nil {
 		return "", err
 	}
-	if len(newPassword) > a.maxBytes {
+	if len(newPassword) > t.policy.newPasswordBytes {
 		return "", reject(ErrInvalidInput, CodePasswordTooLong)
 	}
 	switch _, err := a.core.Password(ctx, t.id, s.Subject); {
@@ -205,7 +205,7 @@ func (t *Tenant) addPassword(ctx context.Context, token, newPassword string) (st
 	case !errors.Is(err, core.ErrNotFound):
 		return "", fmt.Errorf("authent: loading password: %w", err)
 	}
-	hash, err := a.policy.Hash(ctx, a.hasher, newPassword)
+	hash, err := t.policy.password.Hash(ctx, a.hasher, newPassword)
 	if err != nil {
 		return "", policyError(err)
 	}
@@ -274,6 +274,9 @@ func (t *Tenant) requestEmailChange(ctx context.Context, token string, in EmailC
 	}
 	switch hash, err := t.a.core.Password(ctx, t.id, s.Subject); {
 	case err == nil:
+		if !boolOverride(t.policy.PasswordEnabled, true) {
+			break // The tenant explicitly disabled this credential.
+		}
 		if t.a.hasher == nil {
 			// A password that authent cannot check cannot be skipped.
 			return "", reject(ErrInvalidInput, CodeMethodDisabled)
@@ -298,7 +301,7 @@ func (t *Tenant) requestEmailChange(ctx context.Context, token string, in EmailC
 	if err != nil {
 		return "", fmt.Errorf("authent: encoding email change: %w", err)
 	}
-	expires := t.a.now().Add(flowTokenTTL)
+	expires := t.a.now().Add(t.policy.EmailChangeTTL)
 	pending, err := t.putPending(ctx, "change_email", s.Subject, data, expires)
 	if err != nil {
 		return "", err
@@ -355,7 +358,7 @@ func (t *Tenant) confirmEmailChange(ctx context.Context, token string) (string, 
 		return "", invalid
 	case err != nil:
 		return "", fmt.Errorf("authent: loading user: %w", err)
-	case user.Disabled:
+	case user.Disabled || t.requireVerifiedSession() && !user.EmailVerified:
 		return "", invalid
 	}
 	switch err := t.a.core.ChangeEmail(ctx, t.id, p.Subject, change.Old, change.New); {
@@ -379,7 +382,13 @@ func (t *Tenant) sessionLive(ctx context.Context, subject, id string) (bool, err
 	if err != nil {
 		return false, fmt.Errorf("authent: listing sessions: %w", err)
 	}
-	return id != "" && slices.ContainsFunc(sessions, func(s *session.Session) bool { return s.ID() == id }), nil
+	return id != "" && slices.ContainsFunc(sessions, func(s *session.Session) bool {
+		if s.ID() != id {
+			return false
+		}
+		out := t.describeSession(s)
+		return t.applySessionPolicy(&out)
+	}), nil
 }
 
 // DeleteAccount deletes the owner of sessionToken as Users.Delete does,

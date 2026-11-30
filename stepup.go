@@ -33,7 +33,10 @@ func (t *Tenant) stepUp(ctx context.Context, token string, c Credential) (*Resul
 	if err := t.usable(); err != nil {
 		return nil, "", "", err
 	}
-	if assertion, ok := c.(PasskeyAssertion); ok && t.rp != nil {
+	if assertion, ok := c.(PasskeyAssertion); ok {
+		if token == "" {
+			return nil, "", "", reject(ErrUnauthenticated, CodeInvalidSession)
+		}
 		res, subject, err := t.finishPasskey(ctx, assertion, "", token)
 		return res, subject, "", err
 	}
@@ -50,7 +53,7 @@ func (t *Tenant) stepUp(ctx context.Context, token string, c Credential) (*Resul
 	case err == nil:
 		// The rotated session carries the count of this attempt.
 		t.clearStepUpFailures(ctx, res.Session.Token)
-	case errors.Is(err, ErrUnauthenticated) && failures+1 >= MaxStepUpFailures:
+	case errors.Is(err, ErrUnauthenticated) && failures+1 >= t.policy.StepUpAttempts:
 		if destroyErr := t.endSession(ctx, token); destroyErr != nil {
 			return nil, "", code, errors.Join(err, fmt.Errorf("authent: ending session after failed step-ups: %w", destroyErr))
 		}
@@ -84,7 +87,7 @@ func (t *Tenant) reserveStepUp(ctx context.Context, token string) (int, error) {
 		if err != nil {
 			return 0, fmt.Errorf("authent: reading step-up attempts: %w", err)
 		}
-		if n >= MaxStepUpFailures {
+		if n >= t.policy.StepUpAttempts {
 			if err := t.endSession(ctx, token); err != nil {
 				return 0, fmt.Errorf("authent: ending session after failed step-ups: %w", err)
 			}
@@ -131,7 +134,7 @@ func (t *Tenant) stepUpWith(ctx context.Context, token string, s *Session, c Cre
 		subject, code, err = t.authenticatePassword(ctx, c)
 		principal = authn.Principal{Subject: subject, Method: authn.MethodPassword, AuthTime: t.a.now()}
 	case TOTPCode:
-		if t.a.totp == nil {
+		if !t.policy.totpEnabled {
 			return nil, "", "", reject(ErrInvalidInput, CodeMethodDisabled)
 		}
 		a, e := totp.NewAuthenticator(totpAdapter{t}, totp.WithClock(t.a.now))
@@ -144,7 +147,7 @@ func (t *Tenant) stepUpWith(ctx context.Context, token string, s *Session, c Cre
 			return nil, "", "", reject(ErrUnauthenticated, CodeInvalidSecondFactor)
 		}
 	case RecoveryCode:
-		if t.a.totp == nil {
+		if !t.policy.totpEnabled {
 			return nil, "", "", reject(ErrInvalidInput, CodeMethodDisabled)
 		}
 		a, e := totp.NewRecoveryAuthenticator(totpAdapter{t})

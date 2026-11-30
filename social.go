@@ -146,7 +146,7 @@ func (t *Tenant) startFlow(ctx context.Context, kind string, p Provider, org str
 	if err != nil {
 		return nil, err
 	}
-	expires := t.a.now().Add(socialTTL)
+	expires := t.a.now().Add(t.policy.SocialTTL)
 	pending, err := t.putPending(ctx, kind, subject, data, expires)
 	if err != nil {
 		return nil, err
@@ -335,7 +335,7 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 		return nil, "", "", reject(ErrInvalidInput, CodeInvalidEmail)
 	}
 	verified := prov.TrustEmail && acct.EmailVerified
-	if !verified && a.mailer != nil {
+	if !verified && (a.mailer != nil || t.policy.verifiedEmail) {
 		// With a Mailer, addresses are proven before they count. Neither
 		// a verification mail nor a reset may attach the address to an
 		// account that whoever controls this provider account linked,
@@ -356,7 +356,7 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 		return nil, "", "", fmt.Errorf("authent: looking up email: %w", err)
 	}
 
-	if !t.allowSignUp(ctx, email, verified) {
+	if !t.policy.socialSignUp || !t.allowSignUp(ctx, email, verified) {
 		return nil, "", "", reject(ErrForbidden, CodeForbidden)
 	}
 	created, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email, EmailVerified: verified, Link: &link}, "", a.coreHooks())
@@ -382,7 +382,7 @@ func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, re
 	if id.Disabled {
 		return nil, "", CodeAccountDisabled, reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
-	if t.a.mailer != nil && !id.EmailVerified {
+	if t.policy.verifiedEmail && !id.EmailVerified {
 		return nil, "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
 	if err := t.beforeSignIn(ctx, id.ID, authn.MethodSocial); err != nil {
@@ -401,6 +401,7 @@ func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, re
 		return nil, "", "", err
 	}
 	if mfa != nil {
+		mfa.ReturnTo = returnTo
 		return mfa, id.ID, "", nil
 	}
 	if link != nil {

@@ -58,7 +58,17 @@ the updated JWKS, then activate it. The JWKS and discovery documents may
 be cached for five minutes, so wait at least that long between the two
 steps. Activation retires the active key of the same algorithm, which
 remains in JWKS so relying parties can verify existing tokens. Remove
-retired keys after their retention period.
+retired keys after their retention period. The server keeps retired
+keys through the longest supported token lifetime and the logout-hint
+window, including when a tenant shortens its token lifetimes.
+
+## Token lifetimes
+
+`TenantSettings.Policy` sets access-token and ID-token lifetimes
+independently, and controls whether refresh tokens are available. A
+refresh grant expires at its original deadline, including after rotation.
+A refreshed access token is capped at that deadline. Client assertions
+and authorization codes keep their independent five-minute bounds.
 
 ## Dynamic client registration
 

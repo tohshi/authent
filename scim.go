@@ -271,7 +271,7 @@ func (t *Tenant) Directory(ctx context.Context, token string) (*Directory, error
 	if err := t.usable(); err != nil {
 		return nil, err
 	}
-	if t.a.orgs == nil {
+	if t.policy.orgs == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	invalid := reject(ErrUnauthenticated, CodeInvalidSCIMToken)
@@ -834,7 +834,7 @@ func (d *Directory) sync(ctx context.Context, users ...string) error {
 	if len(users) == 0 {
 		return nil
 	}
-	p := d.t.a.orgs
+	p := d.t.policy.orgs
 	users = slices.Compact(slices.Sorted(slices.Values(users)))
 	groupRoles := map[string][]string{}
 	for offset := 0; len(d.settings.GroupRoles) > 0; offset += 1000 {

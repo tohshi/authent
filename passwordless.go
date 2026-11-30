@@ -137,7 +137,7 @@ func (t *Tenant) startEmail(ctx context.Context, email string, purpose EmailPurp
 			return out, nil
 		}
 		passkeys, err := t.a.core.ListPasskeys(ctx, t.id, id.ID)
-		if err != nil || len(passkeys) != 0 {
+		if err != nil || len(passkeys) != 0 && boolOverride(t.policy.PasskeyEnabled, true) {
 			return out, err
 		}
 		if err := t.a.core.IssueToken(ctx, t.id, id.ID, emailFlowKind, digest, expires); err != nil {
@@ -232,7 +232,7 @@ func (t *Tenant) signInEmail(ctx context.Context, proof EmailProof) (*Result, st
 	if err != nil {
 		return nil, "", err
 	}
-	if len(passkeys) != 0 {
+	if len(passkeys) != 0 && boolOverride(t.policy.PasskeyEnabled, true) {
 		return nil, "", reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
 	if err := t.beforeSignIn(ctx, id.ID, authn.MethodEmail); err != nil {
@@ -270,6 +270,10 @@ func (t *Tenant) createPasswordless(ctx context.Context, email string, passkey *
 	}
 	if err := t.sessions.RevokeAll(ctx, id.ID); err != nil {
 		return nil, "", err
+	}
+	if t.policy.requireMFA && method == authn.MethodEmail {
+		res, err := t.requireEnrollment(ctx, id.ID, "")
+		return res, id.ID, err
 	}
 	res, err := t.issue(ctx, id.ID, method)
 	return res, id.ID, err

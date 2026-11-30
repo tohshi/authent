@@ -185,8 +185,8 @@ const (
 	// CodeSSORequired is a permission check that an organization denies
 	// because the session did not sign in through its provider.
 	CodeSSORequired Code = "sso_required"
-	// CodeMFARequired is a permission check that an organization denies
-	// because the session did not pass two factors.
+	// CodeMFARequired means authentication failed the tenant's or
+	// organization's MFA requirement.
 	CodeMFARequired Code = "mfa_required"
 	// CodeSCIMConnectionNotFound is a request for a SCIM connection that
 	// the organization does not have.

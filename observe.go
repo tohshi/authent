@@ -97,6 +97,7 @@ const (
 	OpUnlockAccount            Op = "unlock_account"
 	OpVerifyEmail              Op = "verify_email"
 	OpBeginTOTP                Op = "begin_totp"
+	OpCreateMFAEnrollmentToken Op = "create_mfa_enrollment_token"
 	OpConfirmTOTP              Op = "confirm_totp"
 	OpBeginPasskeyRegistration Op = "begin_passkey_registration"
 	OpRegisterPasskey          Op = "register_passkey"
@@ -256,6 +257,6 @@ func (o *observation) done(ctx context.Context, subject string, err error) error
 
 // result emits the Event of a flow that returned res and returns err.
 func (o *observation) result(ctx context.Context, res *Result, subject string, err error) error {
-	o.pending = err == nil && res != nil && res.Next == StepSecondFactor
+	o.pending = err == nil && res != nil && (res.Next == StepSecondFactor || res.Next == StepEnrollFactor)
 	return o.done(ctx, subject, err)
 }

@@ -43,7 +43,7 @@ func (t *Tenant) beginPasskeySignUp(ctx context.Context, proof EmailProof) (*Pas
 	if err != nil {
 		return nil, err
 	}
-	pending, err := t.newPending(ctx, passkeySignUpKind, state.Email, raw)
+	pending, err := t.putPending(ctx, passkeySignUpKind, state.Email, raw, challenge.ExpiresAt)
 	if err != nil {
 		return nil, err
 	}

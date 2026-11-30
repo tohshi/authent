@@ -51,7 +51,7 @@ func (t *Tenant) migratePassword(ctx context.Context, in Password, code Code, re
 	if err := a.ephemeral.DeleteSessions(ctx, t.id, id.ID); err != nil {
 		return "", "", fmt.Errorf("authent: clearing sessions of migrated user: %w", err)
 	}
-	if a.mailer != nil && !id.EmailVerified {
+	if t.policy.verifiedEmail && !id.EmailVerified {
 		return "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
 	return id.ID, "", nil
