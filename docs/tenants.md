@@ -6,6 +6,10 @@ A tenant is a separate realm: its own users, credentials, sessions and
 settings. The same email address can belong to two different people in
 two tenants, and nothing of one tenant is visible from another.
 
+To group users within one tenant, as for the customers of a B2B
+application, use [organizations](organizations.md) instead: a user signs
+in once and can belong to several of them.
+
 ## The default tenant
 
 Every `Auth` has a default tenant, `a.Default()`, whose ID is

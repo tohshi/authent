@@ -25,6 +25,10 @@ const (
 	// MailConfirmEmailChange goes to the new address of an email change.
 	// Its Token confirms the change with Tenant.ConfirmEmailChange.
 	MailConfirmEmailChange MailKind = "confirm_email_change"
+	// MailInvitation invites the address to Mail.Organization with
+	// Mail.Role. Its Token accepts the invitation with
+	// Tenant.AcceptInvitation.
+	MailInvitation MailKind = "invitation"
 )
 
 // The security notifications. They go to a user's verified address after
@@ -56,6 +60,10 @@ type Mail struct {
 	ExpiresAt time.Time
 	// Factor is the factor of MailFactorAdded and MailFactorRemoved.
 	Factor FactorKind
+	// Organization and Role are the ID of the organization and the role
+	// of MailInvitation.
+	Organization string
+	Role         string
 }
 
 // Mailer delivers password reset, email verification and security

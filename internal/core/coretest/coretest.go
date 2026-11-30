@@ -63,6 +63,14 @@ func Run(t *testing.T, c Config) {
 		{"FactorRemoval", testFactorRemoval},
 		{"RemovePasskey", testRemovePasskey},
 		{"OAuthBySubject", testOAuthBySubject},
+		{"Organizations", testOrganizations},
+		{"Membership", testMembership},
+		{"ConcurrentOrganizationDeletionAndMembership", testConcurrentOrganizationDeletionAndMembership},
+		{"Invitations", testInvitations},
+		{"AcceptInvitation", testAcceptInvitation},
+		{"ConcurrentAcceptInvitation", testConcurrentAcceptInvitation},
+		{"JoinAndRemoveMembership", testJoinAndRemoveMembership},
+		{"ConcurrentRoleChanges", testConcurrentRoleChanges},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

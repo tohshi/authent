@@ -15,7 +15,8 @@ your choice.
   application.
 - **Its own tables**, named with a prefix (`authent_` by default):
   `tenants`, `passwords`, `sessions`, `totp`, `recovery_codes`, `pending`,
-  `flow_tokens`, `passkeys`, `links` for social login accounts, and
+  `flow_tokens`, `passkeys`, `links` for social login accounts, `oauth`
+  for the OpenID Provider, `organizations` and `invitations`, and
   `rebac_tuples` and `rebac_revisions` for relationships. Their columns
   are fixed. Secrets such as TOTP keys are
   encrypted by `authent.Config.Secrets` before they reach the database
@@ -88,6 +89,8 @@ out. Upgrades are announced in the release notes.
 
 To upgrade to the ReBAC schema, apply the statements from `st.Schema()`
 for the new `rebac_tuples` and `rebac_revisions` tables before startup.
+Organizations need the `organizations` and `invitations` tables in the
+same way.
 
 Call `st.DeleteExpired(ctx)` periodically to remove expired sessions,
 pending authentication challenges, and reset or verification tokens.

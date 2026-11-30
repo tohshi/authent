@@ -230,6 +230,7 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("POST /sessions/revoke-others", h.revokeOtherSessions)
 	h.mux.HandleFunc("GET /grants", h.listGrants)
 	h.mux.HandleFunc("POST /grants/revoke", h.revokeGrant)
+	h.mux.HandleFunc("POST /invitations/accept", h.acceptInvitation)
 	h.registerOpenID()
 	return h
 }

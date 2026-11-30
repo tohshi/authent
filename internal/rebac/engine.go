@@ -106,26 +106,40 @@ func NewEngine(schema *Schema, store TupleStore, opts ...Option) (*Engine, error
 // pass it to AtLeast when checking access to that content, so the check
 // sees the write.
 func (e *Engine) Write(ctx context.Context, writes, deletes []Tuple) (Revision, error) {
+	writes, err := e.Prepare(writes, deletes)
+	if err != nil {
+		return 0, err
+	}
+	return e.store.Write(ctx, writes, deletes)
+}
+
+// Prepare validates writes and deletes as Write does, and returns the
+// writes with their caveat contexts in canonical form, for a caller that
+// writes them to the store itself.
+func (e *Engine) Prepare(writes, deletes []Tuple) ([]Tuple, error) {
 	writes = slices.Clone(writes)
 	for i, t := range writes {
 		if err := e.validateWrite(t); err != nil {
-			return 0, err
+			return nil, err
 		}
 		if t.Caveat.Context != "" {
 			c, err := e.schema.caveats[t.Caveat.Name].canonical(t.Caveat.Context)
 			if err != nil {
-				return 0, fmt.Errorf("%w: %s: caveat context: %v", ErrInvalidTuple, t, err)
+				return nil, fmt.Errorf("%w: %s: caveat context: %v", ErrInvalidTuple, t, err)
 			}
 			writes[i].Caveat.Context = c
 		}
 	}
 	for _, t := range deletes {
 		if err := t.validate(); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
-	return e.store.Write(ctx, writes, deletes)
+	return writes, nil
 }
+
+// Store returns the tuple store of e.
+func (e *Engine) Store() TupleStore { return e.store }
 
 // QueryOption configures Check, CheckBulk, Expand, ListObjects and
 // ListSubjects.

@@ -98,10 +98,12 @@ makes it recent.
 | `GET /grants` | | 200 `{"grants": [{"client_id", "client_name", "scopes", "resources", "created_at"}]}` |
 | `POST /grants/revoke` | `{"client_id"}` | 204 |
 | `POST /account/delete` | recent | 204; the session cookie is cleared |
+| `POST /invitations/accept` | `{"token"}`, with or without a session | 200 `{"organization", "user", "role"}`; 401 `invalid_flow_token`, 403 `invitation_mismatch`, 404 `user_not_found` |
 
 `POST /password/change` and `POST /email/change` are credential
 endpoints for the `Limiter`, with the `session:` account, and so is
-`POST /email/change/confirm`, with `token:`.
+`POST /email/change/confirm` and `POST /invitations/accept`, with
+`token:`.
 
 ## Options
 

@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/tohshi/authent/internal/authn"
@@ -62,6 +63,7 @@ type Auth struct {
 	secrets   Secrets
 	mailer    Mailer
 	passkey   *PasskeyPolicy
+	orgs      *OrganizationPolicy
 
 	metadataClients      *metadataClients
 	httpClient           *http.Client
@@ -96,6 +98,14 @@ func New(c Config) (*Auth, error) {
 		conns:           connectors{m: map[string]cachedConnector{}},
 		githubWeb:       c.githubWeb,
 		githubAPI:       c.githubAPI,
+	}
+	if c.Organizations != nil {
+		if err := checkOrganizations(c.Organizations, c.ReBAC); err != nil {
+			return nil, err
+		}
+		p := *c.Organizations
+		p.Roles = slices.Clone(p.Roles)
+		a.orgs = &p
 	}
 	if a.ephemeral == nil {
 		a.ephemeral = c.Store.Ephemeral()

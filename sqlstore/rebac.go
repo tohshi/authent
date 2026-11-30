@@ -51,7 +51,7 @@ func (s *Store) relationshipSchema() []string {
 type relationshipStatements struct {
 	seed, bump, head, horizon string
 	insert, delete, replace   string
-	deleteUser, prune         string
+	deleteReference, prune    string
 	selectTuples              string
 }
 
@@ -70,15 +70,15 @@ func (s *Store) buildRelationshipStatements() relationshipStatements {
 	end := "UPDATE " + tuples + " SET deleted_rev = ? WHERE tenant_id = ? AND deleted_rev = ?"
 	del := end + " AND " + strings.Join(tupleColumns, " = ? AND ") + " = ?"
 	return relationshipStatements{
-		seed:       s.rebind(seed),
-		bump:       s.rebind("UPDATE " + revisions + " SET rev = rev + 1 WHERE tenant_id = ? AND rev < ?"),
-		head:       s.rebind("SELECT rev FROM " + revisions + " WHERE tenant_id = ?"),
-		horizon:    s.rebind("UPDATE " + revisions + " SET pruned_rev = ? WHERE tenant_id = ? AND pruned_rev < ?"),
-		insert:     s.rebind(insert),
-		delete:     s.rebind(del),
-		replace:    s.rebind(del + " AND (caveat_name <> ? OR caveat_context <> ?)"),
-		deleteUser: s.rebind(end + " AND ((object_type = ? AND object_id = ?) OR (subject_type = ? AND subject_id = ?))"),
-		prune:      s.rebind("DELETE FROM " + tuples + " WHERE tenant_id = ? AND deleted_rev <= ?"),
+		seed:            s.rebind(seed),
+		bump:            s.rebind("UPDATE " + revisions + " SET rev = rev + 1 WHERE tenant_id = ? AND rev < ?"),
+		head:            s.rebind("SELECT rev FROM " + revisions + " WHERE tenant_id = ?"),
+		horizon:         s.rebind("UPDATE " + revisions + " SET pruned_rev = ? WHERE tenant_id = ? AND pruned_rev < ?"),
+		insert:          s.rebind(insert),
+		delete:          s.rebind(del),
+		replace:         s.rebind(del + " AND (caveat_name <> ? OR caveat_context <> ?)"),
+		deleteReference: s.rebind(end + " AND ((object_type = ? AND object_id = ?) OR (subject_type = ? AND subject_id = ?))"),
+		prune:           s.rebind("DELETE FROM " + tuples + " WHERE tenant_id = ? AND deleted_rev <= ?"),
 		// Return one row even for a tenant that has never written anything.
 		// The head, pruning horizon and tuple versions share one snapshot.
 		selectTuples: "SELECT COALESCE(r.rev, 0), COALESCE(r.pruned_rev, 0), t." +
@@ -228,13 +228,60 @@ func (r relationships) write(ctx context.Context, tx Connection, rev rebac.Revis
 	return nil
 }
 
-func (r relationships) deleteUser(ctx context.Context, tx Connection, id string) error {
+// lockRevision takes the tenant's revision lock without advancing the
+// revision, so that a read that decides a write sees every write before
+// it.
+func (r relationships) lockRevision(ctx context.Context, tx Connection) error {
+	if err := r.seed(ctx, tx); err != nil {
+		return err
+	}
+	if r.s.dialect == SQLite {
+		return nil
+	}
+	var rev int64
+	if err := tx.QueryRowContext(ctx, r.s.rebind("SELECT rev FROM "+r.s.table("rebac_revisions")+" WHERE tenant_id = ? FOR UPDATE"), r.tenant).Scan(&rev); err != nil {
+		return fmt.Errorf("sqlstore: locking relationship revision: %w", err)
+	}
+	return nil
+}
+
+// memberTuples returns the live tuples that relate user directly to
+// organization org. Call it with the revision lock held.
+func (r relationships) memberTuples(ctx context.Context, tx Connection, org, user string) ([]rebac.Tuple, error) {
+	q := "SELECT relation, caveat_name, caveat_context FROM " + r.s.table("rebac_tuples") +
+		" WHERE tenant_id = ? AND object_type = ? AND object_id = ? AND subject_type = ? AND subject_id = ? AND subject_relation = ? AND deleted_rev = ?"
+	if r.s.dialect == MySQL {
+		// See the latest rows, not the transaction's snapshot.
+		q += " FOR SHARE"
+	}
+	rows, err := tx.QueryContext(ctx, r.s.rebind(q), r.tenant, core.OrganizationType, org, core.UserType, user, "", liveTuple)
+	if err != nil {
+		return nil, fmt.Errorf("sqlstore: reading memberships: %w", err)
+	}
+	defer rows.Close()
+	var out []rebac.Tuple
+	for rows.Next() {
+		t := rebac.Tuple{Object: rebac.Obj(core.OrganizationType, org), Subject: rebac.Sub(core.UserType, user)}
+		if err := rows.Scan(&t.Relation, &t.Caveat.Name, &t.Caveat.Context); err != nil {
+			return nil, fmt.Errorf("sqlstore: reading memberships: %w", err)
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlstore: reading memberships: %w", err)
+	}
+	return out, nil
+}
+
+// deleteReference ends the live tuples that refer to the object typ:id
+// as their object or subject.
+func (r relationships) deleteReference(ctx context.Context, tx Connection, typ, id string) error {
 	rev, err := r.advance(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, r.s.rebac.deleteUser, rev, r.tenant, liveTuple, core.UserType, id, core.UserType, id); err != nil {
-		return fmt.Errorf("sqlstore: removing user's relationships: %w", err)
+	if _, err := tx.ExecContext(ctx, r.s.rebac.deleteReference, rev, r.tenant, liveTuple, typ, id, typ, id); err != nil {
+		return fmt.Errorf("sqlstore: removing %s relationships: %w", typ, err)
 	}
 	return nil
 }

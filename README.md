@@ -65,7 +65,7 @@ delete users and revoke their sessions. [Getting started](docs/getting-started.m
 - [Accounts and sessions](docs/getting-started.md) · [Account self-service](docs/account.md) · [Passwords](docs/passwords.md) · [Email verification and recovery](docs/email-recovery.md)
 - [Passkeys](docs/passkeys.md) · [TOTP and recovery codes](docs/mfa.md) · [Social login](docs/social-login.md)
 - [HTTP](docs/http.md) · [Tenants](docs/tenants.md) · [Storage](docs/storage.md) · [Observability](docs/observability.md)
-- [ReBAC](docs/rebac.md) · [OpenID Connect provider](docs/openid-provider.md) · [MCP authorization](docs/mcp.md)
+- [ReBAC](docs/rebac.md) · [Organizations](docs/organizations.md) · [OpenID Connect provider](docs/openid-provider.md) · [MCP authorization](docs/mcp.md)
 
 See the [feature list](FEATURES.md) for supported flows and deployment options.
 

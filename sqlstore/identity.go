@@ -351,7 +351,7 @@ func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
 		if err != nil {
 			return err
 		}
-		if err := r.deleteUser(ctx, tx, u.ID); err != nil {
+		if err := r.deleteReference(ctx, tx, core.UserType, u.ID); err != nil {
 			return err
 		}
 		for _, table := range []string{"passwords", "totp", "recovery_codes", "passkeys", "flow_tokens", "links"} {
