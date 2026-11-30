@@ -86,7 +86,7 @@ func (t *Tenant) takeMFA(ctx context.Context, pending string) (string, mfaState,
 		return "", mfaState{}, err
 	}
 	method := authn.Method(p.Data)
-	if method == authn.MethodPassword || method == authn.MethodSocial {
+	if method == authn.MethodPassword || method == authn.MethodSocial || method == authn.MethodEmail {
 		return p.Subject, mfaState{Method: method}, nil
 	}
 	var state mfaState
@@ -368,6 +368,7 @@ func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) 
 		return nil, "", err
 	}
 	now := t.a.now()
+	principal.AuthTime = now
 	token, s, err := t.sessions.CreateFactors(ctx, authn.Principal{Subject: subject, Method: state.Method, AuthTime: now}, principal)
 	if err != nil {
 		return nil, "", fmt.Errorf("authent: creating MFA session: %w", err)

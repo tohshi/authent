@@ -44,6 +44,13 @@ failure.
 |---|---|---|
 | `POST /sign-up` | `{"email", "password"}` | 200 `{"next": "verify_email"}` for new and existing addresses, or 400 `method_disabled` without a Mailer |
 | `POST /sign-in` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}` or `second_factor` with the pending ID and factors |
+| `POST /email/start` | `{"email", "purpose", "delivery"}` | 200 `{"pending", "expires_at"}`, see [passwordless sign-in and sign-up](passwordless.md) |
+| `POST /email/sign-in` | `{"pending", "proof"}` | 200, new session or `second_factor` |
+| `POST /email/sign-up` | `{"pending", "proof"}` | 200, new verified account and session |
+| `POST /passkey/sign-up/begin` | `{"pending", "proof"}` | 200, WebAuthn creation options and new pending ID |
+| `POST /passkey/sign-up/finish` | `{"pending", "response", "name"}` | 200, new verified account, passkey and session. The name may be empty |
+| `POST /account-unlock/request` | `{"email"}` | 204 for every valid address |
+| `POST /account-unlock/complete` | `{"token"}` | 204, clears the lock window |
 | `POST /step-up` | `{"email", "password"}` with current session | 200, rotated session; old token expires |
 | `POST /continue` | `{"pending", "totp"}`, `{"pending", "recovery_code"}`, or `{"pending", "passkey_pending", "passkey_response"}` | 200, new session after second factor, with `return_to` when the social flow had a return URL |
 | `POST /totp/begin` | Recently authenticated session | 200, pending enrollment ID, otpauth URI, secret; 403 `reauthentication_required` otherwise |
@@ -71,7 +78,9 @@ A body larger than the codec accepts is 413 `request_too_large`. Other
 errors are 500 with `internal_error` and no details. The OAuth endpoints
 answer in the OAuth shape, `{"error": "..."}`, instead.
 
-Signing in while the request carries a session ends that session.
+Signing in while the request carries a session ends that session. For magic
+links with the cookie carrier, submit only `proof`. The handler uses the
+browser's pending cookie.
 
 ## Account endpoints
 
@@ -130,14 +139,58 @@ endpoints for the `Limiter`, with the `session:` account, and so is
 - `JSON` accepts only `application/json` bodies of up to 64 KiB, and
   rejects duplicate members.
 
+## Lockout and bot challenges
+
+After ten failed password sign-ins for an address within 15 minutes,
+password sign-in returns 429 `account_locked` until the window expires.
+Attempts against unknown addresses use the same rules. With a Mailer,
+`POST /account-unlock/request` sends `MailAccountUnlock` to the verified
+address of a locked account. Point the link to a page with an explicit
+confirmation button. Submit its token as JSON to
+`POST /account-unlock/complete`. Loading the page has no effect, including
+when it is loaded by a mail scanner. Completion clears just the lock that
+sent the mail and gives no session.
+
+Set `TenantSettings.RequireChallenge` and provide
+`Options.ChallengeVerifier` to integrate CAPTCHA or another bot check.
+Send its token in the `challenge` field of `POST /sign-up`, `POST /sign-in`,
+`POST /email/start`, discoverable `POST /passkey/options` or public
+`POST /social/{provider}/start`. Use the POST social start when a tenant
+requires a challenge. The verifier receives the tenant, client IP, token
+and action (`sign_in` or `sign_up`). It should verify the provider's
+token for the expected site and action. A rejected or missing token is
+a 403. Provider failures are 500 responses.
+
+## Remembered devices
+
+Configure `Config.RememberDeviceKey` and set
+`TenantSettings.RememberDevice`. With the cookie carrier, include
+`"remember_device": true` when completing a password sign-in with its
+second factor on `POST /continue`. The handler sets a Secure, HttpOnly,
+host-only cookie lasting up to 30 days. Keep the signing key shared
+between instances. Rotating it ends existing trust.
+
+The browser can skip the second factor on later password sign-ins.
+Sessions from these sign-ins record the `remembered_device` authentication
+method and single-factor assurance. Operations requiring recent MFA still
+need a real second factor. Ordinary sign-out leaves trust in place.
+Explicitly revoking the session that granted trust or revoking all the
+user's sessions ends it. Revoking other sessions also revokes other device
+grants.
+
 ## Rate limiting
 
-Six-digit codes and passwords are guessable without throttling, so set
-`Options.Limiter`. Its `Allow` receives an `authhttp.Attempt` and returns
-false to refuse the request with 429 `rate_limited`
-(`temporarily_unavailable` on the OAuth endpoints), or an error for 500.
-Keep its counters in shared storage, such as a `store.CounterStore`, when
-there is more than one server process.
+The default limiter uses `Auth.CounterStore()`, or the counters set in
+`Options.CounterStore`. It counts requests by client IP before tenant
+resolution and by tenant and account after decoding credentials. It uses
+a one-minute burst window and a five-minute window with three times the
+burst budget. Recovery mail and sign-up default to 20 requests per
+minute per IP and five per address. Password sign-in allows 40 per IP
+and 20 per address. A refused request returns 429 `rate_limited`.
+
+Override the policy with `Options.Limiter`. Use shared counters when
+there is more than one server process. An error from a limiter is a 500.
+With a custom limiter, an OAuth rejection uses `temporarily_unavailable`.
 
 `Allow` is called twice for a credential:
 

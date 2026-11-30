@@ -1,0 +1,3 @@
+kind: Added
+body: Tenants can enable passwordless email codes, browser-bound magic links and first-passkey sign-up. authhttp applies default IP and account limits, and supports tenant bot challenges and opt-in remembered devices. Repeated password failures lock the address temporarily and a verified account can clear its lock with a confirmation POST. Apply the new attempts table and expiry index from sqlstore.Schema when upgrading.
+time: 2026-11-30T22:40:54.766745+09:00

@@ -59,6 +59,13 @@ type TenantSettings struct {
 	// it, so changing it makes registered passkeys unusable. The default
 	// is the host of the first web origin.
 	RPID string
+	// Passwordless enables email sign-in, email sign-up and passkey sign-up.
+	// Email delivery requires Config.Mailer. Passkey sign-up also requires passkeys.
+	Passwordless bool
+	// RequireChallenge asks authhttp to verify a bot challenge before public sign-in and sign-up.
+	RequireChallenge bool
+	// RememberDevice lets users remember a browser after completing MFA.
+	RememberDevice bool
 	// Session sets how long sessions last.
 	Session SessionPolicy
 	// Providers are the social login providers of the tenant. Their
@@ -263,6 +270,12 @@ func (t *Tenant) usable() error {
 
 // newTenant returns the handle of a tenant with normalized settings s.
 func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
+	if s.Passwordless && (a.mailer == nil || a.pending == nil) {
+		return nil, errors.New("authent: passwordless requires a Mailer and PendingStore")
+	}
+	if s.RememberDevice && len(a.deviceKey) == 0 {
+		return nil, errors.New("authent: remembering devices requires Config.RememberDeviceKey")
+	}
 	idle, absolute := s.Session.IdleTimeout, s.Session.AbsoluteTimeout
 	if idle == 0 {
 		idle = defaultIdleTimeout
@@ -434,6 +447,9 @@ func isLoopback(host string) bool {
 // storedSettings are the settings kept in core.Tenant.Settings. The ID,
 // domain and state have columns of their own.
 type storedSettings struct {
+	Passwordless            bool             `json:"passwordless,omitempty"`
+	RequireChallenge        bool             `json:"require_challenge,omitempty"`
+	RememberDevice          bool             `json:"remember_device,omitempty"`
 	Name                    string           `json:"name,omitempty"`
 	Issuer                  string           `json:"issuer,omitempty"`
 	LoginURL                string           `json:"login_url,omitempty"`
@@ -472,6 +488,7 @@ func clientSecretAAD(tenant string, p storedProvider) []byte {
 
 func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
 	st := storedSettings{
+		Passwordless: s.Passwordless, RequireChallenge: s.RequireChallenge, RememberDevice: s.RememberDevice,
 		Name: s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, Origins: s.Origins, RPID: s.RPID,
 		ClientMetadataDocuments: s.ClientMetadataDocuments, OAuthResources: s.OAuthResources,
 		IdleTimeout: s.Session.IdleTimeout, AbsoluteTimeout: s.Session.AbsoluteTimeout,
@@ -505,6 +522,7 @@ func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 		return TenantSettings{}, err
 	}
 	s := TenantSettings{
+		Passwordless: st.Passwordless, RequireChallenge: st.RequireChallenge, RememberDevice: st.RememberDevice,
 		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, Origins: st.Origins, RPID: st.RPID,
 		ClientMetadataDocuments: st.ClientMetadataDocuments, OAuthResources: st.OAuthResources,
 		Session:  SessionPolicy{IdleTimeout: st.IdleTimeout, AbsoluteTimeout: st.AbsoluteTimeout},

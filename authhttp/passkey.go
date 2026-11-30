@@ -9,11 +9,18 @@ import (
 
 func (h *Handler) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Pending string `json:"pending"`
-		StepUp  bool   `json:"step_up"`
+		Pending   string `json:"pending"`
+		StepUp    bool   `json:"step_up"`
+		Challenge string `json:"challenge"`
 	}
 	if !h.decode(w, r, &in) {
 		return
+	}
+	if !in.StepUp && in.Pending == "" {
+		if err := h.verifyChallenge(r, "sign_in", in.Challenge); err != nil {
+			h.fail(w, r, err)
+			return
+		}
 	}
 	var sessionToken string
 	var err error
@@ -39,7 +46,12 @@ func (h *Handler) passkeySignIn(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
+	done, ok := h.limitAccount(w, r, secretAccount("pending", in.Pending))
+	if !ok {
+		return
+	}
 	res, err := h.tenant(r).SignIn(r.Context(), authent.PasskeyAssertion{Pending: in.Pending, Response: in.Response})
+	done(err)
 	h.result(w, r, res, err)
 }
 func (h *Handler) passkeyRegisterBegin(w http.ResponseWriter, r *http.Request) {

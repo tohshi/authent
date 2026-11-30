@@ -12,6 +12,7 @@ func (h *Handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 		Pending         string          `json:"pending"`
 		TOTP            string          `json:"totp"`
 		RecoveryCode    string          `json:"recovery_code"`
+		RememberDevice  bool            `json:"remember_device"`
 		PasskeyPending  string          `json:"passkey_pending"`
 		PasskeyResponse json.RawMessage `json:"passkey_response"`
 	}
@@ -36,7 +37,7 @@ func (h *Handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.tenant(r).Continue(r.Context(), in.Pending, c)
 	done(err)
-	h.result(w, r, res, err)
+	h.resultWithDevice(w, r, res, err, in.RememberDevice)
 }
 func (h *Handler) beginTOTP(w http.ResponseWriter, r *http.Request) {
 	token, err := h.carrier.Token(r)

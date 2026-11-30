@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -184,6 +185,43 @@ func TestLimiterRejectionOnOAuthEndpoints(t *testing.T) {
 		h.ServeHTTP(w, r)
 		if w.Code != http.StatusTooManyRequests || strings.TrimSpace(w.Body.String()) != `{"error":"temporarily_unavailable"}` {
 			t.Errorf("%s: status = %d, body = %s", path, w.Code, w.Body)
+		}
+	}
+}
+
+func TestDefaultLimiterUsesIPAndNormalizedAccountAcrossHandlers(t *testing.T) {
+	m := &capturingMailer{}
+	a, err := authent.New(authent.Config{
+		Store: authent.NewMemoryStore(), Mailer: m, Password: &authent.PasswordPolicy{},
+		Tenant: &authent.TenantSettings{Domain: "app.example"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &client{t: t, h: authhttp.New(a, authhttp.Options{})}
+	for i := range 6 {
+		address := fmt.Sprintf("192.0.2.%d:1234", i+1)
+		email := "alice@example.com"
+		if i == 5 {
+			email = "Alice@EXAMPLE.COM"
+			c.h = authhttp.New(a, authhttp.Options{})
+		}
+		res := c.do("POST", "/password-reset/request", fmt.Sprintf(`{"email":%q}`, email), func(r *http.Request) { r.RemoteAddr = address })
+		if i < 5 {
+			res.want(t, http.StatusNoContent, "")
+		} else {
+			res.want(t, http.StatusTooManyRequests, authent.CodeRateLimited)
+		}
+	}
+	for i := range 21 {
+		res := c.do("POST", "/password-reset/request", fmt.Sprintf(`{"email":"user%d@example.com"}`, i), func(r *http.Request) {
+			r.RemoteAddr = "[2001:db8::1]:4321"
+			r.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i+1))
+		})
+		if i < 20 {
+			res.want(t, http.StatusNoContent, "")
+		} else {
+			res.want(t, http.StatusTooManyRequests, authent.CodeRateLimited)
 		}
 	}
 }

@@ -68,6 +68,9 @@ type Identity struct {
 type NewIdentity struct {
 	Email         string
 	EmailVerified bool
+	// Passkey, if set, is the first passkey, stored in the same transaction.
+	// Its subject is assigned from the created identity.
+	Passkey *webauthn.Credential
 	// Link, if set, links the new identity to an external account in the
 	// same transaction.
 	Link *Link
@@ -101,6 +104,7 @@ type Hooks struct {
 type Store interface {
 	OAuthStore
 	OrganizationStore
+	AttemptStore
 	// CreateTenant stores a new tenant. It returns ErrExists if a tenant
 	// has the same ID, or the same non-empty domain.
 	CreateTenant(ctx context.Context, t Tenant) error
@@ -200,6 +204,8 @@ type Store interface {
 	// FlowToken returns the identity ID of an unexpired token of kind
 	// without consuming it, or ErrNotFound.
 	FlowToken(ctx context.Context, tenant, hash, kind string, now time.Time) (string, error)
+	// ConsumeToken consumes a token and returns its current enabled, verified identity.
+	ConsumeToken(ctx context.Context, tenant, hash, kind string, now time.Time) (Identity, error)
 	// ResetWithToken atomically consumes a reset token, deletes the
 	// other reset tokens of its identity, changes the password, marks the
 	// email verified, and deletes the identity's sessions. If the email

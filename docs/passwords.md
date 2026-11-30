@@ -2,6 +2,9 @@
 
 [← authent README](../README.md)
 
+See [Lockout and bot challenges](http.md#lockout-and-bot-challenges)
+for the default password lockout window and the email unlock flow.
+
 `Config.Password` enables password accounts and sign-in; leave it nil
 to disable them. The zero `PasswordPolicy` follows NIST SP 800-63B for a
 password used as a single factor.

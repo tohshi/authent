@@ -62,13 +62,18 @@ import (
 	"time"
 
 	"github.com/tohshi/authent"
+	"github.com/tohshi/authent/store"
 )
 
 // Options configures a Handler. The zero value is safe.
 type Options struct {
-	// Limiter decides whether a request may go on. Nil permits all
-	// requests.
+	// Limiter replaces the default rate policy for authentication and recovery.
 	Limiter Limiter
+	// CounterStore supplies the default limiter. Nil uses Auth.CounterStore.
+	CounterStore store.CounterStore
+	// ChallengeVerifier checks proof from a bot challenge for tenants that
+	// set RequireChallenge.
+	ChallengeVerifier ChallengeVerifier
 	// Carrier carries the session token. The default is Cookie{}.
 	Carrier Carrier
 	// Codec decodes request bodies and encodes responses. The default is
@@ -100,14 +105,15 @@ type Options struct {
 // Handler serves the endpoints of authent and provides middleware for the
 // application's own handlers.
 type Handler struct {
-	a       *authent.Auth
-	carrier Carrier
-	codec   Codec
-	errs    ErrorMapper
-	cross   *http.CrossOriginProtection
-	mux     *http.ServeMux
-	limiter Limiter
-	tenants TenantResolver
+	a         *authent.Auth
+	carrier   Carrier
+	codec     Codec
+	errs      ErrorMapper
+	cross     *http.CrossOriginProtection
+	mux       *http.ServeMux
+	limiter   Limiter
+	challenge ChallengeVerifier
+	tenants   TenantResolver
 
 	socialResponse SocialResponse
 	clientIP       func(*http.Request) string
@@ -175,7 +181,14 @@ type Attempt struct {
 
 // New returns a Handler for a.
 func New(a *authent.Auth, o Options) *Handler {
-	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter, tenants: o.TenantResolver, socialResponse: o.SocialResponse, clientIP: o.ClientIP}
+	h := &Handler{a: a, carrier: o.Carrier, codec: o.Codec, errs: o.ErrorMapper, cross: o.CrossOrigin, limiter: o.Limiter, challenge: o.ChallengeVerifier, tenants: o.TenantResolver, socialResponse: o.SocialResponse, clientIP: o.ClientIP}
+	if h.limiter == nil {
+		counters := o.CounterStore
+		if counters == nil {
+			counters = a.CounterStore()
+		}
+		h.limiter = defaultLimiter{counters: counters, clientIP: func(a Attempt) string { return h.requestIP(a.Request) }}
+	}
 	if h.tenants == nil {
 		h.tenants = Host(a)
 	}
@@ -196,6 +209,13 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux = http.NewServeMux()
 	h.mux.HandleFunc("POST /sign-up", h.signUp)
 	h.mux.HandleFunc("POST /sign-in", h.signIn)
+	h.mux.HandleFunc("POST /email/start", h.startEmail)
+	h.mux.HandleFunc("POST /email/sign-in", func(w http.ResponseWriter, r *http.Request) { h.completeEmail(w, r, false) })
+	h.mux.HandleFunc("POST /email/sign-up", func(w http.ResponseWriter, r *http.Request) { h.completeEmail(w, r, true) })
+	h.mux.HandleFunc("POST /passkey/sign-up/begin", h.passkeySignUpBegin)
+	h.mux.HandleFunc("POST /passkey/sign-up/finish", h.passkeySignUpFinish)
+	h.mux.HandleFunc("POST /account-unlock/request", h.requestAccountUnlock)
+	h.mux.HandleFunc("POST /account-unlock/complete", h.unlockAccount)
 	h.mux.HandleFunc("POST /step-up", h.stepUp)
 	h.mux.HandleFunc("POST /continue", h.continueSignIn)
 	h.mux.HandleFunc("POST /totp/begin", h.beginTOTP)
@@ -401,8 +421,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 type credentials struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Email     string `json:"email"`
+	Password  string `json:"password"`
+	Challenge string `json:"challenge"`
 }
 
 func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -431,6 +452,11 @@ func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := h.verifyChallenge(r, "sign_up", in.Challenge); err != nil {
+		done(err)
+		h.fail(w, r, err)
+		return
+	}
 	res, err := h.tenant(r).SignUp(r.Context(), authent.SignUp{Email: in.Email, Password: in.Password})
 	done(err)
 	h.result(w, r, res, err)
@@ -445,7 +471,12 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := h.tenant(r).SignIn(r.Context(), authent.Password{Email: in.Email, Password: in.Password})
+	if err := h.verifyChallenge(r, "sign_in", in.Challenge); err != nil {
+		done(err)
+		h.fail(w, r, err)
+		return
+	}
+	res, err := h.tenant(r).SignInPassword(r.Context(), authent.Password{Email: in.Email, Password: in.Password}, h.deviceToken(r))
 	done(err)
 	h.result(w, r, res, err)
 }
@@ -507,6 +538,10 @@ type issuedBody struct {
 // the request carried is ended once a new one is issued, so that a
 // browser never holds two.
 func (h *Handler) result(w http.ResponseWriter, r *http.Request, res *authent.Result, err error) {
+	h.resultWithDevice(w, r, res, err, false)
+}
+
+func (h *Handler) resultWithDevice(w http.ResponseWriter, r *http.Request, res *authent.Result, err error, remember bool) {
 	if err == nil {
 		if v := r.URL.Query()["interaction"]; len(v) > 0 {
 			if len(v) != 1 {
@@ -522,6 +557,9 @@ func (h *Handler) result(w http.ResponseWriter, r *http.Request, res *authent.Re
 	if err != nil {
 		h.fail(w, r, err)
 		return
+	}
+	if remember {
+		h.rememberDevice(w, r, res.Session)
 	}
 	h.writeResult(w, r, res, res.Session != nil && h.issue(w, r, res.Session))
 }

@@ -58,6 +58,14 @@ func (s *Store) Schema() []string {
 		"expires_at BIGINT NOT NULL",
 		"PRIMARY KEY (tenant_id, token_hash)",
 	}, map[string]string{"pending_expires_idx": "expires_at"})...)
+	out = append(out, s.createTable("attempts", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL",
+		"counter_key " + s.pick("TEXT", "VARBINARY(64)", "TEXT") + " NOT NULL",
+		"window_id " + s.pick("TEXT", "VARBINARY(36)", "TEXT") + " NOT NULL",
+		"attempts BIGINT NOT NULL",
+		"expires_at BIGINT NOT NULL",
+		"PRIMARY KEY (tenant_id, counter_key)",
+	}, map[string]string{"attempts_expires_idx": "expires_at"})...)
 	out = append(out, s.createTable("flow_tokens", []string{
 		"tenant_id " + s.tenantType() + " NOT NULL",
 		"token_hash " + s.pick("TEXT", "VARBINARY(64)", "TEXT") + " NOT NULL",

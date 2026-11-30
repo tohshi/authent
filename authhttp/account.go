@@ -11,16 +11,18 @@ import (
 // withClient returns r with the authent.ClientInfo of its client, which
 // sessions record.
 func (h *Handler) withClient(r *http.Request) *http.Request {
-	var ip string
-	if h.clientIP != nil {
-		ip = h.clientIP(r)
-	} else if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		ip = host
-	} else {
-		ip = r.RemoteAddr
-	}
-	c := authent.ClientInfo{IP: ip, UserAgent: r.UserAgent()}
+	c := authent.ClientInfo{IP: h.requestIP(r), UserAgent: r.UserAgent()}
 	return r.WithContext(authent.WithClientInfo(r.Context(), c))
+}
+
+func (h *Handler) requestIP(r *http.Request) string {
+	if h.clientIP != nil {
+		return h.clientIP(r)
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
 }
 
 // sessionToken returns the session token of r. If r carries none, it

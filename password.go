@@ -232,7 +232,7 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	)
 	switch c := c.(type) {
 	case Password:
-		res, subject, o.code, err = t.signInPassword(ctx, c)
+		res, subject, o.code, err = t.signInPassword(ctx, c, "")
 	case PasskeyAssertion:
 		res, subject, err = t.signInPasskey(ctx, c)
 	default:
@@ -241,14 +241,27 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	return res, o.result(ctx, res, subject, err)
 }
 
+// SignInPassword signs in with a password and an optional device token from
+// RememberDevice. An expired, revoked or unrecognized token falls back to
+// the normal second-factor flow.
+func (t *Tenant) SignInPassword(ctx context.Context, c Password, deviceToken string) (*Result, error) {
+	o := t.observe(OpSignIn)
+	if err := t.usable(); err != nil {
+		return nil, o.done(ctx, "", err)
+	}
+	res, subject, code, err := t.signInPassword(ctx, c, deviceToken)
+	o.code = code
+	return res, o.result(ctx, res, subject, err)
+}
+
 // signInPassword returns, besides the result, a more specific Code for
 // the Event than the error carries.
-func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, string, Code, error) {
-	subject, code, err := t.authenticatePassword(ctx, c)
+func (t *Tenant) signInPassword(ctx context.Context, c Password, deviceToken string) (*Result, string, Code, error) {
+	subject, code, err := t.passwordAttempt(ctx, c)
 	if err != nil {
 		return nil, "", code, err
 	}
-	mfa, err := t.secondFactorResult(ctx, subject, mfaState{Method: authn.MethodPassword})
+	mfa, err := t.secondFactorResultWithDevice(ctx, subject, mfaState{Method: authn.MethodPassword}, deviceToken)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -262,6 +275,10 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, strin
 // secondFactorResult returns StepSecondFactor if subject has a second
 // factor, after passing first, or nil.
 func (t *Tenant) secondFactorResult(ctx context.Context, subject string, state mfaState) (*Result, error) {
+	return t.secondFactorResultWithDevice(ctx, subject, state, "")
+}
+
+func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject string, state mfaState, deviceToken string) (*Result, error) {
 	var factors []FactorKind
 	_, lookupErr := t.a.core.TOTP(ctx, t.id, subject)
 	switch {
@@ -285,6 +302,18 @@ func (t *Tenant) secondFactorResult(ctx context.Context, subject string, state m
 		factors = append(factors, FactorPasskey)
 	}
 	if len(factors) > 0 {
+		if trusted, err := t.deviceTrusted(ctx, subject, deviceToken); err != nil {
+			return nil, err
+		} else if trusted {
+			now := t.a.now()
+			token, s, err := t.sessions.CreateFactors(ctx,
+				authn.Principal{Subject: subject, Method: state.Method, AuthTime: now},
+				authn.Principal{Subject: subject, Method: authn.MethodRememberedDevice, AuthTime: now})
+			if err != nil {
+				return nil, err
+			}
+			return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, nil
+		}
 		pending, err := t.newMFAPending(ctx, subject, state)
 		if err != nil {
 			return nil, err

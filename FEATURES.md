@@ -8,17 +8,20 @@
 |---|---|
 | Self-service sign-up | `Tenant.SignUp` requires a `Mailer`. New and existing addresses both receive the `verify_email` response and one mail. |
 | Password sign-in | `Tenant.SignIn` verifies a dummy hash for unknown users. Disabled users get the same error as an incorrect password. |
+| Passwordless email | Verified accounts without passkeys can sign in with an eight-digit code or a magic link. The same proofs can verify a new account before creation. Proofs expire after five minutes, allow five attempts and can be used once. HTTP magic links are bound to the initiating browser. |
+| Passkey-only sign-up | After email verification, a discoverable passkey is registered before the first session and saved in the same transaction as the account. |
+| Password lockout | Ten failed password sign-ins lock the normalized address until its 15-minute window expires. A verified account can clear that window with a single-use token submitted by POST. |
 | Email normalization | WHATWG email syntax with an ASCII local part, A-label domains, lowercase, and a 254-byte limit. `NormalizeEmail` is available for migrations. |
 | Password policy | Defaults to 15–1024 Unicode code points after NFC normalization. Supports an exact-match blocklist and Pwned Passwords range queries. A breach check must succeed for the request to proceed. |
 | Password hashing | Argon2id PHC hashes use bounded parameters. Hashing waits for one of `GOMAXPROCS` slots, and a request that is abandoned while waiting is not hashed. The defaults follow the RFC 9106 second recommendation of 64 MiB, three passes, and four lanes. Optional HMAC-SHA-256 peppers carry a key ID, and hashes using retired peppers are upgraded on sign-in. |
 | Password import | `Users.ImportPasswordHash` accepts Argon2id, bcrypt, Werkzeug scrypt, and Django PBKDF2-SHA256 with costs bounded near common defaults: Argon2id up to 1 GiB, 32 passes and 4 GiB·passes, bcrypt cost 14, scrypt N·r·p up to 2^22 and 256 MiB, and PBKDF2 2,000,000 iterations. Outdated hashes are upgraded on successful password sign-in. |
 | Trusted provisioning | `Users.CreatePassword` creates a password account and returns its ID. `InsertUser` and `UserCreated` run inside the creation transaction. |
-| Suspension and deletion | `Users.SetDisabled` changes a mapped boolean or timestamp flag; disabling also ends the user's reset and verification tokens, so enabling does not revive them. `Users.Delete` removes the user, credentials, and live relationships in one transaction. |
+| Suspension and deletion | `Users.SetDisabled` changes a mapped boolean or timestamp flag; disabling also ends the user's durable mail tokens, so enabling does not revive them. `Users.Delete` removes the user, credentials, and live relationships in one transaction. |
 | Email verification and password reset | Single-use tokens expire after 30 minutes. A sign-up password takes effect only when its verification token is used. Password reset revokes existing sessions. A failing Mailer does not change the response. |
 | TOTP and recovery codes | Confirmed enrollment, encrypted TOTP secrets, and single-use recovery codes. An enrollment ends with the session that began it. |
 | Passkeys | WebAuthn registration, discoverable sign-in, and use as a second factor. A registration ends with the session that began it. |
 | Step-up authentication | Password, TOTP, recovery code, or passkey reauthentication rotates the session token. Five failed password, TOTP, or recovery code attempts end the session; each attempt is counted before it is checked. |
-| Password change | `Tenant.ChangePassword` checks the current password from a recent session, applies the policy, and can end the user's other sessions. Wrong current passwords count as failed step-ups. `AddPassword` sets a first password for a social-only account. |
+| Password change | `Tenant.ChangePassword` checks the current password from a recent session, applies the policy, and can end the user's other sessions. Wrong current passwords count as failed step-ups. `AddPassword` sets a first password for an account without one. |
 | Email change | `Tenant.RequestEmailChange` mails a token to the new address without revealing whether it has an account; `ConfirmEmailChange` makes it the verified address, ends tokens mailed to the old one, keeps sessions and links, and notifies the old address. |
 | Factor management | `Tenant.Factors` lists the password, TOTP key, remaining recovery codes, named passkeys and links. From a recent session, users remove passkeys and TOTP and regenerate recovery codes; removing the last password, passkey or link is refused atomically. |
 | Account deletion | `Tenant.DeleteAccount` deletes the user from a recent session, as `Users.Delete` does. |
@@ -44,6 +47,7 @@
 | Authentication context | Sessions carry `auth_time`, RFC 8176 `amr` values, and an `acr` for single-factor or multifactor authentication. |
 | Session validation | Every use checks the session's tenant and whether the user still exists and is enabled. |
 | Session management | `Users.ListSessions` lists unexpired sessions. `RevokeSession` ends one by ID, and `RevokeSessions` ends all of the user's sessions in that tenant. Users list and end their own sessions with `Tenant.Sessions`, `RevokeSession` and `RevokeOtherSessions`. |
+| Remembered devices | An optional signed, tenant-bound cookie lets a browser skip the second factor on later password sign-ins for up to 30 days. It shares session revocation and records single-factor assurance. |
 | Devices | Sessions record the client IP and user agent of `authent.WithClientInfo` and when they were last used, written at most once a minute with the idle timeout. |
 
 ## Storage
@@ -73,7 +77,8 @@
 | Bearer tokens | The `Header` carrier accepts session tokens in the `Authorization` header. |
 | Request protection | `http.CrossOriginProtection` checks state-changing requests when using cookies. The default codec accepts JSON bodies. OAuth endpoints for browser-based clients allow CORS instead. |
 | Customization | Replace the carrier, codec, error mapper, tenant resolver, or social callback response. Default error responses contain a code. |
-| Rate limiting | `authhttp.Options.Limiter` lets the application supply a policy and counters. It is asked before the tenant is resolved, and again per account (normalized email, or a digest of the session, pending ID or mailed token) after the body is decoded; `authhttp.Reporter` reports the outcome. |
+| Rate limiting | `authhttp` applies default per-IP and per-account limits to sign-in, sign-up, codes and recovery. Replace the policy with `Options.Limiter` or supply counters through `Options.CounterStore`. |
+| Bot challenges | A tenant can require a proof before public sign-in and sign-up. The application supplies a CAPTCHA or other verifier as `authhttp.Options.ChallengeVerifier`. |
 | Tenant resolution | Requests resolve by host by default. `authhttp.PathValue` and custom resolvers support other routing schemes. Unknown hosts return `tenant_not_found`. |
 | Social endpoints | `/social/{provider}/start` and `/callback` bind the flow to the browser with a short-lived `__Host-` cookie. |
 
@@ -144,8 +149,8 @@ fuzz targets.
   FAPI, and OAuth implicit or hybrid flows.
 - JWE, JWS JSON serialization, nested JWTs, and Ed448.
 - WebAuthn Android SafetyNet attestation.
-- Apple and Microsoft multi-tenant sign-in, provider token storage, SMS
-  or email one-time codes, magic links, and automatic account lockout.
+- Apple and Microsoft multi-tenant sign-in, provider token storage, and
+  SMS one-time codes.
 - Admin UI and HTTP admin endpoints, and public API-key support.
 - Non-SQL core stores, ORM-specific adapters, and automatic migrations
   between authent versions. See release notes for schema changes.

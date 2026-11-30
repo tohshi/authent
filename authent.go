@@ -62,6 +62,8 @@ type Auth struct {
 	totp      *TOTPPolicy
 	secrets   Secrets
 	mailer    Mailer
+	deviceKey []byte
+	counters  store.CounterStore
 	passkey   *PasskeyPolicy
 	orgs      *OrganizationPolicy
 
@@ -79,6 +81,9 @@ func New(c Config) (*Auth, error) {
 		c.Hooks.UserCreated != nil && c.Hooks.UserCreatedWithConnection != nil {
 		return nil, errors.New("authent: only one hook for each user creation step may be configured")
 	}
+	if len(c.RememberDeviceKey) != 0 && len(c.RememberDeviceKey) < 32 {
+		return nil, errors.New("authent: Config.RememberDeviceKey must be at least 32 bytes")
+	}
 	if c.Store == nil {
 		return nil, errors.New("authent: Config.Store is nil")
 	}
@@ -88,6 +93,7 @@ func New(c Config) (*Auth, error) {
 		observer:  c.Observer,
 		hooks:     c.Hooks,
 		mailer:    c.Mailer,
+		deviceKey: slices.Clone(c.RememberDeviceKey),
 		passkey:   c.Passkey,
 		secrets:   c.Secrets,
 		now:       c.now,
@@ -109,6 +115,10 @@ func New(c Config) (*Auth, error) {
 	}
 	if a.ephemeral == nil {
 		a.ephemeral = c.Store.Ephemeral()
+	}
+	a.counters, _ = a.ephemeral.(store.CounterStore)
+	if a.counters == nil {
+		a.counters = durableCounter{a}
 	}
 	// Social login needs it too, but its providers are data, which New
 	// does not see: StartSocial fails without it.

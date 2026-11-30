@@ -23,16 +23,18 @@ var ErrUnauthenticated = errors.New("authent: unauthenticated")
 type Method string
 
 const (
-	MethodPassword Method = "password"
-	MethodJWT      Method = "jwt"
-	MethodSession  Method = "session"
-	MethodOIDC     Method = "oidc"
-	MethodTOTP     Method = "totp"
-	MethodHOTP     Method = "hotp"
-	MethodRecovery Method = "recovery_code"
-	MethodWebAuthn Method = "webauthn"
-	MethodDPoP     Method = "dpop"
-	MethodAPIKey   Method = "apikey"
+	MethodPassword         Method = "password"
+	MethodRememberedDevice Method = "remembered_device"
+	MethodEmail            Method = "email"
+	MethodJWT              Method = "jwt"
+	MethodSession          Method = "session"
+	MethodOIDC             Method = "oidc"
+	MethodTOTP             Method = "totp"
+	MethodHOTP             Method = "hotp"
+	MethodRecovery         Method = "recovery_code"
+	MethodWebAuthn         Method = "webauthn"
+	MethodDPoP             Method = "dpop"
+	MethodAPIKey           Method = "apikey"
 	// MethodSocial is a sign-in vouched for by a social login provider.
 	MethodSocial Method = "social"
 )
