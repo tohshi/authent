@@ -296,3 +296,43 @@ Group membership changes retry on concurrent updates, so a directory
 that adds several members at once loses none. `Tenant.Directory(ctx,
 token)` exposes the same operations to applications that serve SCIM
 another way.
+
+## API keys
+
+`Config.APIKeys` enables API keys, with which programs act as a user or
+an organization. They are not tied to organizations: a user can have
+keys in an application without them.
+
+```go
+a, err := authent.New(authent.Config{ /* ... */ APIKeys: &authent.APIKeyPolicy{Prefix: "acme"}})
+
+key, secret, err := t.APIKeys().Create(ctx, authent.NewAPIKey{
+	Owner:     rebac.Obj(authent.OrganizationType, org.ID), // or rebac.Obj("user", userID)
+	Name:      "CI deploys",
+	Scopes:    []string{"deploy"},
+	ExpiresAt: time.Now().Add(90 * 24 * time.Hour),
+})
+// Show secret once: "acme_<id>_<secret>". authent keeps its SHA-256 hash.
+list, err := t.APIKeys().List(ctx, key.Owner)
+err = t.APIKeys().Revoke(ctx, key.ID)
+```
+
+- Keys have the format of `internal/apikey`: the prefix, a public ID and
+  a secret with a checksum, so that secret scanners recognize them and
+  mistyped keys fail before a store lookup. Every key expires, at most
+  `APIKeyPolicy.MaxLifetime` (one year by default) after it is created.
+- `t.AuthenticateAPIKey(ctx, secret)` returns the key. Keys that are
+  malformed, unknown, revoked or expired, or whose owner is deleted or a
+  disabled user, fail with `invalid_api_key`; Events tell
+  `api_key_revoked` and `api_key_expired` apart.
+- `t.CheckAPIKey(ctx, key, permission, object)` checks with the owner as
+  the subject: `user:<id>`, or `organization:<id>`, which the schema
+  must allow where organizations get access, such as
+  `relation reader: [user, organization]`. A user's key passes no
+  organization policy, so organizations that require their provider or
+  two factors deny access through their membership. Scopes are for the
+  application: check them with `key.HasScope`.
+- Deleting a user or an organization deletes its keys.
+
+`authhttp.Handler.RequireAPIKey` authenticates `Authorization: Bearer
+<key>` and stores the key for `authhttp.APIKeyFrom`.

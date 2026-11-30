@@ -233,3 +233,22 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestGenerateAndParse(t *testing.T) {
+	key, id, hash, err := Generate("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotID, gotHash, ok := Parse("acme", key)
+	if !ok || gotID != id || gotHash != hash {
+		t.Fatalf("Parse = %q, %x, %v", gotID, gotHash, ok)
+	}
+	for _, bad := range []string{key[:len(key)-1] + "a", "other" + key[4:], ""} {
+		if _, _, ok := Parse("acme", bad); ok && bad != key {
+			t.Errorf("Parse(%q) accepted", bad)
+		}
+	}
+	if _, _, _, err := Generate("A"); err == nil {
+		t.Error("Generate accepted an invalid prefix")
+	}
+}

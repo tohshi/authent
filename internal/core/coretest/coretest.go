@@ -75,6 +75,7 @@ func Run(t *testing.T, c Config) {
 		{"ConcurrentDomainVerification", testConcurrentDomainVerification},
 		{"SCIMConnections", testSCIMConnections},
 		{"SCIMResources", testSCIMResources},
+		{"APIKeys", testAPIKeys},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

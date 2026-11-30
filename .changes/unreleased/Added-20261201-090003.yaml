@@ -1,0 +1,3 @@
+kind: Added
+body: 'API keys: with `Config.APIKeys`, `Tenant.APIKeys` creates, lists and revokes expiring keys owned by a user or an organization, with a name and scopes; authent keeps only the hash of their secret. `Tenant.AuthenticateAPIKey` and `authhttp.Handler.RequireAPIKey` verify them, and `Tenant.CheckAPIKey` authorizes their owner, without the organization access that a policy requiring a provider or two factors withholds. Deleting a user or an organization deletes its keys. `sqlstore` adds the `api_keys` table.'
+time: 2026-12-01T09:00:03.000000+09:00

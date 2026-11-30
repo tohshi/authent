@@ -203,6 +203,13 @@ const (
 	// CodeGroupNotFound is a SCIM group that the connection has not
 	// provisioned.
 	CodeGroupNotFound Code = "group_not_found"
+	// CodeInvalidAPIKey is an API key that is malformed, unknown,
+	// revoked or expired, or whose owner no longer exists or is
+	// disabled.
+	CodeInvalidAPIKey Code = "invalid_api_key"
+	// CodeAPIKeyNotFound is a management request for an API key that
+	// does not exist.
+	CodeAPIKeyNotFound Code = "api_key_not_found"
 )
 
 // Codes that appear only in Events. Errors carry CodeInvalidCredentials
@@ -211,6 +218,10 @@ const (
 const (
 	// CodeUnknownUser is a sign-in for an email without an account.
 	CodeUnknownUser Code = "unknown_user"
+	// CodeAPIKeyRevoked and CodeAPIKeyExpired are API keys that were
+	// revoked or expired.
+	CodeAPIKeyRevoked Code = "api_key_revoked"
+	CodeAPIKeyExpired Code = "api_key_expired"
 	// CodeAccountDisabled is a sign-in or session of a disabled user.
 	CodeAccountDisabled Code = "account_disabled"
 )

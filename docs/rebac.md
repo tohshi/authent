@@ -66,7 +66,10 @@ users table as well.
 
 [Organizations](organizations.md) keep their members as tuples of the
 `organization` type. Deleting an organization removes the tuples that
-refer to it in the same way. The tuple removals appear as deletions in the
+refer to it in the same way. `Tenant.Check` applies the policies of the
+user's organizations, and `Tenant.CheckAPIKey` checks with the owner of
+an [API key](organizations.md#api-keys), a user or an organization, as
+the subject. The tuple removals appear as deletions in the
 tenant's history. `Relationships.Prune` discards old history.
 
 ## Query behavior

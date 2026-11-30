@@ -62,6 +62,7 @@ func (m *MemoryStore) DeleteIdentity(ctx context.Context, tenant, id string) err
 			delete(m.oauth, k)
 		}
 	}
+	m.deleteAPIKeysLocked(tenant, core.UserType, id)
 	for k := range m.scim {
 		if k.tenant == tenant && k.typ == core.SCIMUser && k.id == id {
 			delete(m.scim, k)

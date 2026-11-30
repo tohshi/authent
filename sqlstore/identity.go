@@ -381,6 +381,9 @@ func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
 				return fmt.Errorf("sqlstore: deleting user's %s: %w", table, err)
 			}
 		}
+		if err := s.deleteAPIKeys(ctx, tx, tenant, core.UserType, u.ID); err != nil {
+			return err
+		}
 		q := s.rebind("DELETE FROM " + s.table("scim_resources") + " WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?")
 		if _, err := tx.ExecContext(ctx, q, tenant, core.SCIMUser, u.ID); err != nil {
 			return fmt.Errorf("sqlstore: deleting user's SCIM resources: %w", err)

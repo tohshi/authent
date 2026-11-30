@@ -146,6 +146,9 @@ func (s *Store) DeleteOrganization(ctx context.Context, tenant, id string) error
 		if err := r.deleteReference(ctx, tx, core.OrganizationType, id); err != nil {
 			return err
 		}
+		if err := s.deleteAPIKeys(ctx, tx, tenant, core.OrganizationType, id); err != nil {
+			return err
+		}
 		if err := s.deleteSCIMConnection(ctx, tx, tenant, "org_id", id); err != nil {
 			return err
 		}

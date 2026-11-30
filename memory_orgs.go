@@ -83,6 +83,7 @@ func (m *MemoryStore) DeleteOrganization(ctx context.Context, tenant, id string)
 			m.deleteSCIMConnectionLocked(tenant, c.ID)
 		}
 	}
+	m.deleteAPIKeysLocked(tenant, core.OrganizationType, id)
 	for dk := range m.domainClaims {
 		if dk.tenant == tenant && dk.org == id {
 			delete(m.domainClaims, dk)

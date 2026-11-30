@@ -124,7 +124,8 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | Just-in-time provisioning | With `JoinRole`, users who sign in through the organization's provider, or with a verified address in a verified domain, join the organization. |
 | Organization policy | `RequireProvider` and `RequireMFA` make `Tenant.Check` ignore a member's relationship to the organization unless the session signed in through its provider or passed two factors, and report `sso_required` or `mfa_required`. |
 | SCIM provisioning | `Handler.SCIM` is a SCIM 2.0 service provider for users and groups, authenticated by per-connection bearer tokens that `RotateSCIMToken` replaces. Groups map to organization roles; deactivating or deleting a user ends their membership. Patches accept the forms of Okta and Microsoft Entra ID. |
-| Cleanup | Deleting an organization removes its invitations, domains, SCIM connections and every tuple that refers to it; deleting a user removes their memberships. |
+| API keys | `Tenant.APIKeys` creates, lists and revokes expiring keys owned by a user or an organization, with a name and scopes. `AuthenticateAPIKey` and `authhttp.RequireAPIKey` verify them; `CheckAPIKey` authorizes the owner. authent keeps only a hash. |
+| Cleanup | Deleting an organization removes its invitations, domains, SCIM connections, API keys and every tuple that refers to it; deleting a user removes their memberships. |
 
 ## Identity provider and MCP
 
@@ -156,6 +157,6 @@ fuzz targets.
 - WebAuthn Android SafetyNet attestation.
 - Apple and Microsoft multi-tenant sign-in, provider token storage, and
   SMS one-time codes.
-- Admin UI and HTTP admin endpoints, and public API-key support.
+- Admin UI and HTTP admin endpoints.
 - Non-SQL core stores, ORM-specific adapters, and automatic migrations
   between authent versions. See release notes for schema changes.

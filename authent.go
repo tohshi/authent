@@ -68,6 +68,7 @@ type Auth struct {
 	passkey   *PasskeyPolicy
 	orgs      *OrganizationPolicy
 	resolver  Resolver
+	apiKeys   *APIKeyPolicy
 
 	metadataClients      *metadataClients
 	httpClient           *http.Client
@@ -114,6 +115,12 @@ func New(c Config) (*Auth, error) {
 		p := *c.Organizations
 		p.Roles = slices.Clone(p.Roles)
 		a.orgs = &p
+	}
+	if c.APIKeys != nil {
+		var err error
+		if a.apiKeys, err = checkAPIKeys(c.APIKeys); err != nil {
+			return nil, err
+		}
 	}
 	a.resolver = c.Resolver
 	if a.resolver == nil {

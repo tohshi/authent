@@ -64,7 +64,7 @@ type OrganizationStore interface {
 	// none.
 	UpdateOrganization(ctx context.Context, tenant string, o Organization) error
 	// DeleteOrganization deletes an organization, its invitations,
-	// domains and SCIM connections with their resources, and
+	// domains, API keys and SCIM connections with their resources, and
 	// the live tuples that refer to it as an object or subject,
 	// atomically. It returns ErrNotFound if there is no such
 	// organization.
