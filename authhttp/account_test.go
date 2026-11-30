@@ -142,7 +142,11 @@ func TestSessionsEndpoints(t *testing.T) {
 	if len(sessions) != 2 {
 		t.Fatalf("sessions = %v", sessions)
 	}
+	// Sessions created in the same clock tick may list in either order.
 	mine, theirs := sessions[0].(map[string]any), sessions[1].(map[string]any)
+	if theirs["current"] == true {
+		mine, theirs = theirs, mine
+	}
 	if mine["current"] != true || theirs["current"] != false || theirs["ip"] != "192.0.2.9" || theirs["user_agent"] != "Phone" {
 		t.Errorf("sessions = %v", sessions)
 	}
