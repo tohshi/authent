@@ -64,6 +64,7 @@ type Session struct {
 // Subject, which is Record.Subject.
 type state struct {
 	Subject    string                    `json:"-"`
+	ID         string                    `json:"id"`
 	Issuer     string                    `json:"iss,omitempty"`
 	Factors    []Factor                  `json:"factors"`
 	CSRFToken  string                    `json:"csrf"`
@@ -74,6 +75,12 @@ type state struct {
 
 // Subject returns the authenticated subject.
 func (s *Session) Subject() string { return s.st.Subject }
+
+// ID is a random identifier of the session, unrelated to its token. It
+// is created with the session and stays the same when the token is
+// rotated or the session steps up, so that it can name the session to
+// other parties, such as the "sid" claim of OpenID Connect.
+func (s *Session) ID() string { return s.st.ID }
 
 // Handle identifies the session without revealing its token, for showing
 // a subject's sessions and revoking one with Manager.Revoke. It changes
@@ -159,8 +166,8 @@ func decode(key string, r Record) (*Session, error) {
 		return nil, fmt.Errorf("session: decoding stored session: %w", err)
 	}
 	s.st.Subject = r.Subject
-	if s.st.Subject == "" || len(s.st.Factors) == 0 {
-		return nil, errors.New("session: stored session has no subject or factors")
+	if s.st.Subject == "" || s.st.ID == "" || len(s.st.Factors) == 0 {
+		return nil, errors.New("session: stored session has no subject, ID or factors")
 	}
 	return s, nil
 }
@@ -271,9 +278,14 @@ func (m *Manager) CreateFactors(ctx context.Context, principals ...authn.Princip
 	if p.Subject == "" || p.Method == "" {
 		return "", nil, errors.New("session: principal without subject or method")
 	}
+	id, err := newToken()
+	if err != nil {
+		return "", nil, err
+	}
 	now := m.now()
 	s := &Session{st: state{
 		Subject:    p.Subject,
+		ID:         id,
 		Issuer:     p.Issuer,
 		Factors:    []Factor{m.factor(p)},
 		CreatedAt:  now,

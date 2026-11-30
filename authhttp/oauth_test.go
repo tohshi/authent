@@ -236,7 +236,7 @@ func TestOpenIDProvider(t *testing.T) {
 	if status.Active {
 		t.Fatal("refresh token replay did not revoke the grant")
 	}
-	// Step-up gives the session a new ID; the ID token still signs it out.
+	// Step-up gives the session a new token; the ID token still signs it out.
 	stepped := call("POST", "/step-up", creds, "application/json", cookie)
 	assertStatus(stepped, 200)
 	if got := stepped.Result().Cookies(); len(got) != 1 {

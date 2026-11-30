@@ -45,12 +45,20 @@ and `redirect_uris`. authent accepts public metadata clients with the
 `none` authentication method. Show the URL as well as the asserted client
 name on the consent page. Every authorization by a metadata client
 requires consent. A metadata client can request refresh tokens by listing
-`refresh_token` in `grant_types`. All refresh tokens rotate on use.
+`refresh_token` in `grant_types`, and ES256 ID tokens with
+`id_token_signed_response_alg`. All refresh tokens rotate on use. Grants
+and consents of a metadata client end when what it is allowed changes:
+its redirect URIs, scopes, refresh grant or ID token algorithm. Changing
+its name or the formatting of the document ends nothing.
 
 The built-in fetcher resolves public addresses and connects to the
 validated address directly. Fetches refuse redirects and have five-second
 and 32 KiB limits. Valid responses are cached according to HTTP freshness
-headers, up to an hour. A custom RoundTripper set through
+headers, up to an hour, and failures for 30 seconds. Concurrent requests
+for one document share a fetch. At most 32 fetches run at once, and a
+fetch waits up to two seconds for one of them; a tenant has at most 8,
+and a registrable domain at most 2. A fetch beyond these limits fails
+with `CodeRateLimited`. A custom RoundTripper set through
 `Config.ClientMetadataHTTPClient` is responsible for enforcing
 public-address egress itself.
 

@@ -79,9 +79,29 @@ func (u *Users) RevokeSession(ctx context.Context, id, sessionID string) error {
 	o := u.t.observe(OpRevokeUserSession)
 	subject, err := u.sessionSubject(ctx, id)
 	if err == nil {
-		err = u.t.sessions.Revoke(ctx, subject, sessionID)
+		err = u.revokeSession(ctx, subject, sessionID)
 	}
 	return o.done(ctx, subject, err)
+}
+
+func (u *Users) revokeSession(ctx context.Context, subject, sessionID string) error {
+	if sessionID == "" {
+		return nil
+	}
+	sessions, err := u.t.sessions.List(ctx, subject)
+	if err != nil {
+		return err
+	}
+	// A session being rotated is briefly stored under both tokens; end
+	// both. Rotation fails if its old record is deleted underneath it.
+	for _, s := range sessions {
+		if s.ID() == sessionID {
+			if err := u.t.sessions.Revoke(ctx, subject, s.Handle()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // RevokeSessions ends all sessions of the user in this tenant.

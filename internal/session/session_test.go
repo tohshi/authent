@@ -796,3 +796,41 @@ func TestTypedValues(t *testing.T) {
 		t.Fatal("Delete removed another value")
 	}
 }
+
+func TestIDSurvivesRotationAndStepUp(t *testing.T) {
+	m, _, _ := setup(t)
+	ctx := context.Background()
+	token, s, err := m.Create(ctx, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, other, err := m.Create(ctx, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ID() == "" || s.ID() == other.ID() || s.ID() == s.Handle() || s.ID() == token {
+		t.Fatalf("ID %q is not a fresh identifier (other %q, handle %q)", s.ID(), other.ID(), s.Handle())
+	}
+	rotated, r, err := m.Rotate(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, up, err := m.StepUp(ctx, rotated, authn.Principal{Subject: "alice", Method: authn.MethodTOTP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ID() != s.ID() || up.ID() != s.ID() || up.Handle() == s.Handle() {
+		t.Fatalf("ID changed: created %q, rotated %q, stepped up %q", s.ID(), r.ID(), up.ID())
+	}
+	list, err := m.List(ctx, "alice")
+	if err != nil || len(list) != 2 || !slices.ContainsFunc(list, func(l *Session) bool { return l.ID() == s.ID() }) {
+		t.Fatalf("listed sessions do not carry the ID: %v", err)
+	}
+}
+
+func TestDecodeRejectsSessionWithoutID(t *testing.T) {
+	data := `{"factors":[{"method":"pwd","time":"2026-01-01T00:00:00Z"}],"csrf":"c"}`
+	if _, err := decode("k", Record{Subject: "alice", Version: 1, Data: []byte(data)}); err == nil {
+		t.Fatal("session without an ID decoded")
+	}
+}

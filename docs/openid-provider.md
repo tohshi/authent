@@ -35,10 +35,20 @@ issuer and subject, the issuer or endpoint URL as audience, and a unique
 `jti` with an expiration at most five minutes ahead. Replacing a client
 registration invalidates its grants and consents.
 
-To rotate, stage the next key and allow clients to fetch the updated JWKS,
-then activate it. The JWKS and discovery documents may be cached for five
-minutes, so wait at least that long between the two steps. The previous key remains in JWKS so relying parties can
-verify existing tokens. Remove retired keys after their retention period.
+ID tokens are signed with the client's `IDTokenSigningAlg`, its
+`id_token_signed_response_alg`: RS256, the OpenID Connect default, unless
+the client registers ES256. Each algorithm has its own staged and active
+key, so a tenant whose clients do not all register ES256 needs an active
+RS256 key; without a key for a client's algorithm, its token requests
+fail with a server error. Access tokens use the same key, or, when no ID
+token is issued, another active key.
+
+To rotate, stage the next key of an algorithm and allow clients to fetch
+the updated JWKS, then activate it. The JWKS and discovery documents may
+be cached for five minutes, so wait at least that long between the two
+steps. Activation retires the active key of the same algorithm, which
+remains in JWKS so relying parties can verify existing tokens. Remove
+retired keys after their retention period.
 
 ## Login and consent
 
@@ -87,13 +97,14 @@ resource verifying JWTs locally can accept a revoked JWT until it expires.
 Use the discovery document's `end_session_endpoint` to end the OP browser
 session. A post-logout redirect requires a signed ID token hint and an
 exactly registered post-logout URI. The hint must be for the signed-in
-user; its `sid` may be older than the session, which changes its ID on
-step-up. A relying party may also post the logout form from its own
-site; it then needs an ID token hint, and continues as a GET, which
-carries the session cookie. Without a post-logout redirect, the browser
-gets a minimal "signed out" page. The application can also submit a
-same-origin POST, without a hint, to end its browser session; it gets
-204.
+user. The `sid` claim of ID tokens is the session's `Session.ID`, a random
+value that stays the same through token rotation and step-up; a hint
+issued in an earlier session of the same user still ends the current one.
+A relying party may also post the logout form from its own site; it then
+needs an ID token hint, and continues as a GET, which carries the session
+cookie. Without a post-logout redirect, the browser gets a minimal
+"signed out" page. The application can also submit a same-origin POST,
+without a hint, to end its browser session; it gets 204.
 
 - [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
 - [RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)

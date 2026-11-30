@@ -106,7 +106,7 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | Feature | Details |
 |---|---|
 | OpenID Connect provider | Authorization code with S256 PKCE, confidential client authentication, ID tokens, UserInfo, consent, and RP-initiated logout. |
-| Discovery and key rotation | OpenID Connect discovery, RFC 8414 authorization-server metadata, and tenant JWKS with staged, active, and retired signing keys. |
+| Discovery and key rotation | OpenID Connect discovery, RFC 8414 authorization-server metadata, and tenant JWKS with staged, active, and retired RS256 and ES256 signing keys. ID tokens follow the client's `id_token_signed_response_alg`, RS256 by default. |
 | Access and refresh tokens | RFC 9068 JWT access tokens, introspection, revocation, and rotating refresh tokens. |
 | MCP authorization server | Targets MCP 2026-07-28. Supports public clients, Client ID Metadata Documents, and resource indicators that bind audience and scope to the resource. |
 | Protected resources | `authent/resource` verifies access tokens by JWT or introspection, checks audience and scopes, and supports DPoP proof binding and replay detection. Serves RFC 9728 metadata and authorization challenges. |

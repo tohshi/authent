@@ -14,8 +14,9 @@ import (
 
 // Session is a signed-in user's session.
 type Session struct {
-	// ID identifies the session without revealing its token. It changes
-	// when the token does.
+	// ID identifies the session without revealing its token. It is
+	// random, created with the session, and stays the same when the token
+	// is rotated, as by StepUp. ID tokens carry it as the "sid" claim.
 	ID      string
 	Tenant  string
 	Subject string
@@ -96,7 +97,7 @@ func (t *Tenant) sessionState(ctx context.Context, token string, o *observation)
 
 func (t *Tenant) describeSession(s *session.Session) Session {
 	out := Session{
-		ID:        s.Handle(),
+		ID:        s.ID(),
 		Tenant:    t.id,
 		Subject:   s.Subject(),
 		AuthTime:  s.Principal().AuthTime,
