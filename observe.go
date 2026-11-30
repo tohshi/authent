@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/tohshi/authent/internal/session"
 )
 
 // Observer receives an Event for every flow that a Tenant runs. Adapt it
@@ -25,8 +27,7 @@ func (f ObserverFunc) Observe(ctx context.Context, e Event) { f(ctx, e) }
 
 // Event describes one flow. It never carries credentials or values derived
 // from them: no passwords, tokens, their hashes, or email addresses. Its
-// fields other than Tenant and Subject have a small set of values, so they
-// suit metric labels.
+// request details describe the client and may be high-cardinality.
 type Event struct {
 	Tenant  string
 	Op      Op
@@ -40,12 +41,16 @@ type Event struct {
 	Subject string
 	// Duration is how long the flow took.
 	Duration time.Duration
+	// IP and UserAgent are the bounded request details from WithClientInfo.
+	IP        string
+	UserAgent string
 }
 
 // Op names a flow.
 type Op string
 
 const (
+	OpRecordAccountEvent Op = "record_account_event"
 	OpSignUp             Op = "sign_up"
 	OpSignIn             Op = "sign_in"
 	OpSession            Op = "session"
@@ -169,13 +174,15 @@ func SlogObserver(l *slog.Logger) Observer {
 		if !l.Enabled(ctx, level) {
 			return
 		}
-		attrs := make([]slog.Attr, 0, 6)
+		attrs := make([]slog.Attr, 0, 8)
 		for _, a := range []struct{ key, value string }{
 			{"tenant", e.Tenant},
 			{"op", string(e.Op)},
 			{"outcome", string(e.Outcome)},
 			{"code", string(e.Code)},
 			{"subject", e.Subject},
+			{"ip", e.IP},
+			{"user_agent", e.UserAgent},
 		} {
 			if a.value != "" {
 				attrs = append(attrs, slog.String(a.key, a.value))
@@ -211,7 +218,8 @@ func (o *observation) done(ctx context.Context, subject string, err error) error
 	if obs == nil {
 		return err
 	}
-	e := Event{Tenant: o.t.id, Op: o.op, Duration: time.Since(o.start)}
+	c := session.ClientFrom(ctx)
+	e := Event{Tenant: o.t.id, Op: o.op, Duration: time.Since(o.start), IP: c.IP, UserAgent: c.UserAgent}
 	var ae *Error
 	switch {
 	case err == nil && o.pending:

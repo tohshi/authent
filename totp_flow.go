@@ -230,7 +230,7 @@ func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]strin
 		}
 		return nil, err
 	}
-	if err = t.sessions.RevokeAll(ctx, p.Subject); err != nil {
+	if err = t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), p.Subject); err != nil {
 		return nil, fmt.Errorf("authent: revoking sessions after TOTP enrollment: %w", err)
 	}
 	t.notify(ctx, p.Subject, "", MailFactorAdded, FactorTOTP)
@@ -309,7 +309,7 @@ func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*R
 	if err != nil {
 		subject = ""
 	}
-	return res, o.done(ctx, subject, err)
+	return res, o.signInResult(ctx, res, subject, err)
 }
 
 func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) (*Result, string, error) {

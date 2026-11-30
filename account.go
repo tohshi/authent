@@ -25,7 +25,8 @@ type ClientInfo struct {
 // ClientInfo of the request that creates them, and of the latest request
 // that updates their Session.LastUsedAt, so that a user can tell them
 // apart. The IP is kept to 64 bytes and the user agent to 512. authhttp
-// calls it for every request.
+// calls it for every request. Observer events and SQL account events
+// also include these details.
 func WithClientInfo(ctx context.Context, c ClientInfo) context.Context {
 	return session.WithClient(ctx, session.Client{IP: c.IP, UserAgent: c.UserAgent})
 }
@@ -163,7 +164,7 @@ func (t *Tenant) guessLimited(ctx context.Context, token string, check func() er
 	case err == nil:
 		t.clearStepUpFailures(ctx, token)
 	case errors.Is(err, ErrUnauthenticated) && failures+1 >= MaxStepUpFailures:
-		if destroyErr := t.sessions.Destroy(ctx, token); destroyErr != nil {
+		if destroyErr := t.sessions.Destroy(core.WithSessionEvent(ctx, core.AccountSessionRevoked), token); destroyErr != nil {
 			return errors.Join(err, fmt.Errorf("authent: ending session after failed attempts: %w", destroyErr))
 		}
 		return &Error{Code: CodeInvalidSession, Kind: ErrUnauthenticated, Err: err}

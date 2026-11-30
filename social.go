@@ -222,7 +222,7 @@ func (t *Tenant) CompleteSocial(ctx context.Context, cb SocialCallback) (*Result
 	o := t.observe(OpCompleteSocial)
 	res, subject, code, err := t.completeFlow(ctx, pendingSocial, cb)
 	o.code = code
-	return res, o.result(ctx, res, subject, err)
+	return res, o.signInResult(ctx, res, subject, err)
 }
 
 // completeFlow ends a flow of kind with the callback of its provider.
@@ -354,6 +354,9 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 		return nil, "", "", fmt.Errorf("authent: looking up email: %w", err)
 	}
 
+	if !t.allowSignUp(ctx, email, verified) {
+		return nil, "", "", reject(ErrForbidden, CodeForbidden)
+	}
 	created, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email, EmailVerified: verified, Link: &link}, "", a.coreHooks())
 	switch {
 	case errors.Is(err, core.ErrExists):
@@ -378,6 +381,9 @@ func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, re
 	}
 	if t.a.mailer != nil && !id.EmailVerified {
 		return nil, "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
+	}
+	if err := t.beforeSignIn(ctx, id.ID, authn.MethodSocial); err != nil {
+		return nil, "", "", err
 	}
 	state := mfaState{Method: authn.MethodSocial, ReturnTo: returnTo, Via: via}
 	if link != nil {

@@ -100,7 +100,7 @@ func (t *Tenant) CompleteSSO(ctx context.Context, cb SocialCallback) (*Result, e
 	cb.Provider, cb.SessionToken = "", ""
 	res, subject, code, err := t.completeFlow(ctx, pendingSSO, cb)
 	o.code = code
-	return res, o.result(ctx, res, subject, err)
+	return res, o.signInResult(ctx, res, subject, err)
 }
 
 // startSession creates a session for principals, the factors that the
@@ -112,7 +112,7 @@ func (t *Tenant) startSession(ctx context.Context, principals ...authn.Principal
 			return "", nil, err
 		}
 	}
-	return t.sessions.CreateFactors(ctx, principals...)
+	return t.sessions.CreateFactors(core.WithSessionEvent(ctx, core.AccountSignInSucceeded), principals...)
 }
 
 // join adds user to organization via, whose provider signed them in, and

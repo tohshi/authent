@@ -47,12 +47,14 @@ import (
 
 // Auth is a configured authent. It is safe for concurrent use.
 type Auth struct {
-	core      core.Store
-	ephemeral store.Store
-	observer  Observer
-	hooks     Hooks
-	now       func() time.Time
-	schema    *rebac.Schema
+	core         core.Store
+	ephemeral    store.Store
+	sessionStore store.Store
+	audit        core.AccountEventStore
+	observer     Observer
+	hooks        Hooks
+	now          func() time.Time
+	schema       *rebac.Schema
 
 	// hasher and policy are nil when passwords are disabled.
 	hasher    *password.Hasher
@@ -132,6 +134,11 @@ func New(c Config) (*Auth, error) {
 	a.counters, _ = a.ephemeral.(store.CounterStore)
 	if a.counters == nil {
 		a.counters = durableCounter{a}
+	}
+	a.audit, _ = c.Store.(core.AccountEventStore)
+	a.sessionStore = a.ephemeral
+	if a.audit != nil && a.ephemeral != c.Store.Ephemeral() {
+		a.sessionStore = auditedSessions{Store: a.ephemeral, audit: a.audit}
 	}
 	// Social login needs it too, but its providers are data, which New
 	// does not see: StartSocial fails without it.

@@ -2,6 +2,15 @@
 
 [← authent README](../README.md)
 
+Configure `Hooks.Claims` to add application claims to access tokens, ID
+tokens, and UserInfo. The hook receives the output type, tenant, subject,
+client, audience and effective scopes. For client credentials,
+`SubjectIsClient` identifies a client subject. Scope custom claims by the
+granted scopes, including after refresh when a client can request fewer
+scopes. The built-in protocol and email claims are reserved even when
+absent from the output. A collision or hook error fails token issuance
+or the UserInfo request.
+
 Set the tenant's `Issuer` to the externally visible URL of the OP and mount
 `authhttp.New` there. Configure `Config.Secrets` with an AES-256 key shared
 by the instances that serve the tenant. For a SQL store, include the

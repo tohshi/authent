@@ -98,8 +98,10 @@ out. Upgrades are announced in the release notes.
 To upgrade to the ReBAC schema, apply the statements from `st.Schema()`
 for the new `rebac_tuples` and `rebac_revisions` tables before startup.
 Organizations need the `organizations`, `invitations`,
-`organization_domains`, `scim_connections` and `scim_resources` tables,
-and API keys the `api_keys` table, in the same way.
+`organization_domains`, `scim_connections` and `scim_resources` tables.
+API keys require the `api_keys` table, and durable account events
+require `account_events`. Apply the new table statements before
+deploying a version that uses them.
 
 Call `st.DeleteExpired(ctx)` periodically to remove expired sessions,
 pending authentication challenges, and reset or verification tokens.

@@ -50,6 +50,7 @@ func (s *Store) Check(ctx context.Context) error {
 		{"passkeys", "tenant_id, credential_id, user_id, sign_count, data"},
 		{"links", "tenant_id, issuer, subject, user_id, created_at"},
 		{"oauth", "tenant_id, kind, record_key, subject, version, expires_at, data"},
+		{"account_events", "tenant_id, event_id, event_type, occurred_at, subject, code, client_ip, user_agent"},
 		{"sessions", "tenant_id, token_hash, subject, version, expires_at, data"},
 		{"organizations", "tenant_id, org_id, name, settings, created_at"},
 		{"invitations", "tenant_id, invitation_id, org_id, email, role, inviter, token_hash, created_at, expires_at"},

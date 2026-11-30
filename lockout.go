@@ -34,7 +34,7 @@ func (t *Tenant) passwordAttempt(ctx context.Context, c Password) (string, Code,
 	if window.Count >= passwordFailureLimit {
 		return "", "", reject(ErrRateLimited, CodeAccountLocked)
 	}
-	subject, code, err := t.authenticatePassword(ctx, c)
+	subject, code, err := t.checkPassword(ctx, c, true)
 	if CodeOf(err) != CodeInvalidCredentials {
 		return subject, code, err
 	}

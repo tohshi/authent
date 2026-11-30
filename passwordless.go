@@ -211,7 +211,7 @@ func (t *Tenant) takeEmailProof(ctx context.Context, in EmailProof, purpose Emai
 func (t *Tenant) SignInEmail(ctx context.Context, proof EmailProof) (*Result, error) {
 	o := t.observe(OpSignIn)
 	res, subject, err := t.signInEmail(ctx, proof)
-	return res, o.result(ctx, res, subject, err)
+	return res, o.signInResult(ctx, res, subject, err)
 }
 
 func (t *Tenant) signInEmail(ctx context.Context, proof EmailProof) (*Result, string, error) {
@@ -235,6 +235,9 @@ func (t *Tenant) signInEmail(ctx context.Context, proof EmailProof) (*Result, st
 	if len(passkeys) != 0 {
 		return nil, "", reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
+	if err := t.beforeSignIn(ctx, id.ID, authn.MethodEmail); err != nil {
+		return nil, "", err
+	}
 	mfa, err := t.secondFactorResult(ctx, id.ID, mfaState{Method: authn.MethodEmail})
 	if mfa != nil || err != nil {
 		return mfa, id.ID, err
@@ -255,6 +258,9 @@ func (t *Tenant) SignUpEmail(ctx context.Context, proof EmailProof) (*Result, er
 }
 
 func (t *Tenant) createPasswordless(ctx context.Context, email string, passkey *webauthn.Credential, method authn.Method) (*Result, string, error) {
+	if !t.allowSignUp(ctx, email, true) {
+		return nil, "", reject(ErrForbidden, CodeForbidden)
+	}
 	id, err := t.a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email, EmailVerified: true, Passkey: passkey}, "", t.a.coreHooks())
 	switch {
 	case errors.Is(err, core.ErrExists):

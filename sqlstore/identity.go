@@ -181,6 +181,14 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 				return err
 			}
 		}
+		if err := s.writeAccountEvent(ctx, tx, tenant, id.ID, core.AccountSignedUp, ""); err != nil {
+			return err
+		}
+		if n.Link != nil || n.Passkey != nil {
+			if err := s.writeAccountEvent(ctx, tx, tenant, id.ID, core.AccountFactorsChanged, ""); err != nil {
+				return err
+			}
+		}
 		out = id
 		return nil
 	})
@@ -328,7 +336,11 @@ func (s *Store) SetIdentityDisabled(ctx context.Context, tenant, id string, disa
 		if _, err := tx.ExecContext(ctx, q, s.flagArg(u.disabled, disabled), tenant, arg); err != nil {
 			return fmt.Errorf("sqlstore: setting user disabled flag: %w", err)
 		}
-		return nil
+		kind := core.AccountUserEnabled
+		if disabled {
+			kind = core.AccountUserDisabled
+		}
+		return s.writeAccountEvent(ctx, tx, tenant, user.ID, kind, "")
 	})
 }
 
@@ -391,7 +403,7 @@ func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
 		if _, err := tx.ExecContext(ctx, s.stmt.deleteUser, tenant, arg); err != nil {
 			return fmt.Errorf("sqlstore: deleting user: %w", err)
 		}
-		return nil
+		return s.writeAccountEvent(ctx, tx, tenant, u.ID, core.AccountUserDeleted, "")
 	})
 }
 
@@ -430,13 +442,14 @@ func (s *Store) SetPassword(ctx context.Context, tenant, id, hash string) error 
 		return core.ErrNotFound
 	}
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if _, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id)); err != nil {
+		user, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
+		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, s.stmt.setPassword, tenant, arg, hash, s.now().UnixNano()); err != nil {
 			return fmt.Errorf("sqlstore: setting password: %w", err)
 		}
-		return nil
+		return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountPasswordChanged, "")
 	})
 }
 
@@ -448,7 +461,23 @@ func (s *Store) ReplacePassword(ctx context.Context, tenant, id, old, hash strin
 	if err != nil {
 		return false, nil
 	}
-	res, err := s.conn(ctx).ExecContext(ctx, s.stmt.replacePassword, hash, s.now().UnixNano(), tenant, arg, old)
+	if core.PasswordRehash(ctx) {
+		return s.replacePassword(ctx, s.conn(ctx), tenant, arg, old, hash)
+	}
+	var changed bool
+	err = s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		var err error
+		changed, err = s.replacePassword(ctx, tx, tenant, arg, old, hash)
+		if err != nil || !changed {
+			return err
+		}
+		return s.writeAccountEvent(ctx, tx, tenant, id, core.AccountPasswordChanged, "")
+	})
+	return changed && err == nil, err
+}
+
+func (s *Store) replacePassword(ctx context.Context, db Connection, tenant string, arg any, old, hash string) (bool, error) {
+	res, err := db.ExecContext(ctx, s.stmt.replacePassword, hash, s.now().UnixNano(), tenant, arg, old)
 	if err != nil {
 		return false, fmt.Errorf("sqlstore: replacing password: %w", err)
 	}
