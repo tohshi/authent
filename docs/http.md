@@ -320,6 +320,13 @@ Applications on another framework, or on gRPC, call the methods of
 See [OpenID Connect Provider](openid-provider.md) for OAuth
 endpoints and the login and consent interaction APIs.
 
+## API keys
+
+`h.RequireAPIKey(next)` lets a request through only with a valid API key
+of its tenant in `Authorization: Bearer <key>`. `next` reads it with
+`authhttp.APIKeyFrom` and authorizes with `Tenant.CheckAPIKey`. See
+[API keys](organizations.md#api-keys).
+
 ## SCIM
 
 `h.SCIM()` returns the SCIM 2.0 service provider through which the

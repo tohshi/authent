@@ -62,6 +62,9 @@ type Config struct {
 	// Organizations enables organizations within tenants. It requires
 	// ReBAC; see OrganizationPolicy.
 	Organizations *OrganizationPolicy
+	// APIKeys enables API keys for users and, with Organizations, for
+	// organizations.
+	APIKeys *APIKeyPolicy
 	// Resolver looks up the TXT records that verify the domains of
 	// organizations. The default is net.DefaultResolver.
 	Resolver Resolver

@@ -43,6 +43,7 @@ type MemoryStore struct {
 	domainClaims map[domainKey]core.Domain
 	scimConns    map[tenantKey]core.SCIMConnection
 	scim         map[scimKey]core.SCIMResource
+	apiKeys      map[tenantKey]core.APIKey
 }
 
 type tenantKey struct{ tenant, key string }
@@ -70,6 +71,7 @@ func NewMemoryStore() *MemoryStore {
 		domainClaims: map[domainKey]core.Domain{},
 		scimConns:    map[tenantKey]core.SCIMConnection{},
 		scim:         map[scimKey]core.SCIMResource{},
+		apiKeys:      map[tenantKey]core.APIKey{},
 	}
 }
 

@@ -258,3 +258,31 @@ func init() {
 		ErrRevoked:    authn.ReasonRevoked,
 	})
 }
+
+// Generate returns a new key with prefix, its ID and the SHA-256 hash of
+// its secret, for callers that store keys themselves.
+func Generate(prefix string) (key, id string, hash [sha256.Size]byte, err error) {
+	if !validPrefix(prefix) {
+		return "", "", hash, fmt.Errorf("apikey: invalid prefix %q", prefix)
+	}
+	var raw [idBytes + secretBytes]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", "", hash, fmt.Errorf("apikey: generating key: %w", err)
+	}
+	id = b32.EncodeToString(raw[:idBytes])
+	secret := raw[idBytes:]
+	return format(prefix, id, secret), id, sha256.Sum256(secret), nil
+}
+
+// Parse returns the ID of key and the SHA-256 hash of its secret, or
+// false if key does not have the format of prefix or its checksum fails.
+func Parse(prefix, key string) (id string, hash [sha256.Size]byte, ok bool) {
+	id, secret, ok := parse(prefix, key)
+	if !ok {
+		return "", hash, false
+	}
+	return id, sha256.Sum256(secret), true
+}
+
+// ValidPrefix reports whether prefix can start keys.
+func ValidPrefix(prefix string) bool { return validPrefix(prefix) }

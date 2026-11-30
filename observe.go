@@ -126,6 +126,10 @@ const (
 	OpProvisionUser        Op = "provision_user"
 	OpDeprovisionUser      Op = "deprovision_user"
 	OpProvisionGroup       Op = "provision_group"
+	// The operations on API keys.
+	OpCreateAPIKey       Op = "create_api_key"
+	OpRevokeAPIKey       Op = "revoke_api_key"
+	OpAuthenticateAPIKey Op = "authenticate_api_key"
 	// OpNotify is a security notification mail. Its Event is an error
 	// when the Mailer fails; the operation that sent it still succeeds.
 	OpNotify Op = "notify"
