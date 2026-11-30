@@ -171,6 +171,13 @@ func (m *MemoryStore) SetIdentityDisabled(_ context.Context, tenant, id string, 
 	}
 	i.Disabled = disabled
 	m.identities[k] = i
+	if disabled {
+		for key, tok := range m.flowTokens {
+			if key.tenant == tenant && tok.id == id {
+				delete(m.flowTokens, key)
+			}
+		}
+	}
 	return nil
 }
 

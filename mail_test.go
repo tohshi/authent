@@ -332,7 +332,12 @@ func TestFlowTokensOfDisabledUser(t *testing.T) {
 	if err := f.t.Users().SetDisabled(ctx, id, false); err != nil {
 		t.Fatal(err)
 	}
-	// Neither token changed the account while the user was disabled.
+	// Disabling ended both tokens, so enabling does not revive them.
+	_, err = f.t.ResetPassword(ctx, m.sent[1].Token, attacker)
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+	err = f.t.VerifyEmail(ctx, m.sent[0].Token)
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+	// Neither token changed the account.
 	_, err = f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: attacker})
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
 	if u, err := f.store.Identity(ctx, f.t.ID(), id); err != nil || u.EmailVerified {

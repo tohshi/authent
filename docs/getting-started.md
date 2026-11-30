@@ -86,7 +86,8 @@ Use their IDs with `RevokeSession(ctx, userID, sessionID)`, or call
 tenant.
 
 `SetDisabled(ctx, userID, true)` suspends sign-in and use of existing
-sessions. With SQL, configure the [Disabled flag](storage.md#mapping-an-existing-users-table).
+sessions, and ends the user's password reset and email verification
+tokens. With SQL, configure the [Disabled flag](storage.md#mapping-an-existing-users-table).
 Use `SetDisabled(ctx, userID, false)` to re-enable the user. Revoke sessions
 before re-enabling if you want the user to sign in again.
 

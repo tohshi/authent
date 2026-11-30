@@ -37,8 +37,9 @@ func (u *Users) CreatePassword(ctx context.Context, in SignUp) (string, error) {
 
 // SetDisabled suspends or enables a user. Suspension blocks sign-in and
 // use of existing sessions. To end those sessions, call RevokeSessions.
-// Password reset and email verification tokens of a disabled user fail
-// with CodeInvalidFlowToken and change nothing.
+// Suspension also ends the user's password reset and email verification
+// tokens, so that enabling the user again does not revive a token mailed
+// before; while the user is disabled, no new ones are mailed.
 // With sqlstore, the users mapping must have a Disabled flag.
 func (u *Users) SetDisabled(ctx context.Context, id string, disabled bool) error {
 	o := u.t.observe(OpSetUserDisabled)

@@ -226,8 +226,9 @@ func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (
 }
 
 // flowTokenUsable checks that the token with hash is an unexpired token
-// of kind whose user exists and is not disabled. A token mailed before
-// Users.SetDisabled stays unusable while the user is disabled.
+// of kind whose user exists and is not disabled. Users.SetDisabled
+// deletes the tokens of the user it disables; this check also covers a
+// token issued concurrently with it.
 func (t *Tenant) flowTokenUsable(ctx context.Context, hash, kind string) error {
 	id, err := t.a.core.FlowToken(ctx, t.id, hash, kind, t.a.now())
 	switch {

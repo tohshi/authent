@@ -116,8 +116,11 @@ type Store interface {
 	CreateIdentity(ctx context.Context, tenant string, n NewIdentity, passwordHash string, h Hooks) (Identity, error)
 	// Identity returns the identity with the given ID.
 	Identity(ctx context.Context, tenant, id string) (Identity, error)
-	// SetIdentityDisabled changes the identity's disabled flag. If the
-	// store has no disabled flag, it returns ErrNoDisabledFlag.
+	// SetIdentityDisabled changes the identity's disabled flag. Disabling
+	// also deletes the identity's flow tokens in the same transaction, even
+	// if it was disabled already, so that no token mailed before survives
+	// a later enabling. If the store has no disabled flag, it returns
+	// ErrNoDisabledFlag.
 	SetIdentityDisabled(ctx context.Context, tenant, id string, disabled bool) error
 	// DeleteIdentity deletes an identity, its credentials, and its live
 	// relationships atomically. It returns ErrNotFound if there is no such
