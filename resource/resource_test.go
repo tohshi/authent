@@ -113,4 +113,7 @@ func TestResourceDPoP(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), aud) {
 		t.Fatalf("resource metadata = %d %s", w.Code, w.Body)
 	}
+	if got := w.Header().Get("Cache-Control"); got != "public, max-age=300" {
+		t.Fatalf("resource metadata Cache-Control = %q", got)
+	}
 }
