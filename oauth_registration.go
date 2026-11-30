@@ -92,6 +92,7 @@ type ClientMetadata struct {
 	Scope                    string          `json:"scope,omitempty"`
 	JWKS                     json.RawMessage `json:"jwks,omitempty"`
 	IDTokenSignedResponseAlg string          `json:"id_token_signed_response_alg,omitempty"`
+	BackchannelLogoutURI     string          `json:"backchannel_logout_uri,omitempty"`
 }
 
 // ClientRegistration is the response to a registration (RFC 7591
@@ -196,6 +197,9 @@ func registrationClient(p *ClientRegistrationPolicy, in ClientMetadata) (OAuthCl
 	if len(in.RedirectURIs) > 32 || len(in.PostLogoutRedirectURIs) > 32 {
 		return OAuthClient{}, meta, oauthError(CodeInvalidRedirectURI)
 	}
+	if in.BackchannelLogoutURI != "" && !validOAuthRedirect(in.BackchannelLogoutURI) {
+		return OAuthClient{}, meta, invalid
+	}
 	for _, u := range slices.Concat(in.RedirectURIs, in.PostLogoutRedirectURIs) {
 		if !validOAuthRedirect(u) {
 			return OAuthClient{}, meta, oauthError(CodeInvalidRedirectURI)
@@ -210,6 +214,7 @@ func registrationClient(p *ClientRegistrationPolicy, in ClientMetadata) (OAuthCl
 	c := OAuthClient{
 		GrantTypes: meta.GrantTypes, RedirectURIs: slices.Clone(in.RedirectURIs),
 		PostLogoutRedirectURIs: slices.Clone(in.PostLogoutRedirectURIs), IDTokenSigningAlg: in.IDTokenSignedResponseAlg,
+		BackchannelLogoutURI: in.BackchannelLogoutURI,
 	}
 	if meta.TokenEndpointAuthMethod == "" {
 		meta.TokenEndpointAuthMethod = "client_secret_basic"

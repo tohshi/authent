@@ -44,7 +44,17 @@ func (u *Users) CreatePassword(ctx context.Context, in SignUp) (string, error) {
 // With sqlstore, the users mapping must have a Disabled flag.
 func (u *Users) SetDisabled(ctx context.Context, id string, disabled bool) error {
 	o := u.t.observe(OpSetUserDisabled)
+	var targets []logoutTarget
+	if disabled {
+		var err error
+		if targets, err = u.t.logoutTargets(ctx, id, nil); err != nil {
+			return o.done(ctx, id, err)
+		}
+	}
 	err := u.t.a.core.SetIdentityDisabled(ctx, u.t.id, id, disabled)
+	if err == nil {
+		u.t.sendLogouts(ctx, id, targets)
+	}
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		err = reject(ErrNotFound, CodeUserNotFound)
@@ -104,7 +114,11 @@ func (u *Users) revokeSession(ctx context.Context, subject, sessionID string) er
 			}
 		}
 	}
-	return u.t.sessions.RevokeDevice(ctx, subject, sessionID)
+	if err := u.t.sessions.RevokeDevice(ctx, subject, sessionID); err != nil {
+		return err
+	}
+	u.t.backchannelLogout(ctx, subject, []string{sessionID})
+	return nil
 }
 
 // RevokeSessions ends all sessions of the user in this tenant.
@@ -112,7 +126,7 @@ func (u *Users) RevokeSessions(ctx context.Context, id string) error {
 	o := u.t.observe(OpRevokeUserSessions)
 	subject, err := u.sessionSubject(ctx, id)
 	if err == nil {
-		err = u.t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), subject)
+		err = u.t.revokeAll(ctx, subject)
 	}
 	return o.done(ctx, subject, err)
 }
@@ -177,7 +191,15 @@ func (u *Users) importPasswordHash(ctx context.Context, id, hash string) error {
 // application's writes. An unknown user fails with CodeUserNotFound.
 func (u *Users) Delete(ctx context.Context, id string) error {
 	o := u.t.observe(OpDeleteUser)
-	err := u.t.a.core.DeleteIdentity(ctx, u.t.id, id)
+	// The grants that name the relying parties go with the user.
+	targets, err := u.t.logoutTargets(ctx, id, nil)
+	if err != nil {
+		return o.done(ctx, id, err)
+	}
+	err = u.t.a.core.DeleteIdentity(ctx, u.t.id, id)
+	if err == nil {
+		u.t.sendLogouts(ctx, id, targets)
+	}
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		err = reject(ErrNotFound, CodeUserNotFound)

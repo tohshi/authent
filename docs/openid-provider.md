@@ -292,8 +292,28 @@ cookie. Without a post-logout redirect, the browser gets a minimal
 "signed out" page. The application can also submit a same-origin POST,
 without a hint, to end its browser session; it gets 204.
 
+### Back-channel logout
+
+A relying party with `OAuthClient.BackchannelLogoutURI`, or a
+`backchannel_logout_uri` in its registration, gets a logout token when
+a session that signed in to it ends (OpenID Connect Back-Channel Logout
+1.0): on sign-out, `EndSession`, the revocation of one, other or all
+sessions, a password reset, and when the user is disabled or deleted.
+For the last two, every session that signed in to the client counts.
+The token is a JWT of type `logout+jwt`, signed like the client's ID
+tokens, with `iss`, `aud`, `iat`, `exp` two minutes later, `jti`, `sub`,
+the session's `sid` and the back-channel logout event. authent posts it
+as the `logout_token` form parameter and waits up to five seconds for
+all relying parties of a sign-out; a failure, or a status other than
+2xx, does not fail the sign-out, and the Observer gets an
+`OpBackchannelLogout` error. Redirects are not followed. Without
+`Config.HTTPClient`, only public addresses are reached, as for social
+login providers. The tokens of the client's grants stay valid; revoke
+them with `RevokeGrant` if the sign-out should end them too.
+
 - [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
 - [RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
+- [Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html)
 - [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)
 - [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)
 - [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)

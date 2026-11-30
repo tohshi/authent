@@ -44,6 +44,10 @@ type OAuthClient struct {
 	// proof from the client, so that all its tokens are bound to a key
 	// (RFC 9449 section 5.2).
 	DPoPBoundAccessTokens bool `json:",omitempty"`
+	// BackchannelLogoutURI receives a logout token when a session that
+	// signed in to the client ends (OpenID Connect Back-Channel Logout).
+	// It is https, or http on a loopback host, without a fragment.
+	BackchannelLogoutURI string `json:",omitempty"`
 }
 
 // idTokenAlg returns the algorithm of the client's ID tokens.
@@ -169,6 +173,9 @@ func validClient(c OAuthClient) bool {
 		if err != nil || len(c.JWKS) > 64<<10 || len(keys.Keys) == 0 || len(keys.Keys) > 16 {
 			return false
 		}
+	}
+	if c.BackchannelLogoutURI != "" && !validOAuthRedirect(c.BackchannelLogoutURI) {
+		return false
 	}
 	for _, set := range [][]string{c.RedirectURIs, c.PostLogoutRedirectURIs} {
 		for _, raw := range set {

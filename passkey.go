@@ -153,7 +153,7 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 	case err != nil:
 		return fmt.Errorf("authent: saving passkey: %w", err)
 	}
-	if err := t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), p.Subject); err != nil {
+	if err := t.revokeAll(ctx, p.Subject); err != nil {
 		return fmt.Errorf("authent: revoking sessions after passkey enrollment: %w", err)
 	}
 	t.notify(ctx, p.Subject, "", MailFactorAdded, FactorPasskey)

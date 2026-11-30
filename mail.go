@@ -245,7 +245,7 @@ func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (
 	if err != nil {
 		return nil, "", fmt.Errorf("authent: resetting password: %w", err)
 	}
-	if err = t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), id); err != nil {
+	if err = t.revokeAll(ctx, id); err != nil {
 		return nil, "", fmt.Errorf("authent: revoking sessions after reset: %w", err)
 	}
 	user, err := a.core.Identity(ctx, t.id, id)

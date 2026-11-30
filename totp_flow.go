@@ -230,7 +230,7 @@ func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]strin
 		}
 		return nil, err
 	}
-	if err = t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), p.Subject); err != nil {
+	if err = t.revokeAll(ctx, p.Subject); err != nil {
 		return nil, fmt.Errorf("authent: revoking sessions after TOTP enrollment: %w", err)
 	}
 	t.notify(ctx, p.Subject, "", MailFactorAdded, FactorTOTP)

@@ -213,7 +213,7 @@ func (t *Tenant) hasSecondFactor(ctx context.Context, subject string) (bool, err
 // token is not an error.
 func (t *Tenant) SignOut(ctx context.Context, token string) error {
 	o := t.observe(OpSignOut)
-	err := t.sessions.Destroy(core.WithSessionEvent(ctx, core.AccountSessionRevoked), token)
+	err := t.endSession(ctx, token)
 	if err != nil {
 		err = fmt.Errorf("authent: ending session: %w", err)
 	}
@@ -286,6 +286,7 @@ func (t *Tenant) revokeOtherSessions(ctx context.Context, s *Session) error {
 	if err != nil {
 		return fmt.Errorf("authent: listing sessions: %w", err)
 	}
+	var ended []string
 	for _, other := range sessions {
 		if other.ID() == s.ID {
 			continue
@@ -293,6 +294,13 @@ func (t *Tenant) revokeOtherSessions(ctx context.Context, s *Session) error {
 		if err := t.sessions.Revoke(ctx, s.Subject, other.Handle()); err != nil {
 			return fmt.Errorf("authent: revoking session: %w", err)
 		}
+		ended = append(ended, other.ID())
 	}
-	return t.sessions.RevokeOtherDevices(ctx, s.Subject, s.ID)
+	if err := t.sessions.RevokeOtherDevices(ctx, s.Subject, s.ID); err != nil {
+		return err
+	}
+	if len(ended) != 0 {
+		t.backchannelLogout(ctx, s.Subject, ended)
+	}
+	return nil
 }

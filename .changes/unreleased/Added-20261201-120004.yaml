@@ -1,0 +1,3 @@
+kind: Added
+body: 'OpenID Connect Back-Channel Logout: relying parties with `OAuthClient.BackchannelLogoutURI`, or `backchannel_logout_uri` in a registration, receive a logout token when a session that signed in to them ends, by sign-out, revocation, password reset, or when the user is disabled or deleted. A failed delivery does not fail the sign-out; the Observer gets an `OpBackchannelLogout` error.'
+time: 2026-12-01T12:00:04.000000+09:00
