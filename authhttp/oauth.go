@@ -25,6 +25,7 @@ func (h *Handler) registerOpenID() {
 	h.mux.HandleFunc("POST /token", h.oauthToken)
 	h.mux.HandleFunc("POST /device_authorization", h.deviceAuthorization)
 	h.mux.HandleFunc("POST /device/verify", h.verifyUserCode)
+	h.mux.HandleFunc("POST /register", h.registerClient)
 	h.mux.HandleFunc("GET /userinfo", h.userInfo)
 	h.mux.HandleFunc("POST /userinfo", h.userInfo)
 	h.mux.HandleFunc("POST /revoke", h.revoke)
@@ -344,6 +345,48 @@ func (h *Handler) verifyUserCode(w http.ResponseWriter, r *http.Request) {
 	oauthJSON(w, http.StatusOK, map[string]string{"url": out.URL})
 }
 
+// registerClient serves Dynamic Client Registration (RFC 7591), with
+// an initial access token as a Bearer token if the tenant needs one.
+func (h *Handler) registerClient(w http.ResponseWriter, r *http.Request) {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mt != "application/json" || r.URL.RawQuery != "" {
+		oauthFail(w, invalidOAuthRequest())
+		return
+	}
+	var in authent.ClientMetadata
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		oauthFail(w, decodeError(err))
+		return
+	}
+	if err := json.Unmarshal(body, &in); err != nil {
+		oauthJSON(w, http.StatusBadRequest, map[string]authent.Code{"error": authent.CodeInvalidClientMetadata})
+		return
+	}
+	token := ""
+	if r.Header.Get("Authorization") != "" {
+		if token, err = (Header{}).Token(r); err != nil || token == "" {
+			invalidToken(w)
+			return
+		}
+	}
+	out, err := h.tenant(r).RegisterClient(r.Context(), token, in)
+	if authent.CodeOf(err) == authent.CodeInvalidToken {
+		invalidToken(w)
+		return
+	}
+	if err != nil {
+		oauthFail(w, err)
+		return
+	}
+	oauthJSON(w, http.StatusCreated, out)
+}
+
+func invalidToken(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+	oauthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+}
+
 func (h *Handler) userInfo(w http.ResponseWriter, r *http.Request) {
 	raw, err := (Header{}).Token(r)
 	if err == nil && raw != "" {
@@ -358,8 +401,7 @@ func (h *Handler) userInfo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
-	oauthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+	invalidToken(w)
 }
 
 func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {

@@ -51,6 +51,9 @@ type TenantSettings struct {
 	DeviceURL string
 	// ClientMetadataDocuments enables public clients identified by HTTPS metadata URLs.
 	ClientMetadataDocuments bool
+	// ClientRegistration enables Dynamic Client Registration (RFC 7591)
+	// at /register, within its limits.
+	ClientRegistration *ClientRegistrationPolicy
 	// OAuthResources lists the resource indicators this tenant issues tokens for.
 	OAuthResources []OAuthResource
 	// Origins are the web origins of the tenant's application, such as
@@ -125,6 +128,7 @@ func (t *Tenant) Settings() TenantSettings {
 	s := t.settings
 	s.Origins = slices.Clone(s.Origins)
 	s.OAuthResources, _ = normalizeResources(s.OAuthResources)
+	s.ClientRegistration, _ = normalizeRegistration(s.ClientRegistration)
 	s.Providers = slices.Clone(s.Providers)
 	for i := range s.Providers {
 		s.Providers[i].Scopes = slices.Clone(s.Providers[i].Scopes)
@@ -364,6 +368,9 @@ func normalizeSettings(s TenantSettings) (TenantSettings, error) {
 	if s.OAuthResources, err = normalizeResources(s.OAuthResources); err != nil {
 		return s, err
 	}
+	if s.ClientRegistration, err = normalizeRegistration(s.ClientRegistration); err != nil {
+		return s, err
+	}
 	if s.Session.IdleTimeout < 0 || s.Session.AbsoluteTimeout < 0 {
 		return s, errors.New("negative session timeout")
 	}
@@ -452,21 +459,22 @@ func isLoopback(host string) bool {
 // storedSettings are the settings kept in core.Tenant.Settings. The ID,
 // domain and state have columns of their own.
 type storedSettings struct {
-	Passwordless            bool             `json:"passwordless,omitempty"`
-	RequireChallenge        bool             `json:"require_challenge,omitempty"`
-	RememberDevice          bool             `json:"remember_device,omitempty"`
-	Name                    string           `json:"name,omitempty"`
-	Issuer                  string           `json:"issuer,omitempty"`
-	LoginURL                string           `json:"login_url,omitempty"`
-	ConsentURL              string           `json:"consent_url,omitempty"`
-	DeviceURL               string           `json:"device_url,omitempty"`
-	ClientMetadataDocuments bool             `json:"client_metadata_documents,omitempty"`
-	OAuthResources          []OAuthResource  `json:"oauth_resources,omitempty"`
-	Origins                 []string         `json:"origins,omitempty"`
-	RPID                    string           `json:"rp_id,omitempty"`
-	IdleTimeout             time.Duration    `json:"idle_timeout,omitempty"`
-	AbsoluteTimeout         time.Duration    `json:"absolute_timeout,omitempty"`
-	Providers               []storedProvider `json:"providers,omitempty"`
+	Passwordless            bool                      `json:"passwordless,omitempty"`
+	RequireChallenge        bool                      `json:"require_challenge,omitempty"`
+	RememberDevice          bool                      `json:"remember_device,omitempty"`
+	Name                    string                    `json:"name,omitempty"`
+	Issuer                  string                    `json:"issuer,omitempty"`
+	LoginURL                string                    `json:"login_url,omitempty"`
+	ConsentURL              string                    `json:"consent_url,omitempty"`
+	DeviceURL               string                    `json:"device_url,omitempty"`
+	ClientMetadataDocuments bool                      `json:"client_metadata_documents,omitempty"`
+	ClientRegistration      *ClientRegistrationPolicy `json:"client_registration,omitempty"`
+	OAuthResources          []OAuthResource           `json:"oauth_resources,omitempty"`
+	Origins                 []string                  `json:"origins,omitempty"`
+	RPID                    string                    `json:"rp_id,omitempty"`
+	IdleTimeout             time.Duration             `json:"idle_timeout,omitempty"`
+	AbsoluteTimeout         time.Duration             `json:"absolute_timeout,omitempty"`
+	Providers               []storedProvider          `json:"providers,omitempty"`
 }
 
 // storedProvider is a Provider with its client secret sealed.
@@ -496,7 +504,7 @@ func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) 
 	st := storedSettings{
 		Passwordless: s.Passwordless, RequireChallenge: s.RequireChallenge, RememberDevice: s.RememberDevice,
 		Name: s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, DeviceURL: s.DeviceURL, Origins: s.Origins, RPID: s.RPID,
-		ClientMetadataDocuments: s.ClientMetadataDocuments, OAuthResources: s.OAuthResources,
+		ClientMetadataDocuments: s.ClientMetadataDocuments, OAuthResources: s.OAuthResources, ClientRegistration: s.ClientRegistration,
 		IdleTimeout: s.Session.IdleTimeout, AbsoluteTimeout: s.Session.AbsoluteTimeout,
 	}
 	for _, p := range s.Providers {
@@ -530,7 +538,7 @@ func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 	s := TenantSettings{
 		Passwordless: st.Passwordless, RequireChallenge: st.RequireChallenge, RememberDevice: st.RememberDevice,
 		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, DeviceURL: st.DeviceURL, Origins: st.Origins, RPID: st.RPID,
-		ClientMetadataDocuments: st.ClientMetadataDocuments, OAuthResources: st.OAuthResources,
+		ClientMetadataDocuments: st.ClientMetadataDocuments, OAuthResources: st.OAuthResources, ClientRegistration: st.ClientRegistration,
 		Session:  SessionPolicy{IdleTimeout: st.IdleTimeout, AbsoluteTimeout: st.AbsoluteTimeout},
 		Disabled: c.Disabled,
 	}

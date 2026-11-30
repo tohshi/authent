@@ -76,7 +76,9 @@ const (
 	// OpVerifyUserCode is a user entering its code.
 	OpAuthorizeDevice Op = "authorize_device"
 	OpVerifyUserCode  Op = "verify_user_code"
-	OpContinue        Op = "continue"
+	// OpRegisterClient is a Dynamic Client Registration.
+	OpRegisterClient Op = "register_client"
+	OpContinue       Op = "continue"
 	// OpRequestPasswordReset and OpRequestEmailVerification succeed for
 	// unknown addresses too. Their Event is an error when the mail
 	// could not be sent, although the caller sees success.

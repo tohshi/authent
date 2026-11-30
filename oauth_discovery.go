@@ -53,6 +53,9 @@ func (t *Tenant) AuthorizationServerMetadata() (map[string]any, error) {
 		"client_id_metadata_document_supported":            t.settings.ClientMetadataDocuments,
 		"scopes_supported":                                 oauthScopes(scopes),
 	}
+	if t.settings.ClientRegistration != nil {
+		m["registration_endpoint"] = t.oauthEndpoint("/register")
+	}
 	if t.settings.DeviceURL != "" {
 		m["grant_types_supported"] = append(grants, GrantDeviceCode)
 		m["device_authorization_endpoint"] = t.oauthEndpoint("/device_authorization")
