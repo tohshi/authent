@@ -107,11 +107,20 @@ func signUpBody(email string) string {
 	return fmt.Sprintf(`{"email":%q,"password":%q}`, email, pw)
 }
 
+func provisionPassword(t *testing.T, tenant *authent.Tenant, email string) {
+	t.Helper()
+	if _, err := tenant.Users().CreatePassword(t.Context(), authent.SignUp{Email: email, Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCookieFlow(t *testing.T) {
-	h := authhttp.New(newAuth(t, nil), authhttp.Options{})
+	a := newAuth(t, nil)
+	provisionPassword(t, a.Default(), "Alice@example.com")
+	h := authhttp.New(a, authhttp.Options{})
 	c := &client{t: t, h: h}
 
-	res := c.do("POST", "/sign-up", signUpBody("Alice@example.com"))
+	res := c.do("POST", "/sign-in", signUpBody("Alice@example.com"))
 	res.want(t, http.StatusOK, "")
 	if res.body["next"] != "done" {
 		t.Errorf("body = %v", res.body)
@@ -163,9 +172,11 @@ func TestCookieFlow(t *testing.T) {
 }
 
 func TestHeaderFlow(t *testing.T) {
-	h := authhttp.New(newAuth(t, nil), authhttp.Options{Carrier: authhttp.Header{}})
+	a := newAuth(t, nil)
+	provisionPassword(t, a.Default(), "alice@example.com")
+	h := authhttp.New(a, authhttp.Options{Carrier: authhttp.Header{}})
 	c := &client{t: t, h: h}
-	res := c.do("POST", "/sign-up", signUpBody("alice@example.com"))
+	res := c.do("POST", "/sign-in", signUpBody("alice@example.com"))
 	res.want(t, http.StatusOK, "")
 	if len(res.Result().Cookies()) != 0 {
 		t.Error("the Header carrier set a cookie")
@@ -184,17 +195,22 @@ func TestHeaderFlow(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	h := authhttp.New(newAuth(t, nil), authhttp.Options{})
+	a, err := authent.New(authent.Config{
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}, Mailer: &capturingMailer{},
+		Tenant: &authent.TenantSettings{Domain: "app.example"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provisionPassword(t, a.Default(), "alice@example.com")
+	h := authhttp.New(a, authhttp.Options{})
 	c := &client{t: t, h: h}
-	c.do("POST", "/sign-up", signUpBody("alice@example.com")).want(t, http.StatusOK, "")
-	c.cookies = nil
 	for _, tc := range []struct {
 		name, method, path, body string
 		edit                     func(*http.Request)
 		status                   int
 		code                     authent.Code
 	}{
-		{"exists", "POST", "/sign-up", signUpBody("ALICE@example.com"), nil, 409, authent.CodeAccountExists},
 		{"bad email", "POST", "/sign-up", signUpBody("alice"), nil, 400, authent.CodeInvalidEmail},
 		{"short password", "POST", "/sign-up", `{"email":"bob@example.com","password":"short"}`, nil, 400, authent.CodePasswordTooShort},
 		{"wrong password", "POST", "/sign-in", `{"email":"alice@example.com","password":"wrong wrong wrong"}`, nil, 401, authent.CodeInvalidCredentials},
@@ -254,7 +270,9 @@ func TestServerErrorsHideDetails(t *testing.T) {
 }
 
 func TestMiddleware(t *testing.T) {
-	h := authhttp.New(newAuth(t, nil), authhttp.Options{})
+	a := newAuth(t, nil)
+	provisionPassword(t, a.Default(), "alice@example.com")
+	h := authhttp.New(a, authhttp.Options{})
 	var seen *authent.Session
 	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen, _ = authhttp.SessionFrom(r.Context())
@@ -271,7 +289,7 @@ func TestMiddleware(t *testing.T) {
 		t.Fatalf("anonymous /public = %d, session %v", res.Code, seen)
 	}
 
-	c.do("POST", "/auth/sign-up", signUpBody("alice@example.com")).want(t, http.StatusOK, "")
+	c.do("POST", "/auth/sign-in", signUpBody("alice@example.com")).want(t, http.StatusOK, "")
 	for _, path := range []string{"/private", "/public"} {
 		seen = nil
 		if res := c.do("GET", path, ""); res.Code != http.StatusTeapot || seen == nil || seen.Subject == "" {

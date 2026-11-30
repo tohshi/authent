@@ -58,13 +58,14 @@ func TestRequirePermission(t *testing.T) {
 	if resolved != 0 {
 		t.Fatal("resolved the object without a valid session")
 	}
-	signUp := func(domain string) string {
+	signIn := func(tenant *authent.Tenant, domain string) string {
 		t.Helper()
-		res := c.do("POST", "/auth/sign-up", signUpBody("alice@example.com"), host(domain))
+		provisionPassword(t, tenant, "alice@example.com")
+		res := c.do("POST", "/auth/sign-in", signUpBody("alice@example.com"), host(domain))
 		res.want(t, 200, "")
 		return res.body["session"].(map[string]any)["token"].(string)
 	}
-	tokenA, tokenB := signUp("app.example"), signUp("other.example")
+	tokenA, tokenB := signIn(a.Default(), "app.example"), signIn(other, "other.example")
 	c.header.Set("Authorization", "Bearer "+tokenA)
 	c.do("GET", "/docs/readme", "").want(t, 403, authent.CodeForbidden)
 	t.Log("a signed-in user without the relationship receives 403")

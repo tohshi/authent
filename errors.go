@@ -47,9 +47,8 @@ const (
 	// session that did not authenticate recently enough. StepUp makes it
 	// recent.
 	CodeReauthenticationRequired Code = "reauthentication_required"
-	// CodeMethodDisabled is a request for an authentication method that
-	// is not configured, such as a password sign-in without
-	// Config.Password.
+	// CodeMethodDisabled is a request for an operation that is not
+	// configured, such as password sign-in without Config.Password.
 	CodeMethodDisabled Code = "method_disabled"
 
 	// CodeInvalidCredentials is a wrong email or password.
@@ -79,9 +78,8 @@ const (
 	CodePasswordBlocked Code = "password_blocked"
 	// CodePasswordBreached is a new password found in breach data.
 	CodePasswordBreached Code = "password_breached"
-	// CodeAccountExists is a sign-up for an email that already has an
-	// account in the tenant, or a social login with an account that
-	// cannot be linked to the user with its email automatically.
+	// CodeAccountExists is a trusted provisioning request for an existing
+	// email, or a social login that cannot automatically link to its user.
 	CodeAccountExists Code = "account_exists"
 	// CodeUserNotFound is a management request for a user that does not
 	// exist.

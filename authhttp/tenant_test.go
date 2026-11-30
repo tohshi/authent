@@ -21,8 +21,19 @@ func newTenants(t *testing.T) *authent.Auth {
 
 func host(h string) func(*http.Request) { return func(r *http.Request) { r.Host = h } }
 
+func provisionNamedTenant(t *testing.T, a *authent.Auth, id string) *authent.Tenant {
+	t.Helper()
+	tenant, err := a.Tenant(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provisionPassword(t, tenant, "alice@example.com")
+	return tenant
+}
+
 func TestHostResolver(t *testing.T) {
 	a := newTenants(t)
+	provisionNamedTenant(t, a, "tenant-a")
 	var seen *authent.Tenant
 	h := authhttp.New(a, authhttp.Options{TenantResolver: authhttp.Host(a)})
 	mux := http.NewServeMux()
@@ -37,7 +48,7 @@ func TestHostResolver(t *testing.T) {
 	})))
 	c := &client{t: t, h: mux}
 
-	c.do("POST", "/auth/sign-up", signUpBody("alice@example.com"), host("tenant-a.example.com")).want(t, 200, "")
+	c.do("POST", "/auth/sign-in", signUpBody("alice@example.com"), host("tenant-a.example.com")).want(t, 200, "")
 	if len(c.cookies) != 1 || c.cookies[0].Name != authhttp.DefaultCookieName+".tenant-a" {
 		t.Fatalf("cookies = %v", c.cookies)
 	}
@@ -69,6 +80,9 @@ func TestHostResolver(t *testing.T) {
 
 func TestPathValueResolver(t *testing.T) {
 	a := newTenants(t)
+	provisionNamedTenant(t, a, "tenant-a")
+	provisionNamedTenant(t, a, "tenant-b")
+	provisionPassword(t, a.Default(), "alice@example.com")
 	h := authhttp.New(a, authhttp.Options{TenantResolver: authhttp.PathValue(a, "tenant")})
 	mux := http.NewServeMux()
 	mux.HandleFunc("/t/{tenant}/auth/", func(w http.ResponseWriter, r *http.Request) {
@@ -76,8 +90,8 @@ func TestPathValueResolver(t *testing.T) {
 	})
 	c := &client{t: t, h: mux}
 
-	c.do("POST", "/t/tenant-a/auth/sign-up", signUpBody("alice@example.com")).want(t, 200, "")
-	c.do("POST", "/t/tenant-b/auth/sign-up", signUpBody("alice@example.com")).want(t, 200, "")
+	c.do("POST", "/t/tenant-a/auth/sign-in", signUpBody("alice@example.com")).want(t, 200, "")
+	c.do("POST", "/t/tenant-b/auth/sign-in", signUpBody("alice@example.com")).want(t, 200, "")
 	if len(c.cookies) != 2 {
 		t.Fatalf("cookies = %v, want one per tenant", c.cookies)
 	}
@@ -102,7 +116,7 @@ func TestPathValueResolver(t *testing.T) {
 	c.do("GET", "/t/nope/auth/session", "").want(t, 404, authent.CodeTenantNotFound)
 	// The default tenant is reachable by its ID, with a cookie of its
 	// own.
-	c.do("POST", "/t/default/auth/sign-up", signUpBody("alice@example.com")).want(t, 200, "")
+	c.do("POST", "/t/default/auth/sign-in", signUpBody("alice@example.com")).want(t, 200, "")
 	found := false
 	for _, ck := range c.cookies {
 		found = found || ck.Name == sessionCookie
@@ -114,16 +128,13 @@ func TestPathValueResolver(t *testing.T) {
 
 func TestDisabledTenantHTTP(t *testing.T) {
 	a := newTenants(t)
+	tn := provisionNamedTenant(t, a, "tenant-a")
 	h := authhttp.New(a, authhttp.Options{TenantResolver: authhttp.Host(a), Carrier: authhttp.Header{}})
 	c := &client{t: t, h: h}
-	res := c.do("POST", "/sign-up", signUpBody("alice@example.com"), host("tenant-a.example.com"))
+	res := c.do("POST", "/sign-in", signUpBody("alice@example.com"), host("tenant-a.example.com"))
 	res.want(t, 200, "")
 	token := res.body["session"].(map[string]any)["token"].(string)
 
-	tn, err := a.Tenant(t.Context(), "tenant-a")
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := tn.Settings()
 	s.Disabled = true
 	if _, err := tn.UpdateSettings(t.Context(), s); err != nil {
@@ -140,8 +151,9 @@ func TestDisabledTenantHTTP(t *testing.T) {
 // because nothing chose another one.
 func TestDefaultResolverIsHost(t *testing.T) {
 	a := newTenants(t)
+	provisionNamedTenant(t, a, "tenant-a")
 	c := &client{t: t, h: authhttp.New(a, authhttp.Options{})}
-	res := c.do("POST", "/sign-up", signUpBody("alice@example.com"), host("tenant-a.example.com"))
+	res := c.do("POST", "/sign-in", signUpBody("alice@example.com"), host("tenant-a.example.com"))
 	res.want(t, 200, "")
 	if len(c.cookies) != 1 || c.cookies[0].Name != authhttp.DefaultCookieName+".tenant-a" {
 		t.Fatalf("cookies = %v", c.cookies)

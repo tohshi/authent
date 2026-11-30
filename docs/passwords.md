@@ -2,7 +2,7 @@
 
 [← authent README](../README.md)
 
-`Config.Password` enables sign-up and sign-in with a password; leave it nil
+`Config.Password` enables password accounts and sign-in; leave it nil
 to disable them. The zero `PasswordPolicy` follows NIST SP 800-63B for a
 password used as a single factor.
 

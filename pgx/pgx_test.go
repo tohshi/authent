@@ -139,7 +139,7 @@ func TestNativeTransaction(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	signUp := authent.SignUp{Email: "native@example.com", Password: "what a long test password"}
-	if _, err := a.Default().SignUp(adapter.WithTx(ctx, tx), signUp); err != nil {
+	if _, err := a.Default().Users().CreatePassword(adapter.WithTx(ctx, tx), signUp); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
@@ -149,7 +149,7 @@ func TestNativeTransaction(t *testing.T) {
 	if err := p.QueryRow(ctx, "SELECT count(*) FROM "+prefix+"profiles").Scan(&profiles); err != nil || profiles != 0 {
 		t.Fatalf("profiles after rollback = %d (%v)", profiles, err)
 	}
-	if _, err := a.Default().SignUp(ctx, signUp); err != nil || calls != 2 {
-		t.Fatalf("sign-up after rollback: %v, hook calls=%d", err, calls)
+	if _, err := a.Default().Users().CreatePassword(ctx, signUp); err != nil || calls != 2 {
+		t.Fatalf("user provisioning after rollback: %v, hook calls=%d", err, calls)
 	}
 }

@@ -46,8 +46,8 @@ func TestTenants(t *testing.T) {
 
 		subjects := map[string]string{}
 		for _, tn := range []*authent.Tenant{acme, globex} {
-			if _, err := tn.SignUp(ctx, authent.SignUp{Email: "alice@example.com", Password: pw}); err != nil {
-				t.Fatalf("SignUp(%s): %v", tn.ID(), err)
+			if _, err := tn.Users().CreatePassword(ctx, authent.SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+				t.Fatalf("CreatePassword(%s): %v", tn.ID(), err)
 			}
 			subjects[tn.ID()] = signIn(t, tn, "alice@example.com", pw).Subject
 		}

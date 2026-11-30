@@ -268,7 +268,7 @@ func (t *Tenant) completeSocial(ctx context.Context, cb SocialCallback) (*Result
 		return res, p.Subject, "", nil
 	}
 
-	res, subject, code, err := t.signInSocial(ctx, prov, acct, link)
+	res, subject, code, err := t.signInSocial(ctx, prov, acct, link, st.ReturnTo)
 	if err != nil {
 		return nil, "", code, err
 	}
@@ -278,12 +278,12 @@ func (t *Tenant) completeSocial(ctx context.Context, cb SocialCallback) (*Result
 
 // signInSocial signs in the user of an account, linking or creating them
 // if needed.
-func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalAccount, link core.Link) (*Result, string, Code, error) {
+func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalAccount, link core.Link, returnTo string) (*Result, string, Code, error) {
 	a := t.a
 	id, err := a.core.IdentityByLink(ctx, t.id, link.Issuer, link.Subject)
 	switch {
 	case err == nil:
-		return t.socialSession(ctx, id)
+		return t.socialSession(ctx, id, returnTo)
 	case !errors.Is(err, core.ErrNotFound):
 		return nil, "", "", fmt.Errorf("authent: looking up link: %w", err)
 	}
@@ -318,7 +318,7 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 		case err != nil:
 			return nil, "", "", fmt.Errorf("authent: linking account: %w", err)
 		}
-		return t.socialSession(ctx, existing)
+		return t.socialSession(ctx, existing, returnTo)
 	case !errors.Is(err, core.ErrNotFound):
 		return nil, "", "", fmt.Errorf("authent: looking up email: %w", err)
 	}
@@ -335,18 +335,18 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 	if err := a.ephemeral.DeleteSessions(ctx, t.id, created.ID); err != nil {
 		return nil, "", "", fmt.Errorf("authent: clearing sessions of new user: %w", err)
 	}
-	return t.socialSession(ctx, created)
+	return t.socialSession(ctx, created, returnTo)
 }
 
 // socialSession signs in id after a provider vouched for them.
-func (t *Tenant) socialSession(ctx context.Context, id core.Identity) (*Result, string, Code, error) {
+func (t *Tenant) socialSession(ctx context.Context, id core.Identity, returnTo string) (*Result, string, Code, error) {
 	if id.Disabled {
 		return nil, "", CodeAccountDisabled, reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	if t.a.mailer != nil && !id.EmailVerified {
 		return nil, "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
-	mfa, err := t.secondFactorResult(ctx, id.ID, authn.MethodSocial)
+	mfa, err := t.secondFactorResult(ctx, id.ID, mfaState{Method: authn.MethodSocial, ReturnTo: returnTo})
 	if err != nil {
 		return nil, "", "", err
 	}

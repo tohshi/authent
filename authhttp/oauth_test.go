@@ -91,7 +91,9 @@ func TestOpenIDProvider(t *testing.T) {
 		}
 	}
 	creds := `{"email":"person@example.test","password":"a long unique test password"}`
-	assertStatus(call("POST", "/sign-up", creds, "application/json", nil), 200)
+	if _, err := tenant.Users().CreatePassword(ctx, authent.SignUp{Email: "person@example.test", Password: "a long unique test password"}); err != nil {
+		t.Fatal(err)
+	}
 	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{
 		"client_id": {clientID}, "response_type": {"code"}, "scope": {"openid email"}, "redirect_uri": {redirectURI},

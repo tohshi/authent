@@ -110,7 +110,9 @@ for passwords. The provider *vouches* for the address if it has
   with a provider either: it fails with `email_not_verified`, as for a
   password.
 - A user with a TOTP key or a passkey gets `second_factor`, as after a
-  password; the session then has the AMR `["fed", "otp"]`.
+  password. Complete the second factor with `Continue` and use its
+  `ReturnTo` to resume the original request. A session completed with
+  TOTP has the AMR `["fed", "otp"]`.
 - A provider that sends no valid address fails with `invalid_email` for an
   account that is not linked yet.
 

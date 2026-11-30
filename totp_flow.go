@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -50,6 +51,46 @@ func (t *Tenant) takePending(ctx context.Context, token, kind string) (store.Pen
 		return store.Pending{}, reject(ErrUnauthenticated, CodeInvalidPending)
 	}
 	return p, nil
+}
+
+type mfaState struct {
+	Method   authn.Method `json:"method"`
+	ReturnTo string       `json:"return_to,omitempty"`
+}
+
+func (t *Tenant) newMFAPending(ctx context.Context, subject string, state mfaState) (string, error) {
+	// Keep the method-only format for requests without a return URL.
+	data := []byte(state.Method)
+	if state.ReturnTo != "" {
+		var err error
+		data, err = json.Marshal(state)
+		if err != nil {
+			return "", fmt.Errorf("authent: encoding MFA state: %w", err)
+		}
+	}
+	return t.newPending(ctx, "mfa", subject, data)
+}
+
+func (t *Tenant) takeMFA(ctx context.Context, pending string) (string, mfaState, error) {
+	p, err := t.takePending(ctx, pending, "mfa")
+	if err != nil {
+		return "", mfaState{}, err
+	}
+	method := authn.Method(p.Data)
+	if method == authn.MethodPassword || method == authn.MethodSocial {
+		return p.Subject, mfaState{Method: method}, nil
+	}
+	var state mfaState
+	if err := json.Unmarshal(p.Data, &state); err != nil {
+		return "", mfaState{}, fmt.Errorf("authent: decoding MFA state: %w", err)
+	}
+	if state.Method != authn.MethodSocial {
+		return "", mfaState{}, errors.New("authent: invalid MFA state")
+	}
+	if _, err := t.checkReturnTo(state.ReturnTo); err != nil {
+		return "", mfaState{}, err
+	}
+	return p.Subject, state, nil
 }
 
 // TOTPEnrollment is the secret shown once to an authenticator app.
@@ -201,7 +242,7 @@ func (a totpAdapter) ConsumeRecoveryCode(ctx context.Context, subject string, h 
 	return a.t.a.core.ConsumeRecovery(ctx, a.t.id, subject, h)
 }
 
-// Continue completes a password sign-in with a TOTP or recovery code.
+// Continue completes a sign-in or password reset with a second factor.
 func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*Result, error) {
 	if err := t.usable(); err != nil {
 		return nil, err
@@ -213,11 +254,11 @@ func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*R
 	if t.a.totp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	p, err := t.takePending(ctx, pending, "mfa")
+	subject, state, err := t.takeMFA(ctx, pending)
 	if err != nil {
 		return nil, err
 	}
-	id, err := t.a.core.Identity(ctx, t.id, p.Subject)
+	id, err := t.a.core.Identity(ctx, t.id, subject)
 	if errors.Is(err, core.ErrNotFound) {
 		return nil, reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
@@ -235,7 +276,7 @@ func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*R
 		if err != nil {
 			return nil, err
 		}
-		principal, err = a.Authenticate(ctx, p.Subject, string(c))
+		principal, err = a.Authenticate(ctx, subject, string(c))
 		if errors.Is(err, totp.ErrInvalidCode) || errors.Is(err, totp.ErrNotEnrolled) {
 			return nil, reject(ErrUnauthenticated, CodeInvalidSecondFactor)
 		}
@@ -247,7 +288,7 @@ func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*R
 		if err != nil {
 			return nil, err
 		}
-		principal, err = a.Authenticate(ctx, p.Subject, string(c))
+		principal, err = a.Authenticate(ctx, subject, string(c))
 		if errors.Is(err, totp.ErrInvalidRecoveryCode) {
 			return nil, reject(ErrUnauthenticated, CodeInvalidSecondFactor)
 		}
@@ -258,9 +299,9 @@ func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*R
 		return nil, reject(ErrInvalidInput, CodeInvalidRequest)
 	}
 	now := t.a.now()
-	token, s, err := t.sessions.CreateFactors(ctx, authn.Principal{Subject: p.Subject, Method: firstFactor(p), AuthTime: now}, principal)
+	token, s, err := t.sessions.CreateFactors(ctx, authn.Principal{Subject: subject, Method: state.Method, AuthTime: now}, principal)
 	if err != nil {
 		return nil, fmt.Errorf("authent: creating MFA session: %w", err)
 	}
-	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, nil
+	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}, ReturnTo: state.ReturnTo}, nil
 }

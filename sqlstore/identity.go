@@ -260,6 +260,29 @@ func (s *Store) Identity(ctx context.Context, tenant, id string) (core.Identity,
 	return scanUser(s.conn(ctx).QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
 }
 
+func (s *Store) SetIdentityDisabled(ctx context.Context, tenant, id string, disabled bool) error {
+	u := s.users
+	if u.disabled.Column == "" {
+		return core.ErrNoDisabledFlag
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		user, err := s.lockIdentity(ctx, tx, tenant, id)
+		if err != nil || user.Disabled == disabled {
+			return err
+		}
+		arg, err := s.idArg(user.ID)
+		if err != nil {
+			return err
+		}
+		q := s.rebind("UPDATE " + s.usersTable() + " SET " + s.quote(u.disabled.Column) + " = ? WHERE " +
+			s.quote(u.tenant) + " = ? AND " + s.quote(u.id) + " = ?")
+		if _, err := tx.ExecContext(ctx, q, s.flagArg(u.disabled, disabled), tenant, arg); err != nil {
+			return fmt.Errorf("sqlstore: setting user disabled flag: %w", err)
+		}
+		return nil
+	})
+}
+
 // lockIdentity waits for concurrent writes to the user and sees the
 // current row on databases with row locks. SQLite callers must start
 // writing before taking this read's snapshot.

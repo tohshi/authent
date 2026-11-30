@@ -12,7 +12,7 @@ func TestPasskeyOptionsAndSecondFactor(t *testing.T) {
 		c.Passkey = &PasskeyPolicy{}
 		c.Tenant = &TenantSettings{Name: "Example", Origins: []string{"https://example.com"}}
 	})
-	id, s := f.signUp(t, "alice@example.com")
+	id, s := f.createPasswordSession(t, "alice@example.com")
 	reg, err := f.t.BeginPasskeyRegistration(ctx, s.Token)
 	if err != nil {
 		t.Fatal(err)

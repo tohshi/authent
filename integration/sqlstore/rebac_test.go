@@ -37,7 +37,7 @@ func TestRelationshipsWithTx(t *testing.T) {
 			t.Fatal(err)
 		}
 		tenant := a.Default()
-		if _, err := tenant.SignUp(ctx, authent.SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		if _, err := tenant.Users().CreatePassword(ctx, authent.SignUp{Email: "alice@example.com", Password: pw}); err != nil {
 			t.Fatal(err)
 		}
 		session := signIn(t, tenant, "alice@example.com", pw)
@@ -137,9 +137,9 @@ func TestUserCreatedRelationshipRollback(t *testing.T) {
 		}
 		defer tx.Rollback()
 		txctx := sqlstore.WithTx(ctx, tx)
-		_, err = a.Default().SignUp(txctx, authent.SignUp{Email: "alice@example.com", Password: pw})
+		_, err = a.Default().Users().CreatePassword(txctx, authent.SignUp{Email: "alice@example.com", Password: pw})
 		if !errors.Is(err, hookErr) {
-			t.Fatalf("sign-up = %v, want hook error", err)
+			t.Fatalf("user provisioning = %v, want hook error", err)
 		}
 		if got, err := a.Default().Relationships().Revision(txctx); err != nil || got != 0 {
 			t.Fatalf("revision after hook error = %d, %v, want 0", got, err)

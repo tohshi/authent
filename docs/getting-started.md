@@ -26,6 +26,7 @@ if err := st.Check(ctx); err != nil {
 a, err := authent.New(authent.Config{
 	Store:    st,
 	Password: &authent.PasswordPolicy{},
+	Mailer:   mailer,
 })
 t := a.Default()
 ```
@@ -53,8 +54,9 @@ s, err := t.Session(ctx, res.Session.Token) // only when Next == StepDone
 err = t.SignOut(ctx, token)
 ```
 
-- `SignUp` creates a user. With `Mailer`, it returns `StepVerifyEmail`
-  until the address is verified. `SignIn` returns `StepSecondFactor` when
+- `SignUp` requires a [Mailer](email-recovery.md). New and existing
+  addresses both return `StepVerifyEmail`. A new user follows the link in
+  the verification email before signing in. `SignIn` returns `StepSecondFactor` when
   TOTP or a passkey is enrolled. Only `StepDone` has a `Session` token.
 - Emails are normalized before they are stored, looked up or compared
   (see `authent.NormalizeEmail`): `Alice@Example.COM` and
@@ -69,6 +71,24 @@ err = t.SignOut(ctx, token)
   as `pwd`), its `ACR` (`single` or `mfa`), and is bound to its tenant.
 - Session timeouts are set per tenant with `Config.Tenant.Session`: 30
   minutes idle and 24 hours absolute by default.
+
+## User management
+
+Use `t.Users()` from trusted application code. `CreatePassword` provisions
+an account, applies the password policy and returns the new user ID.
+It works with or without a Mailer. With a Mailer configured, call
+`RequestEmailVerification` to let the user verify the address before
+signing in.
+
+`ListSessions(ctx, userID)` returns unexpired sessions, oldest first.
+Use their IDs with `RevokeSession(ctx, userID, sessionID)`, or call
+`RevokeSessions(ctx, userID)` to end all of that user's sessions in the
+tenant.
+
+`SetDisabled(ctx, userID, true)` suspends sign-in and use of existing
+sessions. With SQL, configure the [Disabled flag](storage.md#mapping-an-existing-users-table).
+Use `SetDisabled(ctx, userID, false)` to re-enable the user. Revoke sessions
+before re-enabling if you want the user to sign in again.
 
 ## Errors
 
@@ -97,10 +117,6 @@ case err != nil && authent.CodeOf(err) == "":
 Failures of the database, the network or the configuration wrap none of
 the kinds and have no code, so they are never mistaken for a rejected
 credential.
-
-With `Mailer` configured, new and existing addresses both get
-`StepVerifyEmail` from sign-up. Without a Mailer, existing addresses
-still fail with `account_exists`.
 
 ## Hooks
 

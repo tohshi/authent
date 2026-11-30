@@ -12,7 +12,7 @@ import (
 
 func TestTOTPContinueAndRecovery(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.TOTP = &TOTPPolicy{} })
-	_, initial := f.signUp(t, "alice@example.com")
+	_, initial := f.createPasswordSession(t, "alice@example.com")
 	enrollment, err := f.t.BeginTOTP(ctx, initial.Token)
 	if err != nil {
 		t.Fatal(err)
