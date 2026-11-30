@@ -104,7 +104,29 @@ func (s *Store) Domains(ctx context.Context, tenant, org string) ([]core.Domain,
 }
 
 func (s *Store) VerifyDomain(ctx context.Context, tenant, org, domain string, at time.Time) error {
-	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+	for attempt := 0; ; attempt++ {
+		err := s.verifyDomain(ctx, tenant, org, domain, at)
+		if err == nil || errors.Is(err, core.ErrExists) || errors.Is(err, core.ErrNotFound) {
+			return err
+		}
+		// A racing verification makes the update fail with a unique
+		// violation, or a deadlock in MySQL, which drivers report
+		// differently. Once the failed work is rolled back, a fresh read
+		// tells.
+		if taken, lookErr := s.domainVerifiedElsewhere(ctx, s.conn(ctx), tenant, org, domain); lookErr == nil && taken {
+			return core.ErrExists
+		}
+		// A deadlock may roll this verification back before the other
+		// commits. Once more, the update waits for it on the unique
+		// index.
+		if attempt == 1 {
+			return err
+		}
+	}
+}
+
+func (s *Store) verifyDomain(ctx context.Context, tenant, org, domain string, at time.Time) error {
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		d, err := s.domainClaim(ctx, tx, tenant, org, domain, true)
 		if err != nil {
 			return err
@@ -114,7 +136,10 @@ func (s *Store) VerifyDomain(ctx context.Context, tenant, org, domain string, at
 		}
 		// Look first, so that a domain verified by another organization
 		// is reported cleanly, before PostgreSQL would abort the
-		// transaction on a unique violation.
+		// transaction on a unique violation. The read takes no lock: in
+		// MySQL, locking a missing row takes a gap lock, on which
+		// concurrent verifications deadlock. A racing verification
+		// fails on the unique index instead.
 		taken, err := s.domainVerifiedElsewhere(ctx, tx, tenant, org, domain)
 		if err != nil {
 			return err
@@ -128,22 +153,10 @@ func (s *Store) VerifyDomain(ctx context.Context, tenant, org, domain string, at
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, core.ErrExists) && !errors.Is(err, core.ErrNotFound) {
-		// A racing verification makes the update fail with a unique
-		// violation. Once the failed work is rolled back, a fresh read
-		// tells.
-		if taken, lookErr := s.domainVerifiedElsewhere(ctx, s.conn(ctx), tenant, org, domain); lookErr == nil && taken {
-			return core.ErrExists
-		}
-	}
-	return err
 }
 
 func (s *Store) domainVerifiedElsewhere(ctx context.Context, tx Connection, tenant, org, domain string) (bool, error) {
 	q := "SELECT org_id FROM " + s.table("organization_domains") + " WHERE tenant_id = ? AND verified_domain = ?"
-	if s.dialect != SQLite {
-		q += " FOR SHARE"
-	}
 	var other string
 	switch err := tx.QueryRowContext(ctx, s.rebind(q), tenant, domain).Scan(&other); {
 	case errors.Is(err, sql.ErrNoRows):
