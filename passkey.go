@@ -318,10 +318,10 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 		if err := t.finishMFA(ctx, id.ID, mfa); err != nil {
 			return nil, "", err
 		}
-		principals = append([]authn.Principal{{Subject: id.ID, Method: mfa.Method, AuthTime: t.a.now()}}, principals...)
+		principals = append([]authn.Principal{{Subject: id.ID, Method: mfa.Method, AuthTime: t.a.now(), Via: mfa.Via}}, principals...)
 		returnTo = mfa.ReturnTo
 	}
-	token, s, err := t.sessions.CreateFactors(ctx, principals...)
+	token, s, err := t.startSession(ctx, principals...)
 	if err != nil {
 		return nil, "", fmt.Errorf("authent: creating passkey session: %w", err)
 	}

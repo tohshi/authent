@@ -1,0 +1,95 @@
+package authhttp_test
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/tohshi/authent"
+	"github.com/tohshi/authent/authhttp"
+	"github.com/tohshi/authent/internal/socialtest"
+	"github.com/tohshi/authent/rebac"
+)
+
+type txtRecords map[string]string
+
+func (r txtRecords) LookupTXT(_ context.Context, name string) ([]string, error) {
+	if v, ok := r[name]; ok {
+		return []string{v}, nil
+	}
+	return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+}
+
+func TestSSOBrowserFlow(t *testing.T) {
+	ctx := t.Context()
+	idp := socialtest.NewOIDC(t)
+	schema, err := rebac.ParseSchema("type user\ntype organization { relation member: [user] }", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns := txtRecords{}
+	secrets, err := authent.AESGCM(authent.Key{ID: "test", Bytes: make([]byte, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := authent.New(authent.Config{
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}, HTTPClient: idp.Client(), Secrets: secrets,
+		ReBAC: schema, Organizations: &authent.OrganizationPolicy{Roles: []string{"member"}}, Resolver: dns,
+		Tenant: &authent.TenantSettings{Domain: "app.example", Origins: []string{"https://app.example"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgs := a.Default().Organizations()
+	org, err := orgs.Create(ctx, "Acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := orgs.AddDomain(ctx, org.ID, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns[d.RecordName] = d.RecordValue
+	if _, err := orgs.VerifyDomain(ctx, org.ID, "example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := orgs.UpdateSettings(ctx, org.ID, authent.OrganizationSettings{
+		Provider: &authent.Provider{Kind: authent.ProviderOIDC, Issuer: idp.URL, ClientID: idp.ClientID, ClientSecret: idp.ClientSecret,
+			RedirectURL: "https://app.example/sso/callback"},
+		JoinRole: "member",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := &client{t: t, h: authhttp.New(a, authhttp.Options{})}
+
+	c.do("POST", "/sso/start", `{"email":"bob@elsewhere.example"}`).want(t, http.StatusNotFound, authent.CodeSSONotConfigured)
+	res := c.do("POST", "/sso/start", `{"email":"alice@example.com"}`)
+	res.want(t, http.StatusOK, "")
+	if u, _ := res.body["url"].(string); !strings.HasPrefix(u, idp.URL) {
+		t.Errorf("url = %v", res.body["url"])
+	}
+
+	res = c.do("GET", "/sso/start?email=alice@example.com&return_to=/home", "")
+	authURL := res.location(t)
+	if authURL.Query().Get("redirect_uri") != "https://app.example/sso/callback" {
+		t.Errorf("authorization URL = %s", authURL)
+	}
+	state, code := idp.Authorize(authURL.String(), alice())
+	res = c.do("GET", "/sso/callback?"+url.Values{"state": {state}, "code": {code}}.Encode(), "")
+	if got := res.location(t).String(); got != "/home" {
+		t.Errorf("redirect to %s, want /home", got)
+	}
+	res = c.do("GET", "/session", "")
+	res.want(t, http.StatusOK, "")
+	if sso, _ := res.body["sso"].([]any); len(sso) != 1 || sso[0] != org.ID {
+		t.Errorf("session = %v", res.body)
+	}
+	// The callback of a social login cannot complete it.
+	res = c.do("GET", "/sso/start?organization="+org.ID, "")
+	state, code = idp.Authorize(res.location(t).String(), alice())
+	c.do("GET", "/social/idp/callback?"+url.Values{"state": {state}, "code": {code}}.Encode(), "").
+		want(t, http.StatusUnauthorized, authent.CodeInvalidPending)
+}

@@ -251,6 +251,10 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("GET /grants", h.listGrants)
 	h.mux.HandleFunc("POST /grants/revoke", h.revokeGrant)
 	h.mux.HandleFunc("POST /invitations/accept", h.acceptInvitation)
+	h.mux.HandleFunc("GET /sso/start", h.ssoStartGET)
+	h.mux.HandleFunc("POST /sso/start", h.ssoStartPOST)
+	h.mux.HandleFunc("GET /sso/callback", h.ssoCallbackGET)
+	h.mux.HandleFunc("POST /sso/callback", h.ssoCallbackPOST)
 	h.registerOpenID()
 	return h
 }
@@ -606,6 +610,7 @@ type sessionBody struct {
 	AuthTime  time.Time `json:"auth_time"`
 	AMR       []string  `json:"amr"`
 	ACR       string    `json:"acr"`
+	SSO       []string  `json:"sso,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
@@ -622,7 +627,7 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 	}
 	h.codec.Encode(w, r, http.StatusOK, sessionBody{
 		ID: s.ID, Tenant: s.Tenant, Subject: s.Subject, AuthTime: s.AuthTime,
-		AMR: s.AMR, ACR: s.ACR, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt,
+		AMR: s.AMR, ACR: s.ACR, SSO: s.SSO, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt,
 	})
 }
 

@@ -32,6 +32,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"runtime"
 	"slices"
@@ -66,6 +67,7 @@ type Auth struct {
 	counters  store.CounterStore
 	passkey   *PasskeyPolicy
 	orgs      *OrganizationPolicy
+	resolver  Resolver
 
 	metadataClients      *metadataClients
 	httpClient           *http.Client
@@ -112,6 +114,10 @@ func New(c Config) (*Auth, error) {
 		p := *c.Organizations
 		p.Roles = slices.Clone(p.Roles)
 		a.orgs = &p
+	}
+	a.resolver = c.Resolver
+	if a.resolver == nil {
+		a.resolver = net.DefaultResolver
 	}
 	if a.ephemeral == nil {
 		a.ephemeral = c.Store.Ephemeral()
@@ -273,7 +279,13 @@ type IssuedSession struct {
 
 // issue starts a session for a user who just passed method.
 func (t *Tenant) issue(ctx context.Context, subject string, method authn.Method) (*Result, error) {
-	token, s, err := t.sessions.Create(ctx, authn.Principal{Subject: subject, Method: method, AuthTime: t.a.now()})
+	return t.issueVia(ctx, subject, method, "")
+}
+
+// issueVia starts a session for a user who just passed method, vouched
+// for by organization via if it is not empty.
+func (t *Tenant) issueVia(ctx context.Context, subject string, method authn.Method, via string) (*Result, error) {
+	token, s, err := t.startSession(ctx, authn.Principal{Subject: subject, Method: method, AuthTime: t.a.now(), Via: via})
 	if err != nil {
 		return nil, fmt.Errorf("authent: creating session: %w", err)
 	}

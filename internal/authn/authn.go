@@ -50,6 +50,10 @@ type Principal struct {
 	Method Method
 	// AuthTime is when the subject originally authenticated.
 	AuthTime time.Time
+	// Via names the party that vouched for this factor on behalf of the
+	// subject, such as the organization whose identity provider signed
+	// the subject in. Sessions record it with the factor.
+	Via string
 	// Claims carries method-specific attributes, such as the JWT claims.
 	Claims map[string]any
 }

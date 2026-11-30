@@ -62,6 +62,9 @@ type Config struct {
 	// Organizations enables organizations within tenants. It requires
 	// ReBAC; see OrganizationPolicy.
 	Organizations *OrganizationPolicy
+	// Resolver looks up the TXT records that verify the domains of
+	// organizations. The default is net.DefaultResolver.
+	Resolver Resolver
 	// Tenant holds the settings of the default tenant. Nil uses the
 	// defaults. They are not stored, and Tenant.UpdateSettings cannot
 	// change them.

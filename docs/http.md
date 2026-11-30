@@ -107,6 +107,9 @@ makes it recent.
 | `GET /grants` | | 200 `{"grants": [{"client_id", "client_name", "scopes", "resources", "created_at"}]}` |
 | `POST /grants/revoke` | `{"client_id"}` | 204 |
 | `POST /account/delete` | recent | 204; the session cookie is cleared |
+| `GET /sso/start` | `?email=` or `?organization=`, `return_to`, `interaction` | 303 to the organization's provider; 404 `sso_not_configured` |
+| `POST /sso/start` | `{"email"}` or `{"organization"}`, `return_to`, `interaction` | 200 `{"url"}`; 404 `sso_not_configured` |
+| `GET`, `POST /sso/callback` | as `/social/{provider}/callback` | as `/social/{provider}/callback` |
 | `POST /invitations/accept` | `{"token"}`, with or without a session | 200 `{"organization", "user", "role"}`; 401 `invalid_flow_token`, 403 `invitation_mismatch`, 404 `user_not_found` |
 
 `POST /password/change` and `POST /email/change` are credential

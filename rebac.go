@@ -50,6 +50,9 @@ func (t *Tenant) checkPermission(ctx context.Context, s *Session, permission str
 	case u.Disabled || u.ID != s.Subject:
 		return false, invalid
 	}
+	if t.a.orgs != nil {
+		return t.checkWithPolicies(ctx, s, u.ID, permission, object, opts)
+	}
 	return e.Check(ctx, object, permission, rebac.Sub(core.UserType, u.ID), opts...)
 }
 

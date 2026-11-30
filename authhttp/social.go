@@ -1,6 +1,7 @@
 package authhttp
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"time"
@@ -25,12 +26,19 @@ func socialCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 
 // start starts a flow and binds it to the browser with a cookie.
 func (h *Handler) start(w http.ResponseWriter, r *http.Request, in authent.SocialStart) (*authent.Redirect, error) {
-	redirect, err := h.tenant(r).StartSocial(r.Context(), r.PathValue("provider"), in)
-	if err != nil {
-		return nil, err
+	return h.bind(w, r)(h.tenant(r).StartSocial(r.Context(), r.PathValue("provider"), in))
+}
+
+// bind returns a function that binds the flow of a redirect to the
+// browser with a cookie.
+func (h *Handler) bind(w http.ResponseWriter, r *http.Request) func(*authent.Redirect, error) (*authent.Redirect, error) {
+	return func(redirect *authent.Redirect, err error) (*authent.Redirect, error) {
+		if err != nil {
+			return nil, err
+		}
+		http.SetCookie(w, socialCookie(r, redirect.Pending, max(1, int(time.Until(redirect.ExpiresAt).Seconds()))))
+		return redirect, nil
 	}
-	http.SetCookie(w, socialCookie(r, redirect.Pending, max(1, int(time.Until(redirect.ExpiresAt).Seconds()))))
-	return redirect, nil
 }
 
 // socialStartGET sends the browser to the provider, so that a plain link
@@ -86,6 +94,12 @@ func (h *Handler) socialStartPOST(w http.ResponseWriter, r *http.Request) {
 // complete ends the flow of the browser's cookie with the parameters of
 // the callback.
 func (h *Handler) complete(w http.ResponseWriter, r *http.Request, params url.Values) (*authent.Result, error) {
+	return h.completeWith(w, r, params, h.tenant(r).CompleteSocial)
+}
+
+// completeWith is complete for the flow that end completes.
+func (h *Handler) completeWith(w http.ResponseWriter, r *http.Request, params url.Values,
+	end func(context.Context, authent.SocialCallback) (*authent.Result, error)) (*authent.Result, error) {
 	cb := authent.SocialCallback{
 		Provider: r.PathValue("provider"),
 		State:    params.Get("state"), Code: params.Get("code"), Error: params.Get("error"),
@@ -99,12 +113,16 @@ func (h *Handler) complete(w http.ResponseWriter, r *http.Request, params url.Va
 	if token, err := h.carrier.Token(r); err == nil {
 		cb.SessionToken = token
 	}
-	return h.tenant(r).CompleteSocial(r.Context(), cb)
+	return end(r.Context(), cb)
 }
 
 // socialCallbackGET serves the browser that the provider sends back.
 func (h *Handler) socialCallbackGET(w http.ResponseWriter, r *http.Request) {
 	res, err := h.complete(w, r, r.URL.Query())
+	h.callbackGET(w, r, res, err)
+}
+
+func (h *Handler) callbackGET(w http.ResponseWriter, r *http.Request, res *authent.Result, err error) {
 	if err == nil && res.Session != nil && h.issue(w, r, res.Session) {
 		// The carrier needs the token in a body, which a redirect
 		// cannot carry.

@@ -71,6 +71,8 @@ func Run(t *testing.T, c Config) {
 		{"ConcurrentAcceptInvitation", testConcurrentAcceptInvitation},
 		{"JoinAndRemoveMembership", testJoinAndRemoveMembership},
 		{"ConcurrentRoleChanges", testConcurrentRoleChanges},
+		{"Domains", testDomains},
+		{"ConcurrentDomainVerification", testConcurrentDomainVerification},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

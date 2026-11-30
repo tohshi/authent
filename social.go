@@ -72,6 +72,8 @@ type socialState struct {
 	Provider string      `json:"provider"`
 	Secrets  flowSecrets `json:"secrets"`
 	ReturnTo string      `json:"return_to,omitempty"`
+	// Organization is the organization of a single sign-on.
+	Organization string `json:"org,omitempty"`
 }
 
 func randomToken() (string, error) {
@@ -94,6 +96,18 @@ func (t *Tenant) StartSocial(ctx context.Context, provider string, in SocialStar
 	if !ok {
 		return nil, reject(ErrNotFound, CodeProviderNotFound)
 	}
+	return t.startFlow(ctx, pendingSocial, p, "", in)
+}
+
+// The kinds of pending flows that a provider's callback completes.
+const (
+	pendingSocial = "social"
+	pendingSSO    = "sso"
+)
+
+// startFlow starts a flow of kind with provider p, of organization org
+// for single sign-on.
+func (t *Tenant) startFlow(ctx context.Context, kind string, p Provider, org string, in SocialStart) (*Redirect, error) {
 	if t.a.pending == nil {
 		return nil, errors.New("authent: social login requires a PendingStore")
 	}
@@ -128,12 +142,12 @@ func (t *Tenant) StartSocial(ctx context.Context, provider string, in SocialStar
 	if err != nil {
 		return nil, fmt.Errorf("authent: provider %q: %w", p.ID, err)
 	}
-	data, err := json.Marshal(socialState{Provider: p.ID, Secrets: secrets, ReturnTo: returnTo})
+	data, err := json.Marshal(socialState{Provider: p.ID, Secrets: secrets, ReturnTo: returnTo, Organization: org})
 	if err != nil {
 		return nil, err
 	}
 	expires := t.a.now().Add(socialTTL)
-	pending, err := t.putPending(ctx, "social", subject, data, expires)
+	pending, err := t.putPending(ctx, kind, subject, data, expires)
 	if err != nil {
 		return nil, err
 	}
@@ -206,19 +220,20 @@ func (t *Tenant) checkReturnTo(returnTo string) (string, error) {
 // rejects or that fails verification with CodeInvalidCredentials.
 func (t *Tenant) CompleteSocial(ctx context.Context, cb SocialCallback) (*Result, error) {
 	o := t.observe(OpCompleteSocial)
-	res, subject, code, err := t.completeSocial(ctx, cb)
+	res, subject, code, err := t.completeFlow(ctx, pendingSocial, cb)
 	o.code = code
 	return res, o.result(ctx, res, subject, err)
 }
 
-func (t *Tenant) completeSocial(ctx context.Context, cb SocialCallback) (*Result, string, Code, error) {
+// completeFlow ends a flow of kind with the callback of its provider.
+func (t *Tenant) completeFlow(ctx context.Context, kind string, cb SocialCallback) (*Result, string, Code, error) {
 	if err := t.usable(); err != nil {
 		return nil, "", "", err
 	}
 	if t.a.pending == nil {
 		return nil, "", "", errors.New("authent: social login requires a PendingStore")
 	}
-	p, err := t.takePending(ctx, cb.Pending, "social")
+	p, err := t.takePending(ctx, cb.Pending, kind)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -226,12 +241,22 @@ func (t *Tenant) completeSocial(ctx context.Context, cb SocialCallback) (*Result
 	if err := json.Unmarshal(p.Data, &st); err != nil {
 		return nil, "", "", fmt.Errorf("authent: reading social login state: %w", err)
 	}
-	if st.Provider != cb.Provider {
-		return nil, "", "", reject(ErrUnauthenticated, CodeInvalidPending)
-	}
-	prov, ok := t.provider(st.Provider)
-	if !ok {
-		return nil, "", "", reject(ErrNotFound, CodeProviderNotFound)
+	var prov Provider
+	var org *core.Organization
+	if kind == pendingSSO {
+		o, s, err := t.ssoProvider(ctx, st.Organization)
+		if err != nil {
+			return nil, "", "", err
+		}
+		org, prov = &o, *s.Provider
+	} else {
+		if st.Provider != cb.Provider {
+			return nil, "", "", reject(ErrUnauthenticated, CodeInvalidPending)
+		}
+		var ok bool
+		if prov, ok = t.provider(st.Provider); !ok {
+			return nil, "", "", reject(ErrNotFound, CodeProviderNotFound)
+		}
 	}
 	if cb.Error != "" {
 		// An error response carries the state too (RFC 6749 §4.1.2.1).
@@ -268,7 +293,22 @@ func (t *Tenant) completeSocial(ctx context.Context, cb SocialCallback) (*Result
 		return res, p.Subject, "", nil
 	}
 
-	res, subject, code, err := t.signInSocial(ctx, prov, acct, link, st.ReturnTo)
+	via := ""
+	if org != nil {
+		// An organization's provider vouches for addresses in the
+		// domains that the organization has verified, and for no others.
+		via = org.ID
+		vouched := false
+		if email, err := NormalizeEmail(acct.Email); err == nil {
+			o, ok, err := t.organizationByEmail(ctx, email)
+			if err != nil {
+				return nil, "", "", err
+			}
+			vouched = ok && o.ID == org.ID
+		}
+		prov.TrustEmail, acct.EmailVerified = vouched, vouched
+	}
+	res, subject, code, err := t.signInSocial(ctx, prov, acct, link, st.ReturnTo, via)
 	if err != nil {
 		return nil, "", code, err
 	}
@@ -278,12 +318,12 @@ func (t *Tenant) completeSocial(ctx context.Context, cb SocialCallback) (*Result
 
 // signInSocial signs in the user of an account, linking or creating them
 // if needed.
-func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalAccount, link core.Link, returnTo string) (*Result, string, Code, error) {
+func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalAccount, link core.Link, returnTo, via string) (*Result, string, Code, error) {
 	a := t.a
 	id, err := a.core.IdentityByLink(ctx, t.id, link.Issuer, link.Subject)
 	switch {
 	case err == nil:
-		return t.socialSession(ctx, id, returnTo)
+		return t.socialSessionWithLink(ctx, id, returnTo, nil, via)
 	case !errors.Is(err, core.ErrNotFound):
 		return nil, "", "", fmt.Errorf("authent: looking up link: %w", err)
 	}
@@ -309,7 +349,7 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 		// The link is added once the user passes their second factor,
 		// if they have one, so that an account that vouches for the
 		// address cannot bypass it later.
-		return t.socialSessionWithLink(ctx, existing, returnTo, &link)
+		return t.socialSessionWithLink(ctx, existing, returnTo, &link, via)
 	case !errors.Is(err, core.ErrNotFound):
 		return nil, "", "", fmt.Errorf("authent: looking up email: %w", err)
 	}
@@ -326,24 +366,20 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 	if err := a.ephemeral.DeleteSessions(ctx, t.id, created.ID); err != nil {
 		return nil, "", "", fmt.Errorf("authent: clearing sessions of new user: %w", err)
 	}
-	return t.socialSession(ctx, created, returnTo)
-}
-
-// socialSession signs in id after a provider vouched for them.
-func (t *Tenant) socialSession(ctx context.Context, id core.Identity, returnTo string) (*Result, string, Code, error) {
-	return t.socialSessionWithLink(ctx, id, returnTo, nil)
+	return t.socialSessionWithLink(ctx, created, returnTo, nil, via)
 }
 
 // socialSessionWithLink signs in id and, after any second factor, links
-// the account of link to them.
-func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, returnTo string, link *core.Link) (*Result, string, Code, error) {
+// the account of link to them. via is the organization whose provider
+// signed them in, if any.
+func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, returnTo string, link *core.Link, via string) (*Result, string, Code, error) {
 	if id.Disabled {
 		return nil, "", CodeAccountDisabled, reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	if t.a.mailer != nil && !id.EmailVerified {
 		return nil, "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
-	state := mfaState{Method: authn.MethodSocial, ReturnTo: returnTo}
+	state := mfaState{Method: authn.MethodSocial, ReturnTo: returnTo, Via: via}
 	if link != nil {
 		state.Link = &mfaLink{Issuer: link.Issuer, Subject: link.Subject, Created: link.CreatedAt.UnixNano()}
 	}
@@ -359,7 +395,7 @@ func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, re
 			return nil, "", "", err
 		}
 	}
-	res, err := t.issue(ctx, id.ID, authn.MethodSocial)
+	res, err := t.issueVia(ctx, id.ID, authn.MethodSocial, via)
 	if err != nil {
 		return nil, "", "", err
 	}

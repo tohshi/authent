@@ -28,7 +28,10 @@ type Session struct {
 	AMR []string
 	// ACR is "urn:authent:acr:mfa" when the session has two distinct
 	// authentication methods, otherwise "urn:authent:acr:single".
-	ACR       string
+	ACR string
+	// SSO lists the organizations whose provider signed the user in, in
+	// this session.
+	SSO       []string
 	CreatedAt time.Time
 	// ExpiresAt is when the session ends at the latest.
 	ExpiresAt time.Time
@@ -43,6 +46,11 @@ type Session struct {
 	// the session of the token that asked for the list.
 	Current bool
 }
+
+const (
+	acrSingle = "urn:authent:acr:single"
+	acrMFA    = "urn:authent:acr:mfa"
+)
 
 // amrValues maps methods to the values of RFC 8176.
 var amrValues = map[authn.Method]string{
@@ -128,10 +136,13 @@ func (t *Tenant) describeSession(s *session.Session) Session {
 				methods++
 			}
 		}
+		if f.Via != "" && !slices.Contains(out.SSO, f.Via) {
+			out.SSO = append(out.SSO, f.Via)
+		}
 	}
-	out.ACR = "urn:authent:acr:single"
+	out.ACR = acrSingle
 	if methods > 1 {
-		out.ACR = "urn:authent:acr:mfa"
+		out.ACR = acrMFA
 	}
 	return out
 }
