@@ -1,3 +1,0 @@
-kind: Added
-body: '`authhttp` serves sign-up, sign-in, sign-out and the current session over `net/http`, with session cookies or bearer tokens, `Require` and `Optional` middleware, and cross-origin protection.'
-time: 2026-11-29T23:00:03.000000+09:00

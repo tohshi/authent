@@ -1,3 +1,0 @@
-kind: Security
-body: Require a Mailer for self-service password sign-up so a deployment without email verification cannot reveal existing accounts. Use Users.CreatePassword for trusted account provisioning.
-time: 2026-11-30T11:48:02+09:00

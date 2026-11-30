@@ -1,3 +1,0 @@
-kind: Added
-body: '`sqlstore` keeps users, password hashes and sessions in PostgreSQL, MySQL or SQLite through `database/sql`. It can use the application''s own users table, generates the schema, checks it at startup, and joins the application''s transactions with `sqlstore.WithTx`. The check rejects a unique index on the tenant and email that inserts cannot rely on, such as a deferrable, prefix or `INCLUDE` index.'
-time: 2026-11-29T23:00:02.000000+09:00

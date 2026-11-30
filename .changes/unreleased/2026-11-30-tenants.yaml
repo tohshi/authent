@@ -1,3 +1,0 @@
-kind: Added
-body: 'Tenants as data: `Auth.CreateTenant`, `Auth.Tenant`, `Auth.TenantByDomain`, `Tenant.Settings` and `Tenant.UpdateSettings` keep tenants with their name, domain, issuer, origins and session policy in the store. A disabled tenant rejects its flows and sessions. Each tenant is its own passkey relying party, and `Mail.Tenant` names the tenant of a mailed token.'
-time: 2026-11-30T12:00:00.000000+09:00

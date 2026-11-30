@@ -1,3 +1,0 @@
-kind: Added
-body: '`authhttp.Options.Limiter` is asked about every routed request before the tenant is resolved, and again with the tenant and account (normalized email, or a digest of the session, pending ID or mailed token) once a credential endpoint has decoded its body. A Limiter that implements `authhttp.Reporter` learns how each account attempt ended. Refusals are 429 `rate_limited`, or `temporarily_unavailable` on OAuth endpoints; limiter failures remain server errors.'
-time: 2026-11-29T23:30:00.000000+09:00
