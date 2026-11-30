@@ -436,7 +436,8 @@ func (o *Organizations) writeMembership(ctx context.Context, org string, writes,
 
 // RemoveMember ends the membership of user in org: it deletes every
 // tuple that relates user directly to the organization, whatever its
-// relation. The user and their sessions stay, and permissions they have
+// relation, and the organization's pending invitations for the user's
+// address. The user and their sessions stay, and permissions they have
 // through the organization end with the returned revision. A user who
 // has no such tuple fails with CodeNotMember.
 func (o *Organizations) RemoveMember(ctx context.Context, org, user string) (rebac.Revision, error) {
@@ -446,16 +447,17 @@ func (o *Organizations) RemoveMember(ctx context.Context, org, user string) (reb
 }
 
 func (o *Organizations) removeMember(ctx context.Context, org, user string) (rebac.Revision, error) {
-	if _, err := o.load(ctx, org); err != nil {
+	if _, err := o.enabled(); err != nil {
 		return 0, err
 	}
-	subject := rebac.Sub(core.UserType, user)
-	deletes, err := o.t.tuples(ctx, engine.Filter{ObjectType: OrganizationType, ObjectID: org, Subject: &subject})
-	if err != nil {
-		return 0, err
-	}
-	if len(deletes) == 0 {
+	n, rev, err := o.t.a.core.RemoveMembership(ctx, o.t.id, org, user)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return 0, reject(ErrNotFound, CodeOrganizationNotFound)
+	case err != nil:
+		return 0, fmt.Errorf("authent: removing member: %w", err)
+	case n == 0:
 		return 0, reject(ErrNotFound, CodeNotMember)
 	}
-	return o.writeMembership(ctx, org, nil, deletes)
+	return rev, nil
 }

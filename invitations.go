@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/tohshi/authent/internal/core"
-	"github.com/tohshi/authent/rebac"
 )
 
 // Invitation is an invitation to join an organization, mailed to an
@@ -156,15 +155,15 @@ func (o *Organizations) Invitations(ctx context.Context, org string) ([]Invitati
 	return out, nil
 }
 
-// loadInvitation returns invitation id or fails with
-// CodeInvitationNotFound.
-func (o *Organizations) loadInvitation(ctx context.Context, id string) (core.Invitation, error) {
+// loadInvitation returns invitation id of organization org or fails
+// with CodeInvitationNotFound.
+func (o *Organizations) loadInvitation(ctx context.Context, org, id string) (core.Invitation, error) {
 	if _, err := o.enabled(); err != nil {
 		return core.Invitation{}, err
 	}
 	c, err := o.t.a.core.Invitation(ctx, o.t.id, id)
 	switch {
-	case errors.Is(err, core.ErrNotFound):
+	case errors.Is(err, core.ErrNotFound) || err == nil && c.Organization != org:
 		return core.Invitation{}, reject(ErrNotFound, CodeInvitationNotFound)
 	case err != nil:
 		return core.Invitation{}, fmt.Errorf("authent: loading invitation: %w", err)
@@ -172,18 +171,18 @@ func (o *Organizations) loadInvitation(ctx context.Context, id string) (core.Inv
 	return c, nil
 }
 
-// ResendInvitation mails invitation id again with a new token, which
-// expires after OrganizationPolicy.InvitationTTL. The token of the
-// earlier mail stops working. An unknown invitation fails with
-// CodeInvitationNotFound.
-func (o *Organizations) ResendInvitation(ctx context.Context, id string) (*Invitation, error) {
+// ResendInvitation mails invitation id of organization org again with a
+// new token, which expires after OrganizationPolicy.InvitationTTL. The
+// token of the earlier mail stops working. An unknown invitation, or one
+// of another organization, fails with CodeInvitationNotFound.
+func (o *Organizations) ResendInvitation(ctx context.Context, org, id string) (*Invitation, error) {
 	obs := o.t.observe(OpResendInvitation)
-	inv, err := o.resendInvitation(ctx, id)
+	inv, err := o.resendInvitation(ctx, org, id)
 	return inv, obs.done(ctx, "", err)
 }
 
-func (o *Organizations) resendInvitation(ctx context.Context, id string) (*Invitation, error) {
-	c, err := o.loadInvitation(ctx, id)
+func (o *Organizations) resendInvitation(ctx context.Context, org, id string) (*Invitation, error) {
+	c, err := o.loadInvitation(ctx, org, id)
 	if err != nil {
 		return nil, err
 	}
@@ -208,16 +207,17 @@ func (o *Organizations) resendInvitation(ctx context.Context, id string) (*Invit
 	return invitation(c), nil
 }
 
-// RevokeInvitation deletes invitation id, so that its token no longer
-// works. An unknown invitation fails with CodeInvitationNotFound.
-func (o *Organizations) RevokeInvitation(ctx context.Context, id string) error {
+// RevokeInvitation deletes invitation id of organization org, so that
+// its token no longer works. An unknown invitation, or one of another
+// organization, fails with CodeInvitationNotFound.
+func (o *Organizations) RevokeInvitation(ctx context.Context, org, id string) error {
 	obs := o.t.observe(OpRevokeInvitation)
-	err := o.revokeInvitation(ctx, id)
+	err := o.revokeInvitation(ctx, org, id)
 	return obs.done(ctx, "", err)
 }
 
-func (o *Organizations) revokeInvitation(ctx context.Context, id string) error {
-	if _, err := o.enabled(); err != nil {
+func (o *Organizations) revokeInvitation(ctx context.Context, org, id string) error {
+	if _, err := o.loadInvitation(ctx, org, id); err != nil {
 		return err
 	}
 	switch err := o.t.a.core.DeleteInvitation(ctx, o.t.id, id); {
@@ -245,8 +245,10 @@ type InvitationAcceptance struct {
 //
 // The token was mailed to the invited address, so accepting also
 // verifies the email of the user, as VerifyEmail does. A user who signed
-// up with the invited address but has not verified it yet can accept
-// without a session and then sign in.
+// up with the invited address should verify it with its own mail first:
+// accepting an unverified address ends every pending sign-up for it,
+// whose password takes effect only through its verification mail, so the
+// user then needs a password reset to sign in with a password.
 //
 // A token that is unknown, expired, revoked or used, or of a disabled
 // user, fails with CodeInvalidFlowToken. With a session of another
@@ -313,18 +315,8 @@ func (t *Tenant) acceptInvitation(ctx context.Context, in InvitationAcceptance) 
 		// The role was removed from the policy after the invitation.
 		return nil, reject(ErrInvalidInput, CodeInvalidRole)
 	}
-	role, err := orgs.role(ctx, p, inv.Organization, user.ID)
-	if err != nil {
-		return nil, err
-	}
-	var writes, deletes []rebac.Tuple
-	if role == "" {
-		role = inv.Role
-		if writes, deletes, err = orgs.roleTuples(p, inv.Organization, user.ID, role); err != nil {
-			return nil, err
-		}
-	}
-	switch _, err := a.core.AcceptInvitation(ctx, t.id, inv, user.ID, now, writes, deletes); {
+	role, _, err := a.core.AcceptInvitation(ctx, t.id, inv, user.ID, now, p.Roles)
+	switch {
 	case errors.Is(err, core.ErrNotFound):
 		return nil, invalid
 	case err != nil:

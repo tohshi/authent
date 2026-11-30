@@ -62,6 +62,19 @@ type OrganizationStore interface {
 	// deletion of the organization cannot leave tuples that refer to it.
 	WriteMembership(ctx context.Context, tenant, org string, writes, deletes []rebac.Tuple) (rebac.Revision, error)
 
+	// JoinOrganization makes user a member of org with role, unless the
+	// user has a direct tuple for one of roles there without a caveat. It
+	// reads and writes in one transaction serialized with the tenant's
+	// other relationship writes, and returns the first of roles that the
+	// user has afterwards, and the revision. It returns ErrNotFound if org
+	// or user does not exist.
+	JoinOrganization(ctx context.Context, tenant, org, user, role string, roles []string) (string, rebac.Revision, error)
+	// RemoveMembership deletes every live tuple that relates user directly
+	// to org, whatever its relation, and the invitations of org for the
+	// user's email, in one transaction. It returns how many tuples it
+	// deleted and the revision, or ErrNotFound if org does not exist.
+	RemoveMembership(ctx context.Context, tenant, org, user string) (int, rebac.Revision, error)
+
 	// CreateInvitation stores inv. It returns ErrNotFound if its
 	// organization does not exist, and ErrExists if the organization has
 	// an invitation for the same email that expires after now. An expired
@@ -83,11 +96,25 @@ type OrganizationStore interface {
 	InvitationByToken(ctx context.Context, tenant, hash string, now time.Time) (Invitation, error)
 	// AcceptInvitation consumes invitation inv for identity user in one
 	// transaction. It deletes the invitation if it still has
-	// inv.TokenHash and expires after now; checks that user exists and
-	// has the email inv.Email; marks the email verified, deleting the
-	// identity's other verification tokens and its links if it was not,
-	// as VerifyWithToken does; and applies writes and deletes as
-	// WriteMembership does for inv.Organization. It returns ErrNotFound,
-	// changing nothing, if any of these do not hold.
-	AcceptInvitation(ctx context.Context, tenant string, inv Invitation, user string, now time.Time, writes, deletes []rebac.Tuple) (rebac.Revision, error)
+	// inv.TokenHash and expires after now; checks that user exists, is
+	// not disabled, and has the email inv.Email; marks the email
+	// verified, deleting the identity's other verification tokens and its
+	// links if it was not, as VerifyWithToken does; and makes the user a
+	// member with inv.Role as JoinOrganization does. It returns the role
+	// and revision of JoinOrganization, or ErrNotFound, changing nothing,
+	// if any of these do not hold.
+	AcceptInvitation(ctx context.Context, tenant string, inv Invitation, user string, now time.Time, roles []string) (string, rebac.Revision, error)
+}
+
+// BestRole returns the first of roles that a tuple without a caveat
+// gives, or "".
+func BestRole(tuples []rebac.Tuple, roles []string) string {
+	for _, role := range roles {
+		for _, t := range tuples {
+			if t.Relation == role && t.Caveat.Name == "" {
+				return role
+			}
+		}
+	}
+	return ""
 }

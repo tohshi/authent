@@ -305,7 +305,7 @@ func TestInvitations(t *testing.T) {
 
 	// Resending replaces the token.
 	f.clock.advance(time.Hour)
-	resent, err := orgs.ResendInvitation(ctx, inv.ID)
+	resent, err := orgs.ResendInvitation(ctx, acme.ID, inv.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,8 +315,15 @@ func TestInvitations(t *testing.T) {
 	}
 	_, err = f.t.AcceptInvitation(ctx, InvitationAcceptance{Token: mail.Token})
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
-	_, err = orgs.ResendInvitation(ctx, "unknown")
+	_, err = orgs.ResendInvitation(ctx, acme.ID, "unknown")
 	wantReject(t, err, ErrNotFound, CodeInvitationNotFound)
+	globex, err := orgs.Create(ctx, "Globex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = orgs.ResendInvitation(ctx, globex.ID, inv.ID)
+	wantReject(t, err, ErrNotFound, CodeInvitationNotFound)
+	wantReject(t, orgs.RevokeInvitation(ctx, globex.ID, inv.ID), ErrNotFound, CodeInvitationNotFound)
 
 	// Without an account, the invitation waits for one.
 	_, err = f.t.AcceptInvitation(ctx, InvitationAcceptance{Token: newMail.Token})
@@ -330,9 +337,10 @@ func TestInvitations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Signed up but unverified: accepting verifies the address. The
-	// password of a sign-up is kept in its verification token, so the
-	// user verifies with that mail to sign in with it.
+	// Signed up but unverified: accepting verifies the address and ends
+	// the pending sign-up, whose password was kept in its verification
+	// token, so the user resets the password to sign in with one.
+	signUpToken := m.sent[len(m.sent)-1].Token
 	membership, err := f.t.AcceptInvitation(ctx, InvitationAcceptance{Token: newMail.Token})
 	if err != nil {
 		t.Fatal(err)
@@ -345,6 +353,9 @@ func TestInvitations(t *testing.T) {
 	}
 	_, err = f.t.AcceptInvitation(ctx, InvitationAcceptance{Token: newMail.Token})
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+	wantReject(t, f.t.VerifyEmail(ctx, signUpToken), ErrUnauthenticated, CodeInvalidFlowToken)
+	_, err = f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw})
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
 	if list, err := orgs.Invitations(ctx, acme.ID); err != nil || len(list) != 0 {
 		t.Errorf("Invitations after acceptance = %+v, %v", list, err)
 	}
@@ -371,13 +382,28 @@ func TestInvitations(t *testing.T) {
 		t.Errorf("AcceptInvitation by a member = %+v, %v", membership, err)
 	}
 
+	// Removing a member ends their pending invitations.
+	erin, _ := verifiedSession(t, f, m, "erin@example.com")
+	if _, err := orgs.Invite(ctx, acme.ID, Invite{Email: "erin@example.com", Role: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	erinMail := lastMail(t, m, MailInvitation)
+	if _, err := orgs.SetMember(ctx, acme.ID, erin, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := orgs.RemoveMember(ctx, acme.ID, erin); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.t.AcceptInvitation(ctx, InvitationAcceptance{Token: erinMail.Token})
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+
 	// Revoked and expired invitations do not work.
-	if err := orgs.RevokeInvitation(ctx, mustInvitation(t, orgs, acme.ID, "carol@example.com").ID); err != nil {
+	if err := orgs.RevokeInvitation(ctx, acme.ID, mustInvitation(t, orgs, acme.ID, "carol@example.com").ID); err != nil {
 		t.Fatal(err)
 	}
 	_, err = f.t.AcceptInvitation(ctx, InvitationAcceptance{Token: carolMail.Token})
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
-	wantReject(t, orgs.RevokeInvitation(ctx, "unknown"), ErrNotFound, CodeInvitationNotFound)
+	wantReject(t, orgs.RevokeInvitation(ctx, acme.ID, "unknown"), ErrNotFound, CodeInvitationNotFound)
 	if _, err := orgs.Invite(ctx, acme.ID, Invite{Email: "dave@example.com", Role: "member"}); err != nil {
 		t.Fatal(err)
 	}

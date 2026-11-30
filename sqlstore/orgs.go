@@ -192,6 +192,22 @@ func scanInvitation(row Row) (core.Invitation, error) {
 }
 
 func (s *Store) CreateInvitation(ctx context.Context, tenant string, inv core.Invitation, now time.Time) error {
+	err := s.createInvitation(ctx, tenant, inv, now)
+	if err != nil && !errors.Is(err, core.ErrExists) && !errors.Is(err, core.ErrNotFound) {
+		// A racing invitation for the address makes the insert fail with
+		// a unique violation, or a deadlock in MySQL, which drivers
+		// report differently. Once the failed work is rolled back, a
+		// fresh read tells.
+		q := s.rebind("SELECT " + invitationCols + " FROM " + s.table("invitations") + " WHERE tenant_id = ? AND org_id = ? AND email = ?")
+		if other, lookErr := scanInvitation(s.conn(ctx).QueryRowContext(ctx, q, tenant, inv.Organization, inv.Email)); lookErr == nil &&
+			other.ID != inv.ID && other.Email == inv.Email && other.ExpiresAt.After(now) {
+			return core.ErrExists
+		}
+	}
+	return err
+}
+
+func (s *Store) createInvitation(ctx context.Context, tenant string, inv core.Invitation, now time.Time) error {
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		if s.dialect == SQLite {
 			if err := (relationships{s, tenant}).seed(ctx, tx); err != nil {
@@ -331,7 +347,8 @@ func (s *Store) InvitationByToken(ctx context.Context, tenant, hash string, now 
 	return inv, err
 }
 
-func (s *Store) AcceptInvitation(ctx context.Context, tenant string, inv core.Invitation, user string, now time.Time, writes, deletes []rebac.Tuple) (rebac.Revision, error) {
+func (s *Store) AcceptInvitation(ctx context.Context, tenant string, inv core.Invitation, user string, now time.Time, roles []string) (string, rebac.Revision, error) {
+	var role string
 	var rev rebac.Revision
 	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		r := relationships{s, tenant}
@@ -357,7 +374,7 @@ func (s *Store) AcceptInvitation(ctx context.Context, tenant string, inv core.In
 		if err != nil {
 			return err
 		}
-		if id.Email != inv.Email {
+		if id.ID != user || id.Email != inv.Email || id.Disabled {
 			return core.ErrNotFound
 		}
 		changed, err := s.markVerified(ctx, tx, tenant, id.ID)
@@ -379,8 +396,106 @@ func (s *Store) AcceptInvitation(ctx context.Context, tenant string, inv core.In
 				return err
 			}
 		}
-		rev, err = r.Write(ctx, writes, deletes)
+		role, rev, err = s.join(ctx, tx, r, inv.Organization, id.ID, inv.Role, roles)
 		return err
 	})
-	return rev, err
+	return role, rev, err
+}
+
+func (s *Store) JoinOrganization(ctx context.Context, tenant, org, user, role string, roles []string) (string, rebac.Revision, error) {
+	var have string
+	var rev rebac.Revision
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		r := relationships{s, tenant}
+		if s.dialect == SQLite {
+			if err := r.seed(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if _, err := s.lockOrganization(ctx, tx, tenant, org, false); err != nil {
+			return err
+		}
+		id, err := s.lockIdentity(ctx, tx, tenant, user)
+		if err != nil {
+			return err
+		}
+		if id.ID != user {
+			return core.ErrNotFound
+		}
+		have, rev, err = s.join(ctx, tx, r, org, user, role, roles)
+		return err
+	})
+	return have, rev, err
+}
+
+// join makes user a member of org with role unless they have one of
+// roles, in tx, after the organization and the user are locked.
+func (s *Store) join(ctx context.Context, tx Connection, r relationships, org, user, role string, roles []string) (string, rebac.Revision, error) {
+	// Hold the revision lock while reading, so that no other write of
+	// the tenant's relationships comes between the read and the write.
+	if err := r.lockRevision(ctx, tx); err != nil {
+		return "", 0, err
+	}
+	tuples, err := r.memberTuples(ctx, tx, org, user)
+	if err != nil {
+		return "", 0, err
+	}
+	if have := core.BestRole(tuples, roles); have != "" {
+		rev, err := r.Revision(ctx)
+		return have, rev, err
+	}
+	rev, err := r.advance(ctx, tx)
+	if err != nil {
+		return "", 0, err
+	}
+	t := rebac.Tuple{Object: rebac.Obj(core.OrganizationType, org), Relation: role, Subject: rebac.Sub(core.UserType, user)}
+	if err := r.write(ctx, tx, rev, []rebac.Tuple{t}, nil); err != nil {
+		return "", 0, err
+	}
+	return role, rev, nil
+}
+
+func (s *Store) RemoveMembership(ctx context.Context, tenant, org, user string) (int, rebac.Revision, error) {
+	var n int
+	var rev rebac.Revision
+	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		r := relationships{s, tenant}
+		if s.dialect == SQLite {
+			if err := r.seed(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if _, err := s.lockOrganization(ctx, tx, tenant, org, false); err != nil {
+			return err
+		}
+		if err := r.lockRevision(ctx, tx); err != nil {
+			return err
+		}
+		tuples, err := r.memberTuples(ctx, tx, org, user)
+		if err != nil {
+			return err
+		}
+		n = len(tuples)
+		if n > 0 {
+			if rev, err = r.advance(ctx, tx); err != nil {
+				return err
+			}
+			if err := r.write(ctx, tx, rev, nil, tuples); err != nil {
+				return err
+			}
+		} else if rev, err = r.Revision(ctx); err != nil {
+			return err
+		}
+		switch id, err := s.Identity(ctx, tenant, user); {
+		case err == nil:
+			q := s.rebind("DELETE FROM " + s.table("invitations") + " WHERE tenant_id = ? AND org_id = ? AND email = ?")
+			if _, err := tx.ExecContext(ctx, q, tenant, org, id.Email); err != nil {
+				return fmt.Errorf("sqlstore: deleting invitations of removed member: %w", err)
+			}
+		case !errors.Is(err, core.ErrNotFound):
+			return err
+		}
+		return nil
+	})
+	return n, rev, err
 }

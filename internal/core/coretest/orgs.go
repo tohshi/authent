@@ -74,6 +74,8 @@ func testOrganizations(t *testing.T, _ Config, s core.Store) {
 	}
 }
 
+var roles = []string{"owner", "admin", "member"}
+
 func orgTuple(org, rel, user string) rebac.Tuple {
 	return rebac.Tuple{Object: rebac.Obj(core.OrganizationType, org), Relation: rel, Subject: rebac.Sub(core.UserType, user)}
 }
@@ -293,7 +295,7 @@ func testAcceptInvitation(t *testing.T, _ Config, s core.Store) {
 		if name == "other tenant" {
 			tenant = tenantB
 		}
-		if _, err := s.AcceptInvitation(ctx, tenant, tc.inv, tc.user, tc.at, []rebac.Tuple{member}, nil); !errors.Is(err, core.ErrNotFound) {
+		if _, _, err := s.AcceptInvitation(ctx, tenant, tc.inv, tc.user, tc.at, roles); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("AcceptInvitation(%s) = %v, want ErrNotFound", name, err)
 		}
 	}
@@ -305,9 +307,9 @@ func testAcceptInvitation(t *testing.T, _ Config, s core.Store) {
 	if got, err := s.Identity(ctx, tenantA, alice.ID); err != nil || got.EmailVerified {
 		t.Fatalf("user after failed acceptances = %+v, %v", got, err)
 	}
-	rev, err = s.AcceptInvitation(ctx, tenantA, inv, alice.ID, now, []rebac.Tuple{member}, nil)
-	if err != nil {
-		t.Fatal(err)
+	role, rev, err := s.AcceptInvitation(ctx, tenantA, inv, alice.ID, now, roles)
+	if err != nil || role != "member" {
+		t.Fatalf("AcceptInvitation = %q, %v", role, err)
 	}
 	checkTuples(t, r, rev, member)
 	if got, err := s.Identity(ctx, tenantA, alice.ID); err != nil || !got.EmailVerified {
@@ -322,24 +324,40 @@ func testAcceptInvitation(t *testing.T, _ Config, s core.Store) {
 	if _, err := s.Invitation(ctx, tenantA, inv.ID); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("invitation after acceptance = %v, want ErrNotFound", err)
 	}
-	if _, err := s.AcceptInvitation(ctx, tenantA, inv, alice.ID, now, []rebac.Tuple{member}, nil); !errors.Is(err, core.ErrNotFound) {
+	if _, _, err := s.AcceptInvitation(ctx, tenantA, inv, alice.ID, now, roles); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("AcceptInvitation(twice) = %v, want ErrNotFound", err)
 	}
 
-	// Accepting as a verified user keeps their links.
+	// Accepting as a verified member keeps their links and their role.
 	if err := s.AddLink(ctx, tenantA, alice.ID, core.Link{Issuer: "https://idp.example", Subject: "alice-2", CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	again := inv
-	again.ID, again.TokenHash = core.NewUUIDv7(), "inv-alice-2"
+	again.ID, again.TokenHash, again.Role = core.NewUUIDv7(), "inv-alice-2", "owner"
 	if err := s.CreateInvitation(ctx, tenantA, again, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptInvitation(ctx, tenantA, again, alice.ID, now, nil, nil); err != nil {
-		t.Fatal(err)
+	if role, rev, err := s.AcceptInvitation(ctx, tenantA, again, alice.ID, now, roles); err != nil || role != "member" {
+		t.Fatalf("AcceptInvitation by a member = %q, %v", role, err)
+	} else {
+		checkTuples(t, r, rev, member)
 	}
 	if links, err := s.Links(ctx, tenantA, alice.ID); err != nil || len(links) != 1 {
 		t.Errorf("links of a verified user after acceptance = %v, %v, want one", links, err)
+	}
+
+	// A disabled user cannot accept.
+	if err := s.SetIdentityDisabled(ctx, tenantA, bob.ID, true); err != nil && !errors.Is(err, core.ErrNoDisabledFlag) {
+		t.Fatal(err)
+	} else if err == nil {
+		forBob := core.Invitation{ID: core.NewUUIDv7(), Organization: org.ID, Email: bob.Email, Role: "member",
+			TokenHash: "inv-bob", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
+		if err := s.CreateInvitation(ctx, tenantA, forBob, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.AcceptInvitation(ctx, tenantA, forBob, bob.ID, now, roles); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("AcceptInvitation(disabled user) = %v, want ErrNotFound", err)
+		}
 	}
 }
 
@@ -359,7 +377,7 @@ func testConcurrentAcceptInvitation(t *testing.T, _ Config, s core.Store) {
 	for range 4 {
 		wg.Go(func() {
 			<-start
-			_, err := s.AcceptInvitation(ctx, tenantA, inv, alice.ID, now, []rebac.Tuple{orgTuple(org.ID, "member", alice.ID)}, nil)
+			_, _, err := s.AcceptInvitation(ctx, tenantA, inv, alice.ID, now, roles)
 			switch {
 			case err == nil:
 				mu.Lock()
@@ -387,4 +405,133 @@ func testConcurrentAcceptInvitation(t *testing.T, _ Config, s core.Store) {
 		t.Fatal(err)
 	}
 	checkTuples(t, r, rev)
+}
+
+func testJoinAndRemoveMembership(t *testing.T, _ Config, s core.Store) {
+	now := time.Now()
+	org := newOrg(t, s, tenantA, "Acme")
+	alice := create(t, s, tenantA, "alice@example.com", "")
+	r := s.Relationships(tenantA)
+	if _, _, err := s.JoinOrganization(ctx, tenantA, core.NewUUIDv7(), alice.ID, "member", roles); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("JoinOrganization(unknown organization) = %v, want ErrNotFound", err)
+	}
+	if _, _, err := s.JoinOrganization(ctx, tenantA, org.ID, core.NewUUIDv7(), "member", roles); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("JoinOrganization(unknown user) = %v, want ErrNotFound", err)
+	}
+	if _, _, err := s.JoinOrganization(ctx, tenantB, org.ID, alice.ID, "member", roles); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("JoinOrganization(other tenant) = %v, want ErrNotFound", err)
+	}
+	role, rev, err := s.JoinOrganization(ctx, tenantA, org.ID, alice.ID, "member", roles)
+	if err != nil || role != "member" {
+		t.Fatalf("JoinOrganization = %q, %v", role, err)
+	}
+	checkTuples(t, r, rev, orgTuple(org.ID, "member", alice.ID))
+	// A member keeps the best role they have.
+	extra := orgTuple(org.ID, "admin", alice.ID)
+	if _, err := s.WriteMembership(ctx, tenantA, org.ID, []rebac.Tuple{extra}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if role, _, err := s.JoinOrganization(ctx, tenantA, org.ID, alice.ID, "owner", roles); err != nil || role != "admin" {
+		t.Errorf("JoinOrganization(member) = %q, %v, want admin", role, err)
+	}
+	// A tuple with another relation does not make a member, but removal
+	// deletes it too.
+	other := orgTuple(org.ID, "billing", alice.ID)
+	if _, err := s.WriteMembership(ctx, tenantA, org.ID, []rebac.Tuple{other}, nil); err != nil {
+		t.Fatal(err)
+	}
+	inv := core.Invitation{ID: core.NewUUIDv7(), Organization: org.ID, Email: alice.Email, Role: "member",
+		TokenHash: "inv-alice", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
+	if err := s.CreateInvitation(ctx, tenantA, inv, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RemoveMembership(ctx, tenantA, core.NewUUIDv7(), alice.ID); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("RemoveMembership(unknown organization) = %v, want ErrNotFound", err)
+	}
+	n, rev, err := s.RemoveMembership(ctx, tenantA, org.ID, alice.ID)
+	if err != nil || n != 3 {
+		t.Fatalf("RemoveMembership = %d, %v, want 3", n, err)
+	}
+	checkTuples(t, r, rev)
+	if _, err := s.Invitation(ctx, tenantA, inv.ID); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("invitation of a removed member = %v, want ErrNotFound", err)
+	}
+	if n, _, err := s.RemoveMembership(ctx, tenantA, org.ID, alice.ID); err != nil || n != 0 {
+		t.Errorf("RemoveMembership(again) = %d, %v", n, err)
+	}
+	if n, _, err := s.RemoveMembership(ctx, tenantA, org.ID, core.NewUUIDv7()); err != nil || n != 0 {
+		t.Errorf("RemoveMembership(unknown user) = %d, %v", n, err)
+	}
+}
+
+// testConcurrentRoleChanges races a role change with a join and a
+// removal: the join must not undo the change, and the removal must not
+// leave a role behind.
+func testConcurrentRoleChanges(t *testing.T, _ Config, s core.Store) {
+	alice := create(t, s, tenantA, "alice@example.com", "")
+	r := s.Relationships(tenantA)
+	for range 5 {
+		org := newOrg(t, s, tenantA, "Acme")
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Go(func() {
+			<-start
+			if _, err := s.WriteMembership(ctx, tenantA, org.ID, []rebac.Tuple{orgTuple(org.ID, "owner", alice.ID)},
+				[]rebac.Tuple{orgTuple(org.ID, "admin", alice.ID), orgTuple(org.ID, "member", alice.ID)}); err != nil {
+				t.Errorf("WriteMembership: %v", err)
+			}
+		})
+		wg.Go(func() {
+			<-start
+			if _, _, err := s.JoinOrganization(ctx, tenantA, org.ID, alice.ID, "member", roles); err != nil {
+				t.Errorf("JoinOrganization: %v", err)
+			}
+		})
+		close(start)
+		wg.Wait()
+		rev, err := r.Revision(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Either the join came first and the change replaced it, or the
+		// join saw the owner.
+		checkTuples(t, r, rev, orgTuple(org.ID, "owner", alice.ID))
+		if _, _, err := s.RemoveMembership(ctx, tenantA, org.ID, alice.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		start = make(chan struct{})
+		wg.Go(func() {
+			<-start
+			if _, err := s.WriteMembership(ctx, tenantA, org.ID, []rebac.Tuple{orgTuple(org.ID, "admin", alice.ID)}, nil); err != nil {
+				t.Errorf("WriteMembership: %v", err)
+			}
+		})
+		wg.Go(func() {
+			<-start
+			if _, _, err := s.RemoveMembership(ctx, tenantA, org.ID, alice.ID); err != nil {
+				t.Errorf("RemoveMembership: %v", err)
+			}
+		})
+		close(start)
+		wg.Wait()
+		// Whichever came last decides: a removal that ran last leaves
+		// nothing, and one that ran first left the change alone.
+		if rev, err = r.Revision(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var left []rebac.Tuple
+		for tuple, err := range r.Read(ctx, rev, rebac.Filter{}) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			left = append(left, tuple)
+		}
+		if len(left) > 1 || len(left) == 1 && left[0] != orgTuple(org.ID, "admin", alice.ID) {
+			t.Errorf("tuples after a role change raced a removal = %v", left)
+		}
+		if _, _, err := s.RemoveMembership(ctx, tenantA, org.ID, alice.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

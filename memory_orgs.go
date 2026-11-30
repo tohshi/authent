@@ -194,28 +194,25 @@ func (m *MemoryStore) InvitationByToken(_ context.Context, tenant, hash string, 
 	return core.Invitation{}, core.ErrNotFound
 }
 
-func (m *MemoryStore) AcceptInvitation(ctx context.Context, tenant string, inv core.Invitation, user string, now time.Time, writes, deletes []rebac.Tuple) (rebac.Revision, error) {
+func (m *MemoryStore) AcceptInvitation(ctx context.Context, tenant string, inv core.Invitation, user string, now time.Time, roles []string) (string, rebac.Revision, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ik := tenantKey{tenant, inv.ID}
 	stored, ok := m.invitations[ik]
 	if !ok || stored.TokenHash != inv.TokenHash || stored.Organization != inv.Organization || stored.Email != inv.Email || !stored.ExpiresAt.After(now) {
-		return 0, core.ErrNotFound
-	}
-	if _, ok := m.orgs[tenantKey{tenant, stored.Organization}]; !ok {
-		return 0, core.ErrNotFound
+		return "", 0, core.ErrNotFound
 	}
 	uk := tenantKey{tenant, user}
 	id, ok := m.identities[uk]
-	if !ok || id.Email != stored.Email {
-		return 0, core.ErrNotFound
+	if !ok || id.Email != stored.Email || id.Disabled {
+		return "", 0, core.ErrNotFound
 	}
-	rev, err := m.writeTuplesLocked(ctx, tenant, writes, deletes)
+	role, rev, err := m.joinLocked(ctx, tenant, stored.Organization, user, stored.Role, roles)
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	delete(m.invitations, ik)
 	if !id.EmailVerified {
@@ -228,5 +225,83 @@ func (m *MemoryStore) AcceptInvitation(ctx context.Context, tenant string, inv c
 		id.EmailVerified = true
 		m.identities[uk] = id
 	}
-	return rev, nil
+	return role, rev, nil
+}
+
+func (m *MemoryStore) JoinOrganization(ctx context.Context, tenant, org, user, role string, roles []string) (string, rebac.Revision, error) {
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.joinLocked(ctx, tenant, org, user, role, roles)
+}
+
+// memberTuples returns the live tuples that relate user directly to org,
+// with m.mu held.
+func (m *MemoryStore) memberTuplesLocked(ctx context.Context, tenant, org, user string) ([]rebac.Tuple, error) {
+	s := m.tuples[tenant]
+	if s == nil {
+		return nil, nil
+	}
+	rev, err := s.Revision(ctx)
+	if err != nil {
+		return nil, err
+	}
+	subject := rebac.Sub(core.UserType, user)
+	var out []rebac.Tuple
+	for t, err := range s.Read(ctx, rev, rebac.Filter{ObjectType: core.OrganizationType, ObjectID: org, Subject: &subject}) {
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) joinLocked(ctx context.Context, tenant, org, user, role string, roles []string) (string, rebac.Revision, error) {
+	if _, ok := m.orgs[tenantKey{tenant, org}]; !ok {
+		return "", 0, core.ErrNotFound
+	}
+	if _, ok := m.identities[tenantKey{tenant, user}]; !ok {
+		return "", 0, core.ErrNotFound
+	}
+	tuples, err := m.memberTuplesLocked(ctx, tenant, org, user)
+	if err != nil {
+		return "", 0, err
+	}
+	if have := core.BestRole(tuples, roles); have != "" {
+		rev, err := m.writeTuplesLocked(ctx, tenant, nil, nil)
+		return have, rev, err
+	}
+	t := rebac.Tuple{Object: rebac.Obj(core.OrganizationType, org), Relation: role, Subject: rebac.Sub(core.UserType, user)}
+	rev, err := m.writeTuplesLocked(ctx, tenant, []rebac.Tuple{t}, nil)
+	return role, rev, err
+}
+
+func (m *MemoryStore) RemoveMembership(ctx context.Context, tenant, org, user string) (int, rebac.Revision, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.orgs[tenantKey{tenant, org}]; !ok {
+		return 0, 0, core.ErrNotFound
+	}
+	tuples, err := m.memberTuplesLocked(ctx, tenant, org, user)
+	if err != nil {
+		return 0, 0, err
+	}
+	rev, err := m.writeTuplesLocked(ctx, tenant, nil, tuples)
+	if err != nil {
+		return 0, 0, err
+	}
+	if id, ok := m.identities[tenantKey{tenant, user}]; ok {
+		for k, inv := range m.invitations {
+			if k.tenant == tenant && inv.Organization == org && inv.Email == id.Email {
+				delete(m.invitations, k)
+			}
+		}
+	}
+	return len(tuples), rev, nil
 }
