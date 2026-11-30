@@ -617,7 +617,7 @@ func TestGrants(t *testing.T) {
 	if CodeOf(err) != CodeInvalidGrant {
 		t.Errorf("refresh after RevokeGrant: %v", err)
 	}
-	if _, err := f.t.UserInfo(ctx, tokens.AccessToken); err == nil {
+	if _, err := f.t.UserInfo(ctx, UserInfoRequest{AccessToken: tokens.AccessToken, Scheme: "Bearer"}); err == nil {
 		t.Error("access token works after RevokeGrant")
 	}
 	// The client must ask for consent again.

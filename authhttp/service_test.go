@@ -1,6 +1,9 @@
 package authhttp_test
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +13,8 @@ import (
 
 	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/authhttp"
+	"github.com/tohshi/authent/internal/dpop"
+	"github.com/tohshi/authent/internal/jwt"
 )
 
 func TestServiceGrants(t *testing.T) {
@@ -104,7 +109,36 @@ func TestServiceGrants(t *testing.T) {
 		t.Errorf("exchange of a client token = %d %s", w.Code, w.Body)
 	}
 
-	r := httptest.NewRequest("GET", issuer+"/.well-known/openid-configuration", nil)
+	// A DPoP proof binds the token.
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prover, err := dpop.NewProver(jwt.ES256, ecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := prover.Proof("POST", issuer+"/token", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", issuer+"/token", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("DPoP", proof)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var bound authent.OAuthTokens
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &bound) != nil || bound.TokenType != "DPoP" {
+		t.Errorf("DPoP token request = %d %s", w.Code, w.Body)
+	}
+	r = httptest.NewRequest("OPTIONS", issuer+"/token", nil)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "DPoP") {
+		t.Errorf("preflight allows %q", w.Header().Get("Access-Control-Allow-Headers"))
+	}
+
+	r = httptest.NewRequest("GET", issuer+"/.well-known/openid-configuration", nil)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	var meta struct {

@@ -102,8 +102,10 @@ tenant and add its ID to the target resource's `IntrospectionClients`.
 For an external OAuth server, configure its issuer and its trusted JWKS or
 introspection endpoint.
 
-If an external server issues DPoP-bound tokens, set `Config.DPoP` with a
-shared `store.PendingStore` for proof replay detection. Mount the
+If the authorization server issues DPoP-bound tokens, as authent does
+for clients that send a [DPoP proof](openid-provider.md#dpop), set
+`Config.DPoP` with a shared `store.PendingStore` for proof replay
+detection. Mount the
 middleware before stripping path prefixes so it can check the public URI.
 Bearer requests cannot use tokens bound to a DPoP key.
 

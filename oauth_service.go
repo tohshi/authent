@@ -38,7 +38,7 @@ func (t *Tenant) clientCredentials(ctx context.Context, c registeredClient, in O
 		oauthCode: oauthCode{Request: serviceRequest(c, target, scopes), Issuer: t.settings.Issuer},
 		Client:    true, CreatedAt: t.a.now(),
 	}
-	return t.issueServiceGrant(ctx, c, g)
+	return t.issueServiceGrant(ctx, c, g, in.jkt)
 }
 
 // exchangeToken exchanges an access token of a user for one to another
@@ -94,7 +94,11 @@ func (t *Tenant) exchangeToken(ctx context.Context, c registeredClient, in OAuth
 		oauthCode: oauthCode{Request: serviceRequest(c, target, scopes), Session: g.Session, Issuer: t.settings.Issuer},
 		Parent:    row.Key, Actors: append([]string{c.ID}, g.Actors...), CreatedAt: t.a.now(),
 	}
-	out, err := t.issueServiceGrant(ctx, c, exchanged)
+	// A DPoP-bound token is exchanged with a proof of its key.
+	if jkt := tokenJKT(claims); jkt != "" && in.jkt != jkt {
+		return nil, oauthError(CodeInvalidDPoPProof)
+	}
+	out, err := t.issueServiceGrant(ctx, c, exchanged, in.jkt)
 	if err != nil {
 		return nil, err
 	}
@@ -111,12 +115,12 @@ func serviceRequest(c registeredClient, target OAuthResource, scopes []string) a
 
 // issueServiceGrant stores g, which lasts as long as its access token,
 // and signs its token. It has no refresh token: the client asks again.
-func (t *Tenant) issueServiceGrant(ctx context.Context, c registeredClient, g oauthGrant) (*OAuthTokens, error) {
+func (t *Tenant) issueServiceGrant(ctx context.Context, c registeredClient, g oauthGrant, jkt string) (*OAuthTokens, error) {
 	id, err := randomToken()
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.signOAuthTokens(ctx, c, id, g, nil, false)
+	out, err := t.signOAuthTokens(ctx, c, id, g, nil, false, jkt)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +261,8 @@ func (t *Tenant) authenticateAccessToken(ctx context.Context, raw, audience stri
 	if err != nil {
 		return nil, err
 	}
-	if audience == "" || claims.Audience[0] != audience {
+	// A DPoP-bound token needs a proof, which this method does not take.
+	if audience == "" || claims.Audience[0] != audience || tokenJKT(claims) != "" {
 		return nil, invalid
 	}
 	subject := rebac.Obj(ClientType, g.Request.ClientID)

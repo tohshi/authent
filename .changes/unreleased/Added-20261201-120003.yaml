@@ -1,0 +1,3 @@
+kind: Added
+body: 'DPoP at the OpenID Provider (RFC 9449): a proof in the `DPoP` header of a token request (`OAuthTokenRequest.DPoP`) binds the access token, and a public client''s refresh token, to the key; `OAuthClient.DPoPBoundAccessTokens` requires proofs, and `dpop_jkt` binds a code. Introspection returns `cnf`. `Tenant.UserInfo` now takes a `UserInfoRequest`, which carries the scheme and proof that a bound token needs.'
+time: 2026-12-01T12:00:03.000000+09:00

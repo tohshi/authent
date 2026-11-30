@@ -49,6 +49,7 @@ func (t *Tenant) AuthorizationServerMetadata() (map[string]any, error) {
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "private_key_jwt", "none"},
 		"token_endpoint_auth_signing_alg_values_supported": []string{"RS256", "ES256", "PS256", "EdDSA"},
 		"code_challenge_methods_supported":                 []string{"S256"},
+		"dpop_signing_alg_values_supported":                []string{"ES256", "RS256", "PS256", "EdDSA"},
 		"authorization_response_iss_parameter_supported":   true,
 		"client_id_metadata_document_supported":            t.settings.ClientMetadataDocuments,
 		"scopes_supported":                                 oauthScopes(scopes),

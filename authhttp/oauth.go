@@ -297,6 +297,7 @@ func (h *Handler) oauthToken(w http.ResponseWriter, r *http.Request) {
 		RedirectURI: v.Get("redirect_uri"), CodeVerifier: v.Get("code_verifier"),
 		RefreshToken: v.Get("refresh_token"), Scope: v.Get("scope"), Resource: v.Get("resource"),
 		Audience: v.Get("audience"), SubjectToken: v.Get("subject_token"), SubjectTokenType: v.Get("subject_token_type"),
+		DPoP:       r.Header.Values("DPoP"),
 		ActorToken: v.Get("actor_token"), ActorTokenType: v.Get("actor_token_type"),
 		RequestedTokenType: v.Get("requested_token_type"), DeviceCode: v.Get("device_code"),
 	})
@@ -388,17 +389,27 @@ func invalidToken(w http.ResponseWriter) {
 }
 
 func (h *Handler) userInfo(w http.ResponseWriter, r *http.Request) {
-	raw, err := (Header{}).Token(r)
-	if err == nil && raw != "" {
-		var out map[string]any
-		out, err = h.tenant(r).UserInfo(r.Context(), raw)
-		if err == nil {
-			oauthJSON(w, http.StatusOK, out)
-			return
-		}
-		if authent.CodeOf(err) != authent.CodeInvalidGrant {
-			oauthFail(w, err)
-			return
+	values := r.Header.Values("Authorization")
+	if len(values) == 1 {
+		scheme, raw, _ := strings.Cut(values[0], " ")
+		raw = strings.TrimLeft(raw, " ")
+		if raw != "" {
+			out, err := h.tenant(r).UserInfo(r.Context(), authent.UserInfoRequest{
+				AccessToken: raw, Scheme: scheme, Method: r.Method, DPoP: r.Header.Values("DPoP"),
+			})
+			if err == nil {
+				oauthJSON(w, http.StatusOK, out)
+				return
+			}
+			if code := authent.CodeOf(err); code != authent.CodeInvalidGrant && code != authent.CodeInvalidDPoPProof {
+				oauthFail(w, err)
+				return
+			}
+			if strings.EqualFold(scheme, "DPoP") {
+				w.Header().Set("WWW-Authenticate", `DPoP error="invalid_token", algs="ES256 RS256 PS256 EdDSA"`)
+				oauthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+				return
+			}
 		}
 	}
 	invalidToken(w)

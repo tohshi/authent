@@ -76,6 +76,9 @@ type authorizationRequest struct {
 	// Device is the key of the device authorization that the request
 	// approves, instead of returning a code to a redirect URI.
 	Device string `json:",omitempty"`
+	// DPoPJKT is the thumbprint of the DPoP key that the code is bound
+	// to, from the dpop_jkt parameter (RFC 9449 section 10).
+	DPoPJKT string `json:",omitempty"`
 }
 
 type authorizationInteraction struct {
@@ -180,7 +183,7 @@ func (t *Tenant) Authorize(ctx context.Context, token string, v url.Values) (out
 }
 
 func (r *authorizationRequest) parse(v url.Values) string {
-	for _, key := range []string{"response_type", "response_mode", "scope", "state", "nonce", "code_challenge", "code_challenge_method", "prompt", "max_age", "acr_values", "request", "request_uri"} {
+	for _, key := range []string{"response_type", "response_mode", "scope", "state", "nonce", "code_challenge", "code_challenge_method", "prompt", "max_age", "acr_values", "request", "request_uri", "dpop_jkt"} {
 		if len(v[key]) > 1 {
 			return "invalid_request"
 		}
@@ -203,6 +206,11 @@ func (r *authorizationRequest) parse(v url.Values) string {
 	r.Prompt = strings.Fields(v.Get("prompt"))
 	for _, p := range r.Prompt {
 		if p != "login" && p != "consent" && p != "none" || p == "none" && len(r.Prompt) != 1 {
+			return "invalid_request"
+		}
+	}
+	if v.Has("dpop_jkt") {
+		if r.DPoPJKT = v.Get("dpop_jkt"); !validJKT(r.DPoPJKT) {
 			return "invalid_request"
 		}
 	}
