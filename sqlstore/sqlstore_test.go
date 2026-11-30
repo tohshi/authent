@@ -28,6 +28,8 @@ func TestNewRejectsBadConfig(t *testing.T) {
 		"column mapped twice, case": {Dialect: SQLite, Users: Users{Table: "users", ID: "Email"}},
 		"BigInt without source":     {Dialect: Postgres, Users: Users{IDType: BigInt}},
 		"two ID sources":            {Dialect: Postgres, Users: Users{IDType: BigInt, DatabaseID: true, NewID: newID}},
+		"MySQL database UUID":       {Dialect: MySQL, Users: Users{DatabaseID: true}},
+		"MySQL database text ID":    {Dialect: MySQL, Users: Users{Table: "users", IDType: Text, DatabaseID: true}},
 		"unknown ID type":           {Dialect: Postgres, Users: Users{IDType: 7}},
 		"time flag without column":  {Dialect: Postgres, Users: Users{Table: "users", EmailVerified: Flag{Time: true}}},
 	} {

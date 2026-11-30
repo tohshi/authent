@@ -87,6 +87,16 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 		return nil, err
 	}
 	r := code.Request
+	if code.UsedBy != "" {
+		// A code used twice may have leaked; RFC 6749 section 4.1.2 asks
+		// to revoke the tokens issued for it.
+		if code.Issuer == t.settings.Issuer && r.ClientID == c.ID {
+			if err := t.revokeGrant(ctx, code.UsedBy); err != nil {
+				return nil, err
+			}
+		}
+		return nil, oauthError(CodeInvalidGrant)
+	}
 	_, registered := c.redirectURI(r.RedirectURI)
 	if code.Issuer != t.settings.Issuer || r.ClientID != c.ID || r.Revision != c.Revision ||
 		r.RedirectURI != in.RedirectURI || !registered ||
@@ -121,15 +131,33 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 	if err != nil {
 		return nil, err
 	}
-	row.Data = nil
-	if err := t.a.core.WriteOAuth(ctx, t.id, row); err != nil {
-		return nil, invalidGrantWrite(err)
-	}
 	g := core.OAuthRecord{Kind: "grant", Key: id, Subject: code.Session.Subject, ExpiresAt: t.a.now().Add(grantTTL)}
 	if err := oauthWrite(ctx, t, g, grant); err != nil {
 		return nil, invalidGrantWrite(err)
 	}
+	// Mark the code used after the grant exists, so that a replay always
+	// finds the grant it must revoke.
+	code.UsedBy = id
+	if err := oauthWrite(ctx, t, row, code); err != nil {
+		// A concurrent exchange used the code first.
+		if err := t.revokeGrant(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, invalidGrantWrite(err)
+	}
 	return out, nil
+}
+
+// revokeGrant deletes the grant with the given ID, if it exists.
+func (t *Tenant) revokeGrant(ctx context.Context, id string) error {
+	row, err := t.a.core.OAuth(ctx, t.id, "grant", id)
+	if errors.Is(err, core.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return t.deleteGrant(ctx, row)
 }
 
 func invalidGrantWrite(err error) error {

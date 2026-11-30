@@ -244,6 +244,9 @@ func (s *Store) insertUser(ctx context.Context, tx Connection, tenant string, n 
 	}
 	if u.databaseID {
 		n, err := res.LastInsertId()
+		if err == nil && n <= 0 {
+			err = errors.New("the ID column is not AUTO_INCREMENT")
+		}
 		if err != nil {
 			return "", fmt.Errorf("sqlstore: reading new user ID: %w", err)
 		}

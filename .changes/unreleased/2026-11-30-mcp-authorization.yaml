@@ -1,3 +1,3 @@
 kind: Added
-body: Support MCP 2026-07-28 authorization with public PKCE clients, Client ID Metadata Documents, RFC 8707 resource audiences, and RFC 8414 discovery. The resource package verifies JWT and introspected tokens, scopes, and optional DPoP binding, and serves RFC 9728 metadata.
+body: 'Support MCP 2026-07-28 authorization with public PKCE clients, Client ID Metadata Documents, RFC 8707 resource audiences, and RFC 8414 discovery. Browser-based clients can call the token, revocation, introspection, UserInfo, JWKS and discovery endpoints across origins. The resource package verifies JWT and introspected tokens, scopes, and optional DPoP binding, and serves RFC 9728 metadata.'
 time: 2026-11-30T02:55:00+09:00

@@ -63,6 +63,7 @@ func (s *Store) Schema() []string {
 		"token_hash " + s.pick("TEXT", "VARBINARY(64)", "TEXT") + " NOT NULL",
 		"user_id " + s.idRefType() + " NOT NULL",
 		"kind " + s.pick("TEXT", "VARBINARY(32)", "TEXT") + " NOT NULL",
+		"password_hash " + s.pick("TEXT", "VARBINARY(4096)", "TEXT") + " NOT NULL",
 		"expires_at BIGINT NOT NULL",
 		"PRIMARY KEY (tenant_id, token_hash)",
 	}, map[string]string{"flow_tokens_expires_idx": "expires_at"})...)

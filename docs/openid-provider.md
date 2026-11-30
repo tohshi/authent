@@ -54,7 +54,8 @@ parameter.
 - For consent, read the client and requested scopes with
   `GET /authorize/consent?interaction=<id>`. Submit
   `{"interaction":"…","approve":true}` or `"approve":false` to
-  `POST /authorize/consent`. Navigate the browser to the returned redirect.
+  `POST /authorize/consent`. It answers `{"url":"…"}`; navigate the
+  browser to that URL, which returns the result to the client.
   Show the actual client and scopes before approving. The decision is
   bound to the session that reached the consent page.
 - With a custom transport, call `Tenant.Authorize`, then use
@@ -71,7 +72,8 @@ or client assertion replay checks outside the main database.
 Discover endpoints at `<issuer>/.well-known/openid-configuration`. OAuth
 token, revocation, and introspection requests are form-encoded. The
 authorization code requires a matching S256 PKCE verifier and is
-single-use. Access tokens are signed RFC 9068 JWTs with a five-minute
+single-use. A code presented again revokes the grant it was exchanged for,
+as RFC 6749 recommends. Access tokens are signed RFC 9068 JWTs with a five-minute
 lifetime. Use the access token as a Bearer token at `/userinfo`. The
 `email` scope releases the normalized email and its verification status.
 
@@ -82,7 +84,9 @@ resource verifying JWTs locally can accept a revoked JWT until it expires.
 
 Use the discovery document's `end_session_endpoint` to end the OP browser
 session. A post-logout redirect requires a signed ID token hint and an
-exactly registered post-logout URI. The application can also submit a
+exactly registered post-logout URI. The hint must be for the signed-in
+user; its `sid` may be older than the session, which changes its ID on
+step-up. The application can also submit a
 same-origin POST to end its browser session.
 
 - [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)

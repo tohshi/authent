@@ -30,15 +30,15 @@ func TestEmailRecoveryRoutes(t *testing.T) {
 	}
 	repeat := c.do(http.MethodPost, "/sign-up", body)
 	repeat.want(t, http.StatusOK, "")
-	if repeat.Body.String() != r.Body.String() || len(c.cookies) != 0 || len(m.mails) != 1 {
+	if repeat.Body.String() != r.Body.String() || len(c.cookies) != 0 || len(m.mails) != 2 {
 		t.Fatalf("repeat signup = %v, cookies = %d, mails = %d", repeat.body, len(c.cookies), len(m.mails))
 	}
 	c.do(http.MethodPost, "/email-verification/complete", `{"token":"`+m.mails[0].Token+`"}`).want(t, http.StatusNoContent, "")
 	c.do(http.MethodPost, "/password-reset/request", `{"email":"alice@example.com"}`).want(t, http.StatusNoContent, "")
-	if len(m.mails) != 2 {
+	if len(m.mails) != 3 {
 		t.Fatalf("mails = %d", len(m.mails))
 	}
-	r = c.do(http.MethodPost, "/password-reset/complete", `{"token":"`+m.mails[1].Token+`","password":"another correct horse battery staple"}`)
+	r = c.do(http.MethodPost, "/password-reset/complete", `{"token":"`+m.mails[2].Token+`","password":"another correct horse battery staple"}`)
 	r.want(t, http.StatusOK, "")
 	if r.body["next"] != "done" {
 		t.Fatalf("reset = %v", r.body)

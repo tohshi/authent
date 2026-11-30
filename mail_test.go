@@ -89,17 +89,20 @@ func TestEmailVerificationAndPasswordReset(t *testing.T) {
 		t.Fatalf("signup = %+v; mails = %d", res, len(m.sent))
 	}
 	res, err = f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw})
-	if err != nil || res.Next != StepVerifyEmail {
-		t.Fatalf("repeat signup = %+v, %v", res, err)
+	if err != nil || res.Next != StepVerifyEmail || len(m.sent) != 2 {
+		t.Fatalf("repeat signup = %+v, %v; mails = %d", res, err, len(m.sent))
 	}
-	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw}); CodeOf(err) != CodeEmailNotVerified {
+	// The password is set only by the verification.
+	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw}); CodeOf(err) != CodeInvalidCredentials {
 		t.Fatalf("unverified sign in: %v", err)
 	}
 	if err := f.t.VerifyEmail(ctx, m.sent[0].Token); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.t.VerifyEmail(ctx, m.sent[0].Token); !errors.Is(err, ErrUnauthenticated) {
-		t.Fatalf("reused verify token: %v", err)
+	for _, mail := range m.sent[:2] {
+		if err := f.t.VerifyEmail(ctx, mail.Token); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("reused or other verify token: %v", err)
+		}
 	}
 	res, err = f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw})
 	if err != nil {
@@ -109,13 +112,13 @@ func TestEmailVerificationAndPasswordReset(t *testing.T) {
 	if err := f.t.RequestPasswordReset(ctx, "missing@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.sent) != 1 {
+	if len(m.sent) != 2 {
 		t.Fatal("unknown account got mail")
 	}
 	if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	res, err = f.t.ResetPassword(ctx, m.sent[1].Token, "another correct horse battery staple")
+	res, err = f.t.ResetPassword(ctx, m.sent[2].Token, "another correct horse battery staple")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +128,7 @@ func TestEmailVerificationAndPasswordReset(t *testing.T) {
 	if _, err := f.t.Session(ctx, old); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("old session: %v", err)
 	}
-	if _, err := f.t.ResetPassword(ctx, m.sent[1].Token, "another correct horse battery staple"); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := f.t.ResetPassword(ctx, m.sent[2].Token, "another correct horse battery staple"); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("reused reset token: %v", err)
 	}
 	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw}); !errors.Is(err, ErrUnauthenticated) {
@@ -218,9 +221,89 @@ func TestVerifyEmailWithSecondToken(t *testing.T) {
 	if err := f.t.RequestEmailVerification(ctx, "alice@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	for _, mail := range m.sent {
-		if err := f.t.VerifyEmail(ctx, mail.Token); err != nil {
-			t.Fatalf("VerifyEmail: %v", err)
+	if err := f.t.VerifyEmail(ctx, m.sent[1].Token); err != nil {
+		t.Fatalf("VerifyEmail: %v", err)
+	}
+	if err := f.t.VerifyEmail(ctx, m.sent[0].Token); CodeOf(err) != CodeInvalidFlowToken {
+		t.Fatalf("sign-up token after verification: %v", err)
+	}
+	// A resent token proves the address but not the sign-up password.
+	if _, err := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw}); CodeOf(err) != CodeInvalidCredentials {
+		t.Fatalf("sign-in after a resent token: %v", err)
+	}
+}
+
+func TestSignUpCannotChooseThePasswordOfAnotherAddress(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	const attackerPW, victimPW = "attacker horse battery staple", "victim horse battery staple"
+	for _, p := range []string{attackerPW, victimPW} {
+		res, err := f.t.SignUp(ctx, SignUp{Email: "victim@example.com", Password: p})
+		if err != nil || res.Next != StepVerifyEmail {
+			t.Fatalf("SignUp = %+v, %v", res, err)
+		}
+	}
+	if len(m.sent) != 2 || m.sent[1].Kind != MailVerifyEmail {
+		t.Fatalf("mails = %+v", m.sent)
+	}
+	// The victim verifies with the token of their own sign-up.
+	if err := f.t.VerifyEmail(ctx, m.sent[1].Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.t.SignIn(ctx, Password{Email: "victim@example.com", Password: attackerPW}); CodeOf(err) != CodeInvalidCredentials {
+		t.Fatalf("attacker's password: %v", err)
+	}
+	if err := f.t.VerifyEmail(ctx, m.sent[0].Token); CodeOf(err) != CodeInvalidFlowToken {
+		t.Fatalf("attacker's token after verification: %v", err)
+	}
+	res, err := f.t.SignIn(ctx, Password{Email: "victim@example.com", Password: victimPW})
+	if err != nil || res.Next != StepDone {
+		t.Fatalf("victim's password = %+v, %v", res, err)
+	}
+	// Signing up again with a verified address mails the owner a way to
+	// reset, and changes nothing else.
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "victim@example.com", Password: attackerPW}); err != nil {
+		t.Fatal(err)
+	}
+	notice := m.sent[2]
+	if notice.Kind != MailAccountExists || notice.To != "victim@example.com" {
+		t.Fatalf("notice = %+v", notice)
+	}
+	if _, err := f.t.SignIn(ctx, Password{Email: "victim@example.com", Password: victimPW}); err != nil {
+		t.Fatalf("sign-in after a repeated sign-up: %v", err)
+	}
+	if _, err := f.t.ResetPassword(ctx, notice.Token, "a new horse battery staple"); err != nil {
+		t.Fatalf("reset with the notice's token: %v", err)
+	}
+}
+
+type failingMailer struct{}
+
+func (failingMailer) Send(context.Context, Mail) error { return errors.New("smtp down") }
+
+func TestMailFailuresDoNotRevealAccounts(t *testing.T) {
+	var events []Event
+	f := newFixture(t, func(c *Config) {
+		c.Mailer = failingMailer{}
+		c.Observer = ObserverFunc(func(_ context.Context, e Event) { events = append(events, e) })
+	})
+	if _, err := f.t.Users().CreatePassword(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	for _, email := range []string{"alice@example.com", "bob@example.com"} {
+		events = nil
+		res, err := f.t.SignUp(ctx, SignUp{Email: email, Password: pw})
+		if err != nil || res.Next != StepVerifyEmail {
+			t.Errorf("SignUp(%s) = %+v, %v", email, res, err)
+		}
+		if err := f.t.RequestPasswordReset(ctx, email); err != nil {
+			t.Errorf("RequestPasswordReset(%s): %v", email, err)
+		}
+		if err := f.t.RequestEmailVerification(ctx, email); err != nil {
+			t.Errorf("RequestEmailVerification(%s): %v", email, err)
+		}
+		if len(events) != 3 || events[0].Outcome != OutcomeError || events[1].Op != OpRequestPasswordReset {
+			t.Errorf("%s: events = %+v", email, events)
 		}
 	}
 }

@@ -248,3 +248,48 @@ func testConcurrentLink(t *testing.T, _ Config, s core.Store) {
 		t.Errorf("%d concurrent AddLink calls succeeded, want 1", won)
 	}
 }
+
+func testSignUpToken(t *testing.T, _ Config, s core.Store) {
+	now := time.Now()
+	const email = "signup@example.com"
+	id, err := s.CreateIdentity(ctx, tenantA, core.NewIdentity{Email: email}, "", core.Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range []struct{ hash, password string }{{"first", "h1"}, {"second", "h2"}} {
+		if err := s.IssueSignUpToken(ctx, tenantA, id.ID, tok.hash, tok.password, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.IssueToken(ctx, tenantA, id.ID, "verify", "resent", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.IssueSignUpToken(ctx, tenantB, id.ID, "other-tenant", "h3", now.Add(time.Minute)); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("IssueSignUpToken(b, a's user) = %v, want ErrNotFound", err)
+	}
+	if got, err := s.FlowToken(ctx, tenantA, "second", "verify", now); err != nil || got != id.ID {
+		t.Fatalf("FlowToken(second) = %q, %v", got, err)
+	}
+	wantNoPassword(t, s, tenantA, email)
+	if err := s.VerifyWithToken(ctx, tenantA, "second", now); err != nil {
+		t.Fatal(err)
+	}
+	id.EmailVerified = true
+	wantPassword(t, s, tenantA, email, id, "h2")
+	// The first verification ends the other verification tokens.
+	for _, hash := range []string{"first", "resent", "second"} {
+		if err := s.VerifyWithToken(ctx, tenantA, hash, now); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("VerifyWithToken(%s) after verification = %v, want ErrNotFound", hash, err)
+		}
+	}
+	wantPassword(t, s, tenantA, email, id, "h2")
+
+	// A sign-up token for a verified address sets no password.
+	if err := s.IssueSignUpToken(ctx, tenantA, id.ID, "late", "h4", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.VerifyWithToken(ctx, tenantA, "late", now); err != nil {
+		t.Fatal(err)
+	}
+	wantPassword(t, s, tenantA, email, id, "h2")
+}

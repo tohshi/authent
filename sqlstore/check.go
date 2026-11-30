@@ -45,7 +45,7 @@ func (s *Store) Check(ctx context.Context) error {
 		{"totp", "tenant_id, user_id, secret, last_counter"},
 		{"recovery_codes", "tenant_id, user_id, hash"},
 		{"pending", "tenant_id, token_hash, kind, subject, data, expires_at"},
-		{"flow_tokens", "tenant_id, token_hash, user_id, kind, expires_at"},
+		{"flow_tokens", "tenant_id, token_hash, user_id, kind, password_hash, expires_at"},
 		{"passkeys", "tenant_id, credential_id, user_id, sign_count, data"},
 		{"links", "tenant_id, issuer, subject, user_id, created_at"},
 		{"oauth", "tenant_id, kind, record_key, subject, version, expires_at, data"},
@@ -262,7 +262,8 @@ func (s *Store) checkEmailIndex(ctx context.Context, db Connection, e *CheckErro
 }
 
 // uniqueIndexes returns the lowercase column names of each unique index
-// of the users table that has no predicate and no expressions.
+// of the users table that has no predicate. A column that is an
+// expression or a prefix is "\x00".
 func (s *Store) uniqueIndexes(ctx context.Context, db Connection) ([][]string, error) {
 	fail := func(err error) ([][]string, error) {
 		return nil, fmt.Errorf("sqlstore: reading indexes of %s: %w", s.usersName(), err)
@@ -271,12 +272,18 @@ func (s *Store) uniqueIndexes(ctx context.Context, db Connection) ([][]string, e
 	var args []any
 	switch s.dialect {
 	case Postgres:
-		q = "SELECT i.indexrelid::text, a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) " +
-			"WHERE i.indrelid = to_regclass($1) AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL"
+		// ON CONFLICT can use only the key columns of a valid index that
+		// is checked immediately, not INCLUDE columns or a deferrable
+		// constraint.
+		q = "SELECT i.indexrelid::text, a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid " +
+			"AND a.attnum = ANY((i.indkey::int2[])[0:i.indnkeyatts - 1]) " +
+			"WHERE i.indrelid = to_regclass($1) AND i.indisunique AND i.indimmediate AND i.indisvalid AND i.indpred IS NULL AND i.indexprs IS NULL"
 		args = []any{s.usersTable()}
 	case MySQL:
-		q = "SELECT index_name, column_name FROM information_schema.statistics WHERE table_schema = COALESCE(NULLIF(?, ''), DATABASE()) " +
-			"AND table_name = ? AND non_unique = 0 AND sub_part IS NULL"
+		// A prefix of a column does not make the whole column unique, so
+		// such a column reads as an expression.
+		q = "SELECT index_name, CASE WHEN sub_part IS NULL THEN column_name END FROM information_schema.statistics " +
+			"WHERE table_schema = COALESCE(NULLIF(?, ''), DATABASE()) AND table_name = ? AND non_unique = 0"
 		args = []any{s.users.schema, s.users.table}
 	case SQLite:
 		q = "SELECT l.name, i.name FROM pragma_index_list(?, ?) AS l, pragma_index_info(l.name, ?) AS i WHERE l.\"unique\" = 1 AND l.partial = 0"

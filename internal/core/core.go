@@ -152,6 +152,10 @@ type Store interface {
 	IdentityByEmail(ctx context.Context, tenant, email string) (Identity, error)
 	// IssueToken stores a hash of a single-use reset or verification token.
 	IssueToken(ctx context.Context, tenant, id, kind, hash string, expires time.Time) error
+	// IssueSignUpToken stores a hash of a single-use verification token
+	// that carries the password hash of a self-service sign-up. The
+	// password is set only when the token verifies the email.
+	IssueSignUpToken(ctx context.Context, tenant, id, hash, passwordHash string, expires time.Time) error
 	// FlowToken returns the identity ID of an unexpired token of kind
 	// without consuming it, or ErrNotFound.
 	FlowToken(ctx context.Context, tenant, hash, kind string, now time.Time) (string, error)
@@ -163,8 +167,10 @@ type Store interface {
 	// ErrNotFound for a token that is unknown, expired or already used.
 	ResetWithToken(ctx context.Context, tenant, hash, newPasswordHash string, now time.Time) (string, error)
 	// VerifyWithToken atomically consumes a verification token and marks
-	// the email verified. An email that is already verified stays so; if
-	// it was not, the identity's links are deleted, as by ResetWithToken.
+	// the email verified. An email that is already verified stays so, and
+	// nothing else changes. If it was not, the identity's other
+	// verification tokens and its links are deleted, as by ResetWithToken,
+	// and the password hash of a sign-up token becomes the password.
 	VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error
 	ListPasskeys(ctx context.Context, tenant, id string) ([]webauthn.Credential, error)
 	Passkey(ctx context.Context, tenant string, credentialID []byte) (webauthn.Credential, error)

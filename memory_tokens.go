@@ -2,6 +2,7 @@ package authent
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/tohshi/authent/internal/core"
@@ -9,7 +10,9 @@ import (
 
 type flowToken struct {
 	tenant, id, kind string
-	expires          time.Time
+	// passwordHash is set by a sign-up token.
+	passwordHash string
+	expires      time.Time
 }
 
 func (m *MemoryStore) IdentityByEmail(_ context.Context, tenant, email string) (core.Identity, error) {
@@ -27,7 +30,19 @@ func (m *MemoryStore) IssueToken(_ context.Context, tenant, id, kind, hash strin
 	if _, ok := m.identities[tenantKey{tenant, id}]; !ok {
 		return core.ErrNotFound
 	}
-	m.flowTokens[hash] = flowToken{tenant, id, kind, expires}
+	m.flowTokens[hash] = flowToken{tenant: tenant, id: id, kind: kind, expires: expires}
+	return nil
+}
+func (m *MemoryStore) IssueSignUpToken(_ context.Context, tenant, id, hash, passwordHash string, expires time.Time) error {
+	if passwordHash == "" {
+		return errors.New("authent: sign-up token without a password hash")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.identities[tenantKey{tenant, id}]; !ok {
+		return core.ErrNotFound
+	}
+	m.flowTokens[hash] = flowToken{tenant: tenant, id: id, kind: "verify", passwordHash: passwordHash, expires: expires}
 	return nil
 }
 func (m *MemoryStore) FlowToken(_ context.Context, tenant, hash, kind string, now time.Time) (string, error) {
@@ -83,9 +98,18 @@ func (m *MemoryStore) VerifyWithToken(_ context.Context, tenant, hash string, no
 	if !ok {
 		return core.ErrNotFound
 	}
-	if !id.EmailVerified {
-		m.removeLinks(tenant, tok.id)
+	if id.EmailVerified {
+		return nil
 	}
+	for h, other := range m.flowTokens {
+		if other.tenant == tenant && other.id == tok.id && other.kind == "verify" {
+			delete(m.flowTokens, h)
+		}
+	}
+	if tok.passwordHash != "" {
+		m.passwords[k] = tok.passwordHash
+	}
+	m.removeLinks(tenant, tok.id)
 	id.EmailVerified = true
 	m.identities[k] = id
 	return nil

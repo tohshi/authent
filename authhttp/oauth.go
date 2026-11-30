@@ -28,7 +28,6 @@ func (h *Handler) registerOpenID() {
 	h.mux.HandleFunc("GET /jwks", h.jwks)
 	h.mux.HandleFunc("GET /.well-known/openid-configuration", h.openIDConfiguration)
 	h.mux.HandleFunc("GET /.well-known/oauth-authorization-server", h.authorizationServerMetadata)
-	h.mux.HandleFunc("OPTIONS /token", h.oauthTokenOptions)
 }
 
 func oauthJSON(w http.ResponseWriter, status int, body any) {
@@ -145,7 +144,14 @@ func (h *Handler) completeConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := h.tenant(r).CompleteConsent(r.Context(), in.Interaction, token, *in.Approve)
-	oauthRedirect(w, r, out, err)
+	if err != nil {
+		oauthFail(w, err)
+		return
+	}
+	// The consent page posts JSON with fetch, which would follow a
+	// redirect itself instead of moving the browser to the client.
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	oauthJSON(w, http.StatusOK, map[string]string{"url": out.URL})
 }
 
 func oauthForm(w http.ResponseWriter, r *http.Request, repeatable ...string) (url.Values, error) {
@@ -197,15 +203,7 @@ func oauthAuthenticatedForm(w http.ResponseWriter, r *http.Request) (url.Values,
 	return v, client, err
 }
 
-func (h *Handler) oauthTokenOptions(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "POST")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func (h *Handler) oauthToken(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	v, client, err := oauthAuthenticatedForm(w, r)
 	if err != nil {
 		oauthFail(w, err)
@@ -362,6 +360,5 @@ func (h *Handler) authorizationServerMetadata(w http.ResponseWriter, r *http.Req
 		oauthFail(w, err)
 		return
 	}
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	oauthJSON(w, http.StatusOK, out)
 }

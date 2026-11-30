@@ -18,6 +18,10 @@ type MailKind string
 const (
 	MailPasswordReset MailKind = "reset"
 	MailVerifyEmail   MailKind = "verify"
+	// MailAccountExists answers a sign-up with an address that already
+	// has a verified account. Its Token is a password reset token, so
+	// that the owner can sign in again if they forgot their password.
+	MailAccountExists MailKind = "account_exists"
 )
 
 // Mail contains a short-lived bearer token. A Mailer must deliver it only
@@ -33,78 +37,127 @@ type Mail struct {
 }
 
 // Mailer delivers password reset and email verification messages.
+//
+// SignUp, RequestPasswordReset and RequestEmailVerification call Send only
+// for some addresses, depending on their accounts, and return the same
+// result either way. Send should therefore hand the mail to a queue and
+// return without waiting for its delivery, so that the duration of these
+// calls does not reveal whether an address has an account. They return
+// success when Send fails, and report the failure to the Observer.
 type Mailer interface {
 	Send(ctx context.Context, mail Mail) error
 }
 
 const flowTokenTTL = 30 * time.Minute
 
-func (t *Tenant) sendFlowToken(ctx context.Context, id, email, kind string) error {
+// mailError is a failure of the Mailer.
+type mailError struct{ err error }
+
+func (e *mailError) Error() string { return e.err.Error() }
+func (e *mailError) Unwrap() error { return e.err }
+
+// hideMailError reports a failure to send mail to the Observer and hides
+// it from the caller, who must not learn that the address has an account.
+func hideMailError(ctx context.Context, o *observation, subject string, err error) error {
+	var me *mailError
+	if errors.As(err, &me) {
+		_ = o.done(ctx, subject, err)
+		return nil
+	}
+	return o.done(ctx, subject, err)
+}
+
+// sendFlowToken stores a new token of kind for the identity and mails it.
+// A sign-up token carries passwordHash.
+func (t *Tenant) sendFlowToken(ctx context.Context, id core.Identity, kind string, mailKind MailKind, passwordHash string) error {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	expires := t.a.now().Add(flowTokenTTL)
-	if err := t.a.core.IssueToken(ctx, t.id, id, kind, pendingHash(token), expires); err != nil {
+	var err error
+	if passwordHash != "" {
+		err = t.a.core.IssueSignUpToken(ctx, t.id, id.ID, pendingHash(token), passwordHash, expires)
+	} else {
+		err = t.a.core.IssueToken(ctx, t.id, id.ID, kind, pendingHash(token), expires)
+	}
+	if err != nil {
 		return fmt.Errorf("authent: storing flow token: %w", err)
 	}
-	if err := t.a.mailer.Send(ctx, Mail{Tenant: t.id, To: email, Kind: MailKind(kind), Token: token, ExpiresAt: expires}); err != nil {
-		return fmt.Errorf("authent: sending %s mail: %w", kind, err)
+	if err := t.a.mailer.Send(ctx, Mail{Tenant: t.id, To: id.Email, Kind: mailKind, Token: token, ExpiresAt: expires}); err != nil {
+		return &mailError{fmt.Errorf("authent: sending %s mail: %w", mailKind, err)}
 	}
 	return nil
 }
 
 // RequestPasswordReset sends a reset token if the address has an account.
-// Unknown addresses receive the same successful result.
+// Unknown addresses receive the same successful result. See Mailer for
+// how to keep the duration of the call from revealing the difference.
 func (t *Tenant) RequestPasswordReset(ctx context.Context, email string) error {
+	o := t.observe(OpRequestPasswordReset)
+	subject, err := t.requestPasswordReset(ctx, email)
+	return hideMailError(ctx, o, subject, err)
+}
+
+func (t *Tenant) requestPasswordReset(ctx context.Context, email string) (string, error) {
 	if err := t.usable(); err != nil {
-		return err
+		return "", err
 	}
 	if t.a.mailer == nil || t.a.hasher == nil {
-		return reject(ErrInvalidInput, CodeMethodDisabled)
+		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	norm, err := NormalizeEmail(email)
 	if err != nil {
-		return err
+		return "", err
 	}
 	id, err := t.a.core.IdentityByEmail(ctx, t.id, norm)
 	if errors.Is(err, core.ErrNotFound) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if id.Disabled {
-		return nil
+		return "", nil
 	}
-	return t.sendFlowToken(ctx, id.ID, id.Email, "reset")
+	return id.ID, t.sendFlowToken(ctx, id, "reset", MailPasswordReset, "")
 }
 
 // RequestEmailVerification sends a token to an existing unverified account.
 // Unknown and already verified addresses receive the same result.
+//
+// The token verifies the address but sets no password. To resend the
+// mail of a self-service sign-up, call SignUp again: a password from
+// SignUp is set only by the token that SignUp mails.
 func (t *Tenant) RequestEmailVerification(ctx context.Context, email string) error {
+	o := t.observe(OpRequestEmailVerification)
+	subject, err := t.requestEmailVerification(ctx, email)
+	return hideMailError(ctx, o, subject, err)
+}
+
+func (t *Tenant) requestEmailVerification(ctx context.Context, email string) (string, error) {
 	if err := t.usable(); err != nil {
-		return err
+		return "", err
 	}
 	if t.a.mailer == nil {
-		return reject(ErrInvalidInput, CodeMethodDisabled)
+		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	norm, err := NormalizeEmail(email)
 	if err != nil {
-		return err
+		return "", err
 	}
 	id, err := t.a.core.IdentityByEmail(ctx, t.id, norm)
 	if errors.Is(err, core.ErrNotFound) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if id.Disabled || id.EmailVerified {
-		return nil
+		return "", nil
 	}
-	return t.sendFlowToken(ctx, id.ID, id.Email, "verify")
+	return id.ID, t.sendFlowToken(ctx, id, "verify", MailVerifyEmail, "")
 }
 
 // ResetPassword consumes a reset token, sets a new hash, revokes old
@@ -112,62 +165,77 @@ func (t *Tenant) RequestEmailVerification(ctx context.Context, email string) err
 // working, and the email counts as verified, since the token was mailed
 // to it. A user with a second factor gets StepSecondFactor.
 func (t *Tenant) ResetPassword(ctx context.Context, token, newPassword string) (*Result, error) {
+	o := t.observe(OpResetPassword)
+	res, subject, err := t.resetPassword(ctx, token, newPassword)
+	return res, o.result(ctx, res, subject, err)
+}
+
+func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (*Result, string, error) {
 	if err := t.usable(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	a := t.a
 	if a.mailer == nil || a.hasher == nil {
-		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
+		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	if len(token) != 43 {
-		return nil, reject(ErrUnauthenticated, CodeInvalidFlowToken)
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
 	if len(newPassword) > a.maxBytes {
 		// Sign-in rejects longer input, whatever its normal form.
-		return nil, reject(ErrInvalidInput, CodePasswordTooLong)
+		return nil, "", reject(ErrInvalidInput, CodePasswordTooLong)
 	}
 	// Check the token before the costly hash and breach check, so that
 	// guessed tokens cost little. ResetWithToken checks it again.
 	tokenHash := pendingHash(token)
 	switch _, err := a.core.FlowToken(ctx, t.id, tokenHash, "reset", a.now()); {
 	case errors.Is(err, core.ErrNotFound):
-		return nil, reject(ErrUnauthenticated, CodeInvalidFlowToken)
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	case err != nil:
-		return nil, fmt.Errorf("authent: reading reset token: %w", err)
+		return nil, "", fmt.Errorf("authent: reading reset token: %w", err)
 	}
 	hash, err := a.policy.Hash(ctx, a.hasher, newPassword)
 	if err != nil {
-		return nil, policyError(err)
+		return nil, "", policyError(err)
 	}
 	id, err := a.core.ResetWithToken(ctx, t.id, tokenHash, hash, a.now())
 	if errors.Is(err, core.ErrNotFound) {
-		return nil, reject(ErrUnauthenticated, CodeInvalidFlowToken)
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("authent: resetting password: %w", err)
+		return nil, "", fmt.Errorf("authent: resetting password: %w", err)
 	}
 	if err = t.sessions.RevokeAll(ctx, id); err != nil {
-		return nil, fmt.Errorf("authent: revoking sessions after reset: %w", err)
+		return nil, "", fmt.Errorf("authent: revoking sessions after reset: %w", err)
 	}
 	user, err := a.core.Identity(ctx, t.id, id)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if user.Disabled {
-		return nil, reject(ErrUnauthenticated, CodeInvalidCredentials)
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	mfa, err := t.secondFactorResult(ctx, id, mfaState{Method: authn.MethodPassword})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if mfa != nil {
-		return mfa, nil
+		return mfa, id, nil
 	}
-	return t.issue(ctx, id, authn.MethodPassword)
+	res, err := t.issue(ctx, id, authn.MethodPassword)
+	return res, id, err
 }
 
-// VerifyEmail consumes a verification token once.
+// VerifyEmail consumes a verification token once. The first token that
+// verifies an address ends the other verification tokens of its account.
+// A token mailed by SignUp also sets the password given to SignUp, so
+// that a password counts only once its owner has proven the address.
 func (t *Tenant) VerifyEmail(ctx context.Context, token string) error {
+	o := t.observe(OpVerifyEmail)
+	return o.done(ctx, "", t.verifyEmail(ctx, token))
+}
+
+func (t *Tenant) verifyEmail(ctx context.Context, token string) error {
 	if err := t.usable(); err != nil {
 		return err
 	}

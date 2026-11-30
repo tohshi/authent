@@ -395,6 +395,9 @@ type oauthCode struct {
 	Request authorizationRequest
 	Session Session
 	Issuer  string
+	// UsedBy is the grant that the code was exchanged for. The used code
+	// is kept until it expires, so that a replay revokes the grant.
+	UsedBy string `json:",omitempty"`
 }
 
 func (t *Tenant) issueCode(ctx context.Context, r authorizationRequest, s *Session) (*OAuthRedirect, error) {
@@ -403,7 +406,7 @@ func (t *Tenant) issueCode(ctx context.Context, r authorizationRequest, s *Sessi
 		return nil, err
 	}
 	row := core.OAuthRecord{Kind: "code", Key: pendingHash(raw), Subject: s.Subject, ExpiresAt: t.a.now().Add(oauthTokenTTL)}
-	if err := oauthWrite(ctx, t, row, oauthCode{r, *s, t.settings.Issuer}); err != nil {
+	if err := oauthWrite(ctx, t, row, oauthCode{Request: r, Session: *s, Issuer: t.settings.Issuer}); err != nil {
 		return nil, err
 	}
 	return t.authorizationResponse(r, "code", raw), nil

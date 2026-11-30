@@ -14,6 +14,17 @@ func (s *Store) IdentityByEmail(ctx context.Context, tenant, email string) (core
 	return scanUser(s.conn(ctx).QueryRowContext(ctx, s.stmt.userByEmail, tenant, email), tenant, func(i core.Identity) bool { return i.Email == email })
 }
 func (s *Store) IssueToken(ctx context.Context, tenant, id, kind, hash string, expires time.Time) error {
+	return s.issueToken(ctx, tenant, id, kind, hash, "", expires)
+}
+
+func (s *Store) IssueSignUpToken(ctx context.Context, tenant, id, hash, passwordHash string, expires time.Time) error {
+	if passwordHash == "" {
+		return errors.New("sqlstore: sign-up token without a password hash")
+	}
+	return s.issueToken(ctx, tenant, id, "verify", hash, passwordHash, expires)
+}
+
+func (s *Store) issueToken(ctx context.Context, tenant, id, kind, hash, passwordHash string, expires time.Time) error {
 	arg, err := s.idArg(id)
 	if err != nil {
 		return core.ErrNotFound
@@ -21,8 +32,8 @@ func (s *Store) IssueToken(ctx context.Context, tenant, id, kind, hash string, e
 	if _, err = s.Identity(ctx, tenant, id); err != nil {
 		return err
 	}
-	q := s.rebind("INSERT INTO " + s.table("flow_tokens") + " (tenant_id, token_hash, user_id, kind, expires_at) VALUES (?,?,?,?,?)")
-	_, err = s.conn(ctx).ExecContext(ctx, q, tenant, hash, arg, kind, expires.UnixNano())
+	q := s.rebind("INSERT INTO " + s.table("flow_tokens") + " (tenant_id, token_hash, user_id, kind, password_hash, expires_at) VALUES (?,?,?,?,?,?)")
+	_, err = s.conn(ctx).ExecContext(ctx, q, tenant, hash, arg, kind, passwordHash, expires.UnixNano())
 	if err != nil {
 		return fmt.Errorf("sqlstore: issuing flow token: %w", err)
 	}
@@ -32,36 +43,39 @@ func (s *Store) IssueToken(ctx context.Context, tenant, id, kind, hash string, e
 // FlowToken returns the user ID of an unexpired token of kind without
 // consuming it.
 func (s *Store) FlowToken(ctx context.Context, tenant, hash, kind string, now time.Time) (string, error) {
-	return s.lookUpFlowToken(ctx, s.conn(ctx), tenant, hash, kind, now, false)
+	id, _, err := s.lookUpFlowToken(ctx, s.conn(ctx), tenant, hash, kind, now, false)
+	return id, err
 }
 
-func (s *Store) lookUpFlowToken(ctx context.Context, db Connection, tenant, hash, kind string, now time.Time, lock bool) (string, error) {
-	q := "SELECT tenant_id, token_hash, user_id, kind, expires_at FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND token_hash = ?"
+// lookUpFlowToken returns the user ID and the password hash of a token.
+func (s *Store) lookUpFlowToken(ctx context.Context, db Connection, tenant, hash, kind string, now time.Time, lock bool) (string, string, error) {
+	q := "SELECT tenant_id, token_hash, user_id, kind, password_hash, expires_at FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND token_hash = ?"
 	if lock && s.dialect != SQLite {
 		q += " FOR UPDATE"
 	}
-	var id, gotTenant, gotHash, gotKind string
+	var id, gotTenant, gotHash, gotKind, passwordHash string
 	var expires int64
-	err := db.QueryRowContext(ctx, s.rebind(q), tenant, hash).Scan(&gotTenant, &gotHash, &id, &gotKind, &expires)
+	err := db.QueryRowContext(ctx, s.rebind(q), tenant, hash).Scan(&gotTenant, &gotHash, &id, &gotKind, &passwordHash, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", core.ErrNotFound
+		return "", "", core.ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("sqlstore: reading flow token: %w", err)
+		return "", "", fmt.Errorf("sqlstore: reading flow token: %w", err)
 	}
 	if gotTenant != tenant || gotHash != hash || gotKind != kind || expires <= now.UnixNano() {
-		return "", core.ErrNotFound
+		return "", "", core.ErrNotFound
 	}
-	return id, nil
+	return id, passwordHash, nil
 }
 
 // consumeFlowToken deletes an unexpired token of kind and runs fn with its
-// user ID in the same transaction.
-func (s *Store) consumeFlowToken(ctx context.Context, tenant, hash, kind string, now time.Time, fn func(context.Context, Connection, string) error) (string, error) {
+// user ID and password hash in the same transaction.
+func (s *Store) consumeFlowToken(ctx context.Context, tenant, hash, kind string, now time.Time, fn func(context.Context, Connection, string, string) error) (string, error) {
 	var id string
 	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		var err error
-		id, err = s.lookUpFlowToken(ctx, tx, tenant, hash, kind, now, true)
+		var passwordHash string
+		id, passwordHash, err = s.lookUpFlowToken(ctx, tx, tenant, hash, kind, now, true)
 		if err != nil {
 			return err
 		}
@@ -78,13 +92,13 @@ func (s *Store) consumeFlowToken(ctx context.Context, tenant, hash, kind string,
 			// A concurrent use consumed it first.
 			return core.ErrNotFound
 		}
-		return fn(ctx, tx, id)
+		return fn(ctx, tx, id, passwordHash)
 	})
 	return id, err
 }
 
 func (s *Store) ResetWithToken(ctx context.Context, tenant, hash, newHash string, now time.Time) (string, error) {
-	return s.consumeFlowToken(ctx, tenant, hash, "reset", now, func(ctx context.Context, tx Connection, id string) error {
+	return s.consumeFlowToken(ctx, tenant, hash, "reset", now, func(ctx context.Context, tx Connection, id, _ string) error {
 		arg, err := s.idArg(id)
 		if err != nil {
 			return core.ErrNotFound
@@ -114,7 +128,7 @@ func (s *Store) ResetWithToken(ctx context.Context, tenant, hash, newHash string
 }
 
 func (s *Store) VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error {
-	_, err := s.consumeFlowToken(ctx, tenant, hash, "verify", now, func(ctx context.Context, tx Connection, id string) error {
+	_, err := s.consumeFlowToken(ctx, tenant, hash, "verify", now, func(ctx context.Context, tx Connection, id, passwordHash string) error {
 		changed, err := s.markVerified(ctx, tx, tenant, id)
 		if err != nil || !changed {
 			return err
@@ -122,6 +136,17 @@ func (s *Store) VerifyWithToken(ctx context.Context, tenant, hash string, now ti
 		arg, err := s.idArg(id)
 		if err != nil {
 			return core.ErrNotFound
+		}
+		// The other verification tokens may come from sign-ups by
+		// someone else and must not set their password later.
+		q := s.rebind("DELETE FROM " + s.table("flow_tokens") + " WHERE tenant_id = ? AND user_id = ? AND kind = ?")
+		if _, err := tx.ExecContext(ctx, q, tenant, arg, "verify"); err != nil {
+			return fmt.Errorf("sqlstore: deleting verification tokens: %w", err)
+		}
+		if passwordHash != "" {
+			if err := s.SetPassword(ctx, tenant, id, passwordHash); err != nil {
+				return err
+			}
 		}
 		// As for a reset: links made before the address was proven may
 		// be anyone's.
