@@ -405,6 +405,16 @@ func (m *Manager) Get(ctx context.Context, token string) (*Session, error) {
 	return s, err
 }
 
+// Peek returns the session for token, as Get does, without recording its
+// use or extending its idle timeout.
+func (m *Manager) Peek(ctx context.Context, token string) (*Session, error) {
+	key, ok := storeKey(token)
+	if !ok {
+		return nil, errMalformedToken
+	}
+	return m.load(ctx, key)
+}
+
 func (m *Manager) get(ctx context.Context, token string) (*Session, error) {
 	key, ok := storeKey(token)
 	if !ok {

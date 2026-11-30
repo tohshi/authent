@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/tohshi/authent/internal/authn"
-	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/session"
 	"github.com/tohshi/authent/internal/totp"
 )
@@ -52,7 +51,7 @@ func (t *Tenant) stepUp(ctx context.Context, token string, c Credential) (*Resul
 		// The rotated session carries the count of this attempt.
 		t.clearStepUpFailures(ctx, res.Session.Token)
 	case errors.Is(err, ErrUnauthenticated) && failures+1 >= MaxStepUpFailures:
-		if destroyErr := t.sessions.Destroy(core.WithSessionEvent(ctx, core.AccountSessionRevoked), token); destroyErr != nil {
+		if destroyErr := t.endSession(ctx, token); destroyErr != nil {
 			return nil, "", code, errors.Join(err, fmt.Errorf("authent: ending session after failed step-ups: %w", destroyErr))
 		}
 		return nil, "", code, &Error{Code: CodeInvalidSession, Kind: ErrUnauthenticated, Err: err}
@@ -86,7 +85,7 @@ func (t *Tenant) reserveStepUp(ctx context.Context, token string) (int, error) {
 			return 0, fmt.Errorf("authent: reading step-up attempts: %w", err)
 		}
 		if n >= MaxStepUpFailures {
-			if err := t.sessions.Destroy(core.WithSessionEvent(ctx, core.AccountSessionRevoked), token); err != nil {
+			if err := t.endSession(ctx, token); err != nil {
 				return 0, fmt.Errorf("authent: ending session after failed step-ups: %w", err)
 			}
 			return 0, reject(ErrUnauthenticated, CodeInvalidSession)

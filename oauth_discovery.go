@@ -22,6 +22,8 @@ func (t *Tenant) OpenIDConfiguration() (map[string]any, error) {
 	m["id_token_signing_alg_values_supported"] = []string{"RS256", "ES256"}
 	m["claims_supported"] = []string{"sub", "iss", "aud", "iat", "exp", "nonce", "sid", "auth_time", "amr", "acr", "at_hash", "email", "email_verified"}
 	m["acr_values_supported"] = []string{"urn:authent:acr:single", "urn:authent:acr:mfa"}
+	m["backchannel_logout_supported"] = true
+	m["backchannel_logout_session_supported"] = true
 	return m, nil
 }
 

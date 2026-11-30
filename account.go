@@ -164,7 +164,7 @@ func (t *Tenant) guessLimited(ctx context.Context, token string, check func() er
 	case err == nil:
 		t.clearStepUpFailures(ctx, token)
 	case errors.Is(err, ErrUnauthenticated) && failures+1 >= MaxStepUpFailures:
-		if destroyErr := t.sessions.Destroy(core.WithSessionEvent(ctx, core.AccountSessionRevoked), token); destroyErr != nil {
+		if destroyErr := t.endSession(ctx, token); destroyErr != nil {
 			return errors.Join(err, fmt.Errorf("authent: ending session after failed attempts: %w", destroyErr))
 		}
 		return &Error{Code: CodeInvalidSession, Kind: ErrUnauthenticated, Err: err}
@@ -400,6 +400,10 @@ func (t *Tenant) deleteAccount(ctx context.Context, token string) (string, error
 	if err != nil {
 		return "", err
 	}
+	targets, err := t.logoutTargets(ctx, s.Subject, nil)
+	if err != nil {
+		return "", err
+	}
 	switch err := t.a.core.DeleteIdentity(ctx, t.id, s.Subject); {
 	case errors.Is(err, core.ErrNotFound):
 		return "", reject(ErrUnauthenticated, CodeInvalidSession)
@@ -410,5 +414,6 @@ func (t *Tenant) deleteAccount(ctx context.Context, token string) (string, error
 	if err := t.sessions.RevokeAll(ctx, s.Subject); err != nil {
 		return "", fmt.Errorf("authent: ending sessions of deleted user: %w", err)
 	}
+	t.sendLogouts(ctx, s.Subject, targets)
 	return s.Subject, nil
 }

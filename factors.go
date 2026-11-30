@@ -287,7 +287,7 @@ func (u *Users) RemoveFactors(ctx context.Context, id string) error {
 		case err != nil:
 			err = fmt.Errorf("authent: removing factors: %w", err)
 		default:
-			err = u.t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), subject)
+			err = u.t.revokeAll(ctx, subject)
 		}
 	}
 	return o.done(ctx, subject, err)
@@ -310,7 +310,7 @@ func (u *Users) RequirePasswordReset(ctx context.Context, id string) error {
 		case err != nil:
 			err = fmt.Errorf("authent: removing password: %w", err)
 		default:
-			err = u.t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), subject)
+			err = u.t.revokeAll(ctx, subject)
 		}
 	}
 	return o.done(ctx, subject, err)
