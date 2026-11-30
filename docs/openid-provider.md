@@ -196,6 +196,28 @@ start one and send its code. The browser returns to the device page with
 code that is unknown, expired or used gets `invalid_user_code`; authhttp
 limits user code attempts per IP address.
 
+### DPoP
+
+A client binds its tokens to a key by sending a DPoP proof (RFC 9449)
+in the `DPoP` header of its token request, with the token endpoint URL
+as `htu`. The access token then has a `cnf` claim with the key's
+thumbprint and the `DPoP` token type, and a public client's refresh
+token can be used only with a proof of the same key; a confidential
+client's refresh token stays bound to its client authentication. Every
+grant takes a proof. Proofs are accepted for a minute and only once,
+which `Config.Ephemeral` or the main database records.
+`OAuthClient.DPoPBoundAccessTokens` makes proofs required for a client,
+and the `dpop_jkt` authorization request parameter binds a code to a
+key.
+
+`/userinfo` takes a bound token with the `DPoP` scheme and a proof that
+has the token's hash, and refuses it as a Bearer token. Introspection
+returns `cnf` and the `DPoP` token type. A bound token is exchanged only
+with a proof of its key, which a resource server listed in
+`ExchangeClients` does not hold. `Tenant.AuthenticateAccessToken` takes
+no proof, so it refuses bound tokens; resource servers verify them with
+`authent/resource` and `resource.Config.DPoP`.
+
 ### Access tokens in the application
 
 An application that serves a resource in the same process verifies a
@@ -276,5 +298,6 @@ without a hint, to end its browser session; it gets 204.
 - [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)
 - [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
 - [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)
+- [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)
 
 For public OAuth clients and resource audiences, see [MCP authorization](mcp.md).

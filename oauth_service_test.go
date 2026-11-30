@@ -178,7 +178,7 @@ func TestClientCredentials(t *testing.T) {
 	if _, err := f.t.AuthenticateAccessToken(ctx, out.AccessToken, mailResource); CodeOf(err) != CodeInvalidToken {
 		t.Errorf("token for another audience = %v", err)
 	}
-	if _, err := f.t.UserInfo(ctx, out.AccessToken); CodeOf(err) != CodeInvalidGrant {
+	if _, err := f.t.UserInfo(ctx, UserInfoRequest{AccessToken: out.AccessToken, Scheme: "Bearer"}); CodeOf(err) != CodeInvalidGrant {
 		t.Errorf("UserInfo with a client token = %v", err)
 	}
 

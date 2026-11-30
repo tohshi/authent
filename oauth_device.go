@@ -363,7 +363,7 @@ func (t *Tenant) exchangeDeviceCode(ctx context.Context, c registeredClient, in 
 		if d.Session == nil {
 			return nil, oauthError(CodeInvalidGrant)
 		}
-		out, _, err := t.issueGrant(ctx, c, oauthCode{Request: r, Session: *d.Session, Issuer: d.Issuer})
+		out, _, err := t.issueGrant(ctx, c, oauthCode{Request: r, Session: *d.Session, Issuer: d.Issuer}, in.jkt)
 		return out, err
 	}
 	code := CodeAuthorizationPending

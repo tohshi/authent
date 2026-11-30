@@ -40,6 +40,10 @@ type OAuthClient struct {
 	// Connect, or "ES256". The tenant needs an active key of that
 	// algorithm; without one, the token endpoint fails.
 	IDTokenSigningAlg string `json:",omitempty"`
+	// DPoPBoundAccessTokens makes the token endpoint require a DPoP
+	// proof from the client, so that all its tokens are bound to a key
+	// (RFC 9449 section 5.2).
+	DPoPBoundAccessTokens bool `json:",omitempty"`
 }
 
 // idTokenAlg returns the algorithm of the client's ID tokens.

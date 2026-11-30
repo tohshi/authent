@@ -107,7 +107,7 @@ func TestCustomOAuthClaims(t *testing.T) {
 			t.Errorf("%s app_role = %v", target, got)
 		}
 	}
-	info, err := f.t.UserInfo(ctx, out.AccessToken)
+	info, err := f.t.UserInfo(ctx, UserInfoRequest{AccessToken: out.AccessToken, Scheme: "Bearer"})
 	if err != nil || info["app_role"] != "userinfo" || info["sub"] != sub || info["email"] != nil {
 		t.Fatalf("UserInfo = %+v, %v", info, err)
 	}
@@ -128,7 +128,7 @@ func TestCustomOAuthClaims(t *testing.T) {
 		}
 	}
 	reserved = "email"
-	if info, err := f.t.UserInfo(ctx, out.AccessToken); info != nil || err == nil || !strings.Contains(err.Error(), "reserved") {
+	if info, err := f.t.UserInfo(ctx, UserInfoRequest{AccessToken: out.AccessToken, Scheme: "Bearer"}); info != nil || err == nil || !strings.Contains(err.Error(), "reserved") {
 		t.Fatalf("UserInfo accepted email without the scope: %+v, %v", info, err)
 	}
 }

@@ -32,6 +32,13 @@ type OAuthTokenRequest struct {
 	// DeviceCode is the device_code of the device authorization grant
 	// (RFC 8628).
 	DeviceCode string
+	// DPoP holds the values of the request's DPoP header (RFC 9449).
+	// A valid proof binds the access token, and a public client's
+	// refresh token, to the proof's key.
+	DPoP []string
+
+	// jkt is the thumbprint of the key of the verified proof, if any.
+	jkt string
 }
 
 // OAuthTokens is the successful OAuth token endpoint response.
@@ -61,6 +68,9 @@ type oauthGrant struct {
 	// latest first.
 	Parent string   `json:",omitempty"`
 	Actors []string `json:",omitempty"`
+	// JKT is the thumbprint of the DPoP key that the grant's refresh
+	// token is bound to.
+	JKT string `json:",omitempty"`
 }
 
 // subject returns the subject of the grant's tokens.
@@ -109,6 +119,13 @@ func (t *Tenant) Token(ctx context.Context, in OAuthTokenRequest) (out *OAuthTok
 	if !c.allows(in.GrantType) {
 		return nil, oauthError(CodeUnauthorizedClient)
 	}
+	if len(in.DPoP) != 0 {
+		if in.jkt, err = t.verifyDPoP(ctx, in.DPoP, "POST", t.oauthEndpoint("/token"), "", ""); err != nil {
+			return nil, err
+		}
+	} else if c.DPoPBoundAccessTokens {
+		return nil, oauthError(CodeInvalidDPoPProof)
+	}
 	return exchange(ctx, c, in)
 }
 
@@ -147,7 +164,10 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 	if err := t.validateTokenResource(r, in.Resource); err != nil {
 		return nil, err
 	}
-	out, id, err := t.issueGrant(ctx, c, code)
+	if r.DPoPJKT != "" && in.jkt != r.DPoPJKT {
+		return nil, oauthError(CodeInvalidDPoPProof)
+	}
+	out, id, err := t.issueGrant(ctx, c, code, in.jkt)
 	if err != nil {
 		return nil, err
 	}
@@ -165,9 +185,9 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 }
 
 // issueGrant stores a grant of what the user authorized in code and
-// signs its tokens, with a refresh token if the client may use one. It
-// returns the ID of the grant.
-func (t *Tenant) issueGrant(ctx context.Context, c registeredClient, code oauthCode) (*OAuthTokens, string, error) {
+// signs its tokens, with a refresh token if the client may use one, bound
+// to the DPoP key jkt if set. It returns the ID of the grant.
+func (t *Tenant) issueGrant(ctx context.Context, c registeredClient, code oauthCode, jkt string) (*OAuthTokens, string, error) {
 	if t.a.secrets == nil {
 		return nil, "", errors.New("authent: refresh tokens require Config.Secrets")
 	}
@@ -184,12 +204,17 @@ func (t *Tenant) issueGrant(ctx context.Context, c registeredClient, code oauthC
 		return nil, "", err
 	}
 	grant := oauthGrant{oauthCode: code, SealedSeed: sealed, Generation: 1, CreatedAt: t.a.now()}
+	if c.Public {
+		// A public client has no credentials of its own, so its refresh
+		// token is bound to the key (RFC 9449 section 5).
+		grant.JKT = jkt
+	}
 	grantTTL := refreshTTL
 	if !c.allows(GrantRefreshToken) {
 		grantTTL = oauthTokenTTL
 		grant.SealedSeed, grant.Generation = nil, 0
 	}
-	out, err := t.signOAuthTokens(ctx, c, id, grant, []byte(seed), true)
+	out, err := t.signOAuthTokens(ctx, c, id, grant, []byte(seed), true, jkt)
 	if err != nil {
 		return nil, "", err
 	}
@@ -239,8 +264,9 @@ func invalidGrantWrite(err error) error {
 // signOAuthTokens signs the tokens of grant id for client c. The ID
 // token uses the client's algorithm, as OpenID Connect requires. Without
 // an ID token, the access token may use another active key, since only
-// authent and resource servers read it.
-func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id string, g oauthGrant, seed []byte, withID bool) (*OAuthTokens, error) {
+// authent and resource servers read it. A jkt binds the access token to
+// a DPoP key.
+func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id string, g oauthGrant, seed []byte, withID bool, jkt string) (*OAuthTokens, error) {
 	r := g.Request
 	withID = withID && slices.Contains(r.Scopes, "openid")
 	key, priv, err := t.oauthSigner(ctx, c.idTokenAlg(), withID)
@@ -273,6 +299,11 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 	if len(g.Actors) != 0 {
 		claims.Extra["act"] = actClaim(g.Actors)
 	}
+	tokenType := "Bearer"
+	if jkt != "" {
+		claims.Extra["cnf"] = map[string]any{"jkt": jkt}
+		tokenType = "DPoP"
+	}
 	if err := t.customClaims(ctx, ClaimsAccessToken, subject, g.Client, r, claims.Extra); err != nil {
 		return nil, err
 	}
@@ -281,7 +312,7 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 		return nil, err
 	}
 	out := &OAuthTokens{
-		subject: subject, AccessToken: access, TokenType: "Bearer", ExpiresIn: int(oauthTokenTTL.Seconds()),
+		subject: subject, AccessToken: access, TokenType: tokenType, ExpiresIn: int(oauthTokenTTL.Seconds()),
 		Scope: scope,
 	}
 	if g.Generation > 0 {
@@ -385,6 +416,9 @@ func (t *Tenant) rotateRefresh(ctx context.Context, c registeredClient, in OAuth
 	if n < g.Generation {
 		return nil, t.rejectRefreshReplay(ctx, row)
 	}
+	if g.JKT != "" && in.jkt != g.JKT {
+		return nil, oauthError(CodeInvalidDPoPProof)
+	}
 	if _, err := t.activeGrantUser(ctx, row.Subject); err != nil {
 		return nil, err
 	}
@@ -405,7 +439,7 @@ func (t *Tenant) rotateRefresh(ctx context.Context, c registeredClient, in OAuth
 	}
 	g.Generation++
 	narrowed.Generation = g.Generation
-	out, err := t.signOAuthTokens(ctx, c, row.Key, narrowed, seed, false)
+	out, err := t.signOAuthTokens(ctx, c, row.Key, narrowed, seed, false, in.jkt)
 	if err != nil {
 		return nil, err
 	}
@@ -484,7 +518,9 @@ func (t *Tenant) verifyOAuthJWT(ctx context.Context, raw, typ string, opts ...jw
 }
 
 func (t *Tenant) readAccess(ctx context.Context, raw string) (*jwt.Claims, core.OAuthRecord, oauthGrant, error) {
-	claims, err := t.verifyOAuthJWT(ctx, raw, "at+jwt")
+	// Callers that use the token check its DPoP binding; introspection
+	// and revocation need none.
+	claims, err := t.verifyOAuthJWT(ctx, raw, "at+jwt", jwt.WithConfirmationClaim())
 	if err != nil {
 		return nil, core.OAuthRecord{}, oauthGrant{}, err
 	}
@@ -548,6 +584,9 @@ type OAuthIntrospection struct {
 	// Act is the actor of a token from token exchange (RFC 8693 section
 	// 4.1).
 	Act map[string]any `json:"act,omitempty"`
+	// Cnf is the key that a DPoP-bound token is bound to (RFC 9449
+	// section 6.2).
+	Cnf map[string]any `json:"cnf,omitempty"`
 }
 
 // Introspect reports whether the access token is valid and visible to the
@@ -596,6 +635,9 @@ func (t *Tenant) Introspect(ctx context.Context, a OAuthClientAuth, raw string) 
 	if len(g.Actors) != 0 {
 		out.Act = actClaim(g.Actors)
 	}
+	if jkt := tokenJKT(claims); jkt != "" {
+		out.Cnf, out.TokenType = map[string]any{"jkt": jkt}, "DPoP"
+	}
 	return out, nil
 }
 
@@ -631,8 +673,21 @@ func (t *Tenant) Revoke(ctx context.Context, a OAuthClientAuth, raw string) (err
 	return t.deleteGrant(ctx, row)
 }
 
-// UserInfo returns identity claims permitted by the access token's scopes.
-func (t *Tenant) UserInfo(ctx context.Context, raw string) (out map[string]any, err error) {
+// UserInfoRequest is a request to the UserInfo endpoint.
+type UserInfoRequest struct {
+	// AccessToken is the token of the Authorization header, and Scheme
+	// its scheme: "Bearer", or "DPoP" for a DPoP-bound token.
+	AccessToken, Scheme string
+	// Method and DPoP are the HTTP method of the request and the values
+	// of its DPoP header, for a DPoP-bound token.
+	Method string
+	DPoP   []string
+}
+
+// UserInfo returns identity claims permitted by the access token's
+// scopes. A DPoP-bound token needs the DPoP scheme and a proof of its
+// key, and the DPoP scheme a bound token (RFC 9449 section 7).
+func (t *Tenant) UserInfo(ctx context.Context, in UserInfoRequest) (out map[string]any, err error) {
 	o := t.observe(OpUserInfo)
 	defer func() {
 		subject, _ := out["sub"].(string)
@@ -642,9 +697,19 @@ func (t *Tenant) UserInfo(ctx context.Context, raw string) (out map[string]any, 
 	if err := t.openID(); err != nil {
 		return nil, err
 	}
+	raw := in.AccessToken
 	claims, row, g, err := t.readAccess(ctx, raw)
 	if err != nil {
 		return nil, err
+	}
+	switch jkt := tokenJKT(claims); {
+	case jkt == "" && strings.EqualFold(in.Scheme, "Bearer") && len(in.DPoP) == 0:
+	case jkt != "" && strings.EqualFold(in.Scheme, "DPoP"):
+		if _, err := t.verifyDPoP(ctx, in.DPoP, in.Method, t.oauthEndpoint("/userinfo"), raw, jkt); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, oauthError(CodeInvalidGrant)
 	}
 	scope, _ := claims.Extra["scope"].(string)
 	scopes := strings.Fields(scope)
