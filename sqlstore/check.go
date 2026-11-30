@@ -54,6 +54,8 @@ func (s *Store) Check(ctx context.Context) error {
 		{"organizations", "tenant_id, org_id, name, settings, created_at"},
 		{"invitations", "tenant_id, invitation_id, org_id, email, role, inviter, token_hash, created_at, expires_at"},
 		{"organization_domains", "tenant_id, org_id, domain, token, created_at, verified_at, verified_domain"},
+		{"scim_connections", "tenant_id, conn_id, org_id, token_hash, settings, created_at"},
+		{"scim_resources", "tenant_id, conn_id, resource_type, resource_id, external_id, name, data, version, created_at, updated_at"},
 		{"rebac_revisions", "tenant_id, rev, pruned_rev"},
 		{"rebac_tuples", "tenant_id, object_type, object_id, relation, subject_type, subject_id, subject_relation, caveat_name, caveat_context, created_rev, deleted_rev"},
 	} {

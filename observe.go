@@ -118,6 +118,14 @@ const (
 	OpVerifyDomain       Op = "verify_domain"
 	OpRemoveDomain       Op = "remove_domain"
 	OpCompleteSSO        Op = "complete_sso"
+	// The operations of SCIM provisioning.
+	OpCreateSCIMConnection Op = "create_scim_connection"
+	OpUpdateSCIMConnection Op = "update_scim_connection"
+	OpRotateSCIMToken      Op = "rotate_scim_token"
+	OpDeleteSCIMConnection Op = "delete_scim_connection"
+	OpProvisionUser        Op = "provision_user"
+	OpDeprovisionUser      Op = "deprovision_user"
+	OpProvisionGroup       Op = "provision_group"
 	// OpNotify is a security notification mail. Its Event is an error
 	// when the Mailer fails; the operation that sent it still succeeds.
 	OpNotify Op = "notify"

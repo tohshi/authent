@@ -62,6 +62,11 @@ func (m *MemoryStore) DeleteIdentity(ctx context.Context, tenant, id string) err
 			delete(m.oauth, k)
 		}
 	}
+	for k := range m.scim {
+		if k.tenant == tenant && k.typ == core.SCIMUser && k.id == id {
+			delete(m.scim, k)
+		}
+	}
 	delete(m.identities, key)
 	delete(m.emails, tenantKey{tenant, u.Email})
 	delete(m.passwords, key)

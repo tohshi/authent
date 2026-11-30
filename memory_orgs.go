@@ -78,6 +78,11 @@ func (m *MemoryStore) DeleteOrganization(ctx context.Context, tenant, id string)
 			delete(m.invitations, ik)
 		}
 	}
+	for ck, c := range m.scimConns {
+		if ck.tenant == tenant && c.Organization == id {
+			m.deleteSCIMConnectionLocked(tenant, c.ID)
+		}
+	}
 	for dk := range m.domainClaims {
 		if dk.tenant == tenant && dk.org == id {
 			delete(m.domainClaims, dk)

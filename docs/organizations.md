@@ -243,3 +243,56 @@ with `sso_required` or `mfa_required` (`ErrForbidden`), which wraps an
 application can send the user to `StartSSO` or `StepUp`. The graph
 queries of `Relationships` take explicit subjects and do not apply
 policies.
+
+## SCIM provisioning
+
+An organization's directory, such as Okta or Microsoft Entra ID, can
+provision its users and groups with SCIM 2.0 (RFC 7643, RFC 7644).
+Create a connection for the organization and give the directory its
+bearer token and the URL of the SCIM handler:
+
+```go
+conn, token, err := orgs.CreateSCIMConnection(ctx, org.ID, authent.SCIMSettings{
+	DefaultRole: "member",
+	GroupRoles:  map[string]string{"Acme Admins": "admin"},
+})
+// The directory sends: Authorization: Bearer <token>
+mux.Handle("/scim/v2/", http.StripPrefix("/scim/v2", h.SCIM()))
+```
+
+- authent keeps only a hash of the token. `RotateSCIMToken` replaces it
+  at once; `DeleteSCIMConnection` ends the connection and forgets what it
+  provisioned, but keeps the users and their memberships.
+- The handler serves `/Users` and `/Groups` (list with
+  `attribute eq "value"` filters on `userName`, `externalId` and
+  `displayName`, `startIndex` and `count`; create, replace, patch,
+  delete), and `/ServiceProviderConfig`, `/ResourceTypes` and
+  `/Schemas`. Attributes it does not keep, such as enterprise extension
+  attributes and passwords, are accepted and ignored. Patches accept the
+  forms Okta and Microsoft Entra ID send, including `"False"` as a
+  string and member removal with a value list. It resolves the tenant as
+  the `Handler` does and asks the `Limiter` with an `Endpoint` that starts
+  with `SCIM `.
+
+A provisioned user is a user of the tenant. Provisioning an address that
+has a user links that user to the connection; otherwise authent creates
+a user without a password, whose address counts as verified if its
+domain is a verified domain of the organization. The user signs in
+through the organization's provider or sets a password with a reset.
+A directory changes a user's address only if the old and new addresses
+are both in the organization's verified domains; otherwise the address
+stays and only the directory's `userName` changes.
+
+The organization role of a provisioned user follows the directory:
+
+- an active user gets the most privileged role of the groups they are
+  in, by `GroupRoles` and the order of `OrganizationPolicy.Roles`, or
+  `DefaultRole` if they are in none;
+- an inactive user, a deleted one, or one with neither has no
+  membership: authent removes it as `RemoveMember` does, and keeps the
+  user, who may belong to other organizations.
+
+Group membership changes retry on concurrent updates, so a directory
+that adds several members at once loses none. `Tenant.Directory(ctx,
+token)` exposes the same operations to applications that serve SCIM
+another way.
