@@ -545,6 +545,31 @@ func (m *Manager) Revoke(ctx context.Context, subject, handle string) error {
 	return nil
 }
 
+// Active reports whether the session with the given handle exists,
+// belongs to subject and has not timed out, for example to check that the
+// session that began a flow has not been revoked since. It does not extend
+// the session's idle timeout.
+func (m *Manager) Active(ctx context.Context, subject, handle string) (bool, error) {
+	if _, ok := decodeToken(handle); !ok {
+		return false, nil
+	}
+	r, err := m.store.Load(ctx, handle)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("session: loading: %w", err)
+	}
+	if r.Subject != subject {
+		return false, nil
+	}
+	s, err := decode(handle, r)
+	if err != nil {
+		return false, err
+	}
+	return m.now().Before(m.expiresAt(s)), nil
+}
+
 // RevokeAll ends every session of subject ("log out everywhere"), for
 // example after a password change. A session being rotated or stepped up
 // at the same time does not survive under its new token.

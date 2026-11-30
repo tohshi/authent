@@ -46,7 +46,7 @@ func (t *Tenant) beginPasskeyRegistration(ctx context.Context, sessionToken stri
 	if t.rp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, err := t.recentSession(ctx, sessionToken)
+	s, st, err := t.recentSessionState(ctx, sessionToken)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func (t *Tenant) beginPasskeyRegistration(ctx context.Context, sessionToken stri
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(ch)
+	data, err := json.Marshal(passkeyRegistrationState{Challenge: ch, Session: st.Handle()})
 	if err != nil {
 		return nil, err
 	}
@@ -82,8 +82,17 @@ func (t *Tenant) beginPasskeyRegistration(ctx context.Context, sessionToken stri
 	return &PasskeyRegistration{Pending: pending, Options: opts}, nil
 }
 
+// passkeyRegistrationState is the pending data of a passkey registration.
+type passkeyRegistrationState struct {
+	Challenge webauthn.Challenge `json:"challenge"`
+	// Session is the handle of the session that began the registration.
+	Session string `json:"session"`
+}
+
 // FinishPasskeyRegistration verifies the browser response and stores the
-// credential for future sign-ins.
+// credential for future sign-ins. The session that began the registration
+// must still be valid; once it has ended, the registration fails with
+// CodeInvalidPending.
 func (t *Tenant) FinishPasskeyRegistration(ctx context.Context, pending string, response []byte) error {
 	o := t.observe(OpRegisterPasskey)
 	return o.done(ctx, "", t.finishPasskeyRegistration(ctx, pending, response))
@@ -100,12 +109,24 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 	if err != nil {
 		return err
 	}
-	var ch webauthn.Challenge
-	if err = json.Unmarshal(p.Data, &ch); err != nil {
+	var state passkeyRegistrationState
+	if err = json.Unmarshal(p.Data, &state); err != nil {
 		return err
 	}
+	ch := state.Challenge
 	if ch.Subject != p.Subject {
 		return reject(ErrUnauthenticated, CodeInvalidPending)
+	}
+	if err := t.enrollingSession(ctx, p.Subject, state.Session); err != nil {
+		return err
+	}
+	switch id, err := t.a.core.Identity(ctx, t.id, p.Subject); {
+	case errors.Is(err, core.ErrNotFound):
+		return reject(ErrUnauthenticated, CodeInvalidPending)
+	case err != nil:
+		return err
+	case id.Disabled:
+		return reject(ErrUnauthenticated, CodeInvalidSession)
 	}
 	reg, err := t.rp.FinishRegistration(ctx, ch, response)
 	switch {

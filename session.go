@@ -128,6 +128,13 @@ var secondFactors = []authn.Method{authn.MethodTOTP, authn.MethodRecovery, authn
 // a stolen password alone cannot add a factor. Otherwise it fails with
 // CodeReauthenticationRequired, and StepUp makes the session recent.
 func (t *Tenant) recentSession(ctx context.Context, token string) (*Session, error) {
+	out, _, err := t.recentSessionState(ctx, token)
+	return out, err
+}
+
+// recentSessionState is recentSession that also returns the stored
+// session, whose handle an enrollment records.
+func (t *Tenant) recentSessionState(ctx context.Context, token string) (*Session, *session.Session, error) {
 	o := t.observe(OpSession)
 	out, s, err := t.sessionState(ctx, token, o)
 	subject := ""
@@ -135,12 +142,12 @@ func (t *Tenant) recentSession(ctx context.Context, token string) (*Session, err
 		subject = out.Subject
 	}
 	if err := o.done(ctx, subject, err); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var methods []authn.Method
 	enrolled, err := t.hasSecondFactor(ctx, out.Subject)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if enrolled {
 		methods = secondFactors
@@ -148,10 +155,10 @@ func (t *Tenant) recentSession(ctx context.Context, token string) (*Session, err
 	cutoff := t.a.now().Add(-reauthWindow)
 	for _, f := range s.Factors() {
 		if !f.Time.Before(cutoff) && (methods == nil || slices.Contains(methods, f.Method)) {
-			return out, nil
+			return out, s, nil
 		}
 	}
-	return nil, reject(ErrForbidden, CodeReauthenticationRequired)
+	return nil, nil, reject(ErrForbidden, CodeReauthenticationRequired)
 }
 
 // hasSecondFactor reports whether subject has a TOTP key or a passkey.

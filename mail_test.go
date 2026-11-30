@@ -307,3 +307,35 @@ func TestMailFailuresDoNotRevealAccounts(t *testing.T) {
 		}
 	}
 }
+
+func TestFlowTokensOfDisabledUser(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) { c.Mailer = m })
+	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.RequestPasswordReset(ctx, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := f.store.FlowToken(ctx, f.t.ID(), pendingHash(m.sent[1].Token), "reset", f.clock.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.Users().SetDisabled(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	const attacker = "attacker correct horse battery"
+	_, err = f.t.ResetPassword(ctx, m.sent[1].Token, attacker)
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+	err = f.t.VerifyEmail(ctx, m.sent[0].Token)
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidFlowToken)
+	if err := f.t.Users().SetDisabled(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	// Neither token changed the account while the user was disabled.
+	_, err = f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: attacker})
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
+	if u, err := f.store.Identity(ctx, f.t.ID(), id); err != nil || u.EmailVerified {
+		t.Fatalf("user = %+v, %v", u, err)
+	}
+}

@@ -303,6 +303,42 @@ func TestGetRejectsBadTokens(t *testing.T) {
 	}
 }
 
+func TestActive(t *testing.T) {
+	m, _, c := setup(t)
+	ctx := context.Background()
+	token, s, _ := m.Create(ctx, alice)
+	handle := s.Handle()
+	for _, tc := range []struct {
+		subject, handle string
+		want            bool
+	}{
+		{"alice", handle, true},
+		{"bob", handle, false},
+		{"alice", "not a handle", false},
+		{"alice", token, false},
+	} {
+		if got, err := m.Active(ctx, tc.subject, tc.handle); err != nil || got != tc.want {
+			t.Errorf("Active(%q, %q) = %v, %v; want %v", tc.subject, tc.handle, got, err, tc.want)
+		}
+	}
+	// Active does not extend the idle timeout.
+	c.advance(29 * time.Minute)
+	if ok, _ := m.Active(ctx, "alice", handle); !ok {
+		t.Fatal("session not active before its idle timeout")
+	}
+	c.advance(2 * time.Minute)
+	if ok, _ := m.Active(ctx, "alice", handle); ok {
+		t.Fatal("idle session is active")
+	}
+	token, s, _ = m.Create(ctx, alice)
+	if err := m.Destroy(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := m.Active(ctx, "alice", s.Handle()); ok {
+		t.Fatal("destroyed session is active")
+	}
+}
+
 func TestIdleTimeout(t *testing.T) {
 	m, store, c := setup(t)
 	ctx := context.Background()
