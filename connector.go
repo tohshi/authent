@@ -18,6 +18,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/tohshi/authent/internal/authn"
+	"github.com/tohshi/authent/internal/jwt"
 	"github.com/tohshi/authent/internal/oidc"
 )
 
@@ -43,7 +44,44 @@ type externalAccount struct {
 	// Email is as the provider sent it, not normalized; it may be empty.
 	Email         string
 	EmailVerified bool
+	// tokens are the tokens that the provider issued.
+	tokens *providerTokens
 }
+
+// providerTokens are the tokens of an account at a provider.
+type providerTokens struct {
+	AccessToken  string    `json:"access_token"`
+	TokenType    string    `json:"token_type,omitempty"`
+	RefreshToken string    `json:"refresh_token,omitempty"`
+	Expiry       time.Time `json:"expiry,omitzero"`
+	// IDToken is the claims of the ID token of an OpenID Provider, which
+	// a refreshed ID token must match.
+	IDToken *jwt.Claims `json:"id_token,omitempty"`
+	// expiresIn is the lifetime the provider gave, in seconds, from
+	// which settle sets Expiry on authent's clock.
+	expiresIn int64
+}
+
+// settle sets the expiry of the tokens, received at now.
+func (p *providerTokens) settle(now time.Time) {
+	if p.expiresIn > 0 {
+		p.Expiry = now.Add(time.Duration(p.expiresIn) * time.Second)
+	}
+}
+
+func newProviderTokens(tok *oauth2.Token, id *jwt.Claims) *providerTokens {
+	if tok == nil || tok.AccessToken == "" {
+		return nil
+	}
+	return &providerTokens{
+		AccessToken: tok.AccessToken, TokenType: tok.Type(), RefreshToken: tok.RefreshToken, Expiry: tok.Expiry, IDToken: id,
+		expiresIn: tok.ExpiresIn,
+	}
+}
+
+// errNoRefresh is a refresh of tokens without a refresh token, or one
+// that the provider rejected.
+var errNoRefresh = errors.New("authent: the provider tokens cannot be refreshed")
 
 // connector talks to a provider.
 type connector interface {
@@ -51,6 +89,9 @@ type connector interface {
 	start(ctx context.Context) (string, flowSecrets, error)
 	// finish redeems the code of the callback of the request f.
 	finish(ctx context.Context, f flowSecrets, state, code string) (externalAccount, error)
+	// refresh returns new tokens for t with its refresh token. A
+	// provider that rejects it fails with errNoRefresh.
+	refresh(ctx context.Context, t providerTokens) (providerTokens, error)
 }
 
 // connectorTTL is how long a connector is reused before the provider
@@ -175,7 +216,7 @@ func (o *oidcConnector) finish(ctx context.Context, f flowSecrets, state, code s
 	case err != nil:
 		return externalAccount{}, err
 	}
-	acct := externalAccount{Issuer: res.IDToken.Issuer, Subject: res.IDToken.Subject}
+	acct := externalAccount{Issuer: res.IDToken.Issuer, Subject: res.IDToken.Subject, tokens: newProviderTokens(res.Token, res.IDToken)}
 	claims := res.IDToken.Extra
 	if _, ok := claims["email"]; !ok {
 		// Some providers put the email in UserInfo only.
@@ -194,6 +235,24 @@ func (o *oidcConnector) finish(ctx context.Context, f flowSecrets, state, code s
 	// A string "true" is not accepted: the claim is a boolean.
 	acct.EmailVerified, _ = claims["email_verified"].(bool)
 	return acct, nil
+}
+
+func (o *oidcConnector) refresh(ctx context.Context, t providerTokens) (providerTokens, error) {
+	if t.RefreshToken == "" || t.IDToken == nil {
+		return providerTokens{}, errNoRefresh
+	}
+	res, err := o.c.Refresh(ctx, &oidc.Result{IDToken: t.IDToken, Token: &oauth2.Token{RefreshToken: t.RefreshToken}})
+	if errors.Is(err, oidc.ErrRefreshRejected) {
+		return providerTokens{}, fmt.Errorf("%w: %w", errNoRefresh, err)
+	}
+	if err != nil {
+		return providerTokens{}, err
+	}
+	out := newProviderTokens(res.Token, res.IDToken)
+	if out == nil {
+		return providerTokens{}, errors.New("authent: the provider returned no access token")
+	}
+	return *out, nil
 }
 
 // codeRejected reports whether err is a token endpoint error with the
@@ -262,7 +321,7 @@ func (g *githubConnector) finish(ctx context.Context, f flowSecrets, state, code
 	if err := g.get(ctx, tok, "/user/emails", &emails); err != nil {
 		return externalAccount{}, err
 	}
-	acct := externalAccount{Issuer: GitHubIssuer, Subject: strconv.FormatInt(user.ID, 10)}
+	acct := externalAccount{Issuer: GitHubIssuer, Subject: strconv.FormatInt(user.ID, 10), tokens: newProviderTokens(tok, nil)}
 	for _, e := range emails {
 		if e.Primary {
 			acct.Email, acct.EmailVerified = e.Email, e.Verified
@@ -270,6 +329,24 @@ func (g *githubConnector) finish(ctx context.Context, f flowSecrets, state, code
 		}
 	}
 	return acct, nil
+}
+
+func (g *githubConnector) refresh(ctx context.Context, t providerTokens) (providerTokens, error) {
+	if t.RefreshToken == "" {
+		return providerTokens{}, errNoRefresh
+	}
+	tok, err := g.oauth.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, g.client), &oauth2.Token{RefreshToken: t.RefreshToken}).Token()
+	if err != nil {
+		if re, ok := errors.AsType[*oauth2.RetrieveError](err); ok && re.ErrorCode != "" {
+			return providerTokens{}, fmt.Errorf("%w: %w", errNoRefresh, err)
+		}
+		return providerTokens{}, fmt.Errorf("authent: GitHub token refresh: %w", err)
+	}
+	out := newProviderTokens(tok, nil)
+	if out == nil {
+		return providerTokens{}, errors.New("authent: GitHub returned no access token")
+	}
+	return *out, nil
 }
 
 // get reads a GitHub API resource into v.

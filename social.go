@@ -249,6 +249,8 @@ func (t *Tenant) completeFlow(ctx context.Context, kind string, cb SocialCallbac
 			return nil, "", "", err
 		}
 		org, prov = &o, *s.Provider
+		// Users.ProviderToken finds tenant providers only.
+		prov.StoreTokens = false
 	} else {
 		if st.Provider != cb.Provider {
 			return nil, "", "", reject(ErrUnauthenticated, CodeInvalidPending)
@@ -285,7 +287,7 @@ func (t *Tenant) completeFlow(ctx context.Context, kind string, cb SocialCallbac
 	link := core.Link{Issuer: acct.Issuer, Subject: acct.Subject, CreatedAt: t.a.now()}
 
 	if p.Subject != "" {
-		res, err := t.linkSocial(ctx, p.Subject, cb.SessionToken, link)
+		res, err := t.linkSocial(ctx, p.Subject, cb.SessionToken, link, prov, acct)
 		if err != nil {
 			return nil, "", "", err
 		}
@@ -323,7 +325,7 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 	id, err := a.core.IdentityByLink(ctx, t.id, link.Issuer, link.Subject)
 	switch {
 	case err == nil:
-		return t.socialSessionWithLink(ctx, id, returnTo, nil, via)
+		return t.socialSessionWithLink(ctx, id, returnTo, nil, via, prov, acct)
 	case !errors.Is(err, core.ErrNotFound):
 		return nil, "", "", fmt.Errorf("authent: looking up link: %w", err)
 	}
@@ -349,7 +351,7 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 		// The link is added once the user passes their second factor,
 		// if they have one, so that an account that vouches for the
 		// address cannot bypass it later.
-		return t.socialSessionWithLink(ctx, existing, returnTo, &link, via)
+		return t.socialSessionWithLink(ctx, existing, returnTo, &link, via, prov, acct)
 	case !errors.Is(err, core.ErrNotFound):
 		return nil, "", "", fmt.Errorf("authent: looking up email: %w", err)
 	}
@@ -369,13 +371,14 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 	if err := a.ephemeral.DeleteSessions(ctx, t.id, created.ID); err != nil {
 		return nil, "", "", fmt.Errorf("authent: clearing sessions of new user: %w", err)
 	}
-	return t.socialSessionWithLink(ctx, created, returnTo, nil, via)
+	return t.socialSessionWithLink(ctx, created, returnTo, nil, via, prov, acct)
 }
 
 // socialSessionWithLink signs in id and, after any second factor, links
-// the account of link to them. via is the organization whose provider
-// signed them in, if any.
-func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, returnTo string, link *core.Link, via string) (*Result, string, Code, error) {
+// the account of link to them and stores the tokens of acct if prov
+// keeps them. via is the organization whose provider signed them in, if
+// any.
+func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, returnTo string, link *core.Link, via string, prov Provider, acct externalAccount) (*Result, string, Code, error) {
 	if id.Disabled {
 		return nil, "", CodeAccountDisabled, reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
@@ -389,6 +392,10 @@ func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, re
 	if link != nil {
 		state.Link = &mfaLink{Issuer: link.Issuer, Subject: link.Subject, Created: link.CreatedAt.UnixNano()}
 	}
+	var err error
+	if state.Tokens, err = t.sealProviderTokens(id.ID, prov, acct); err != nil {
+		return nil, "", "", err
+	}
 	mfa, err := t.secondFactorResult(ctx, id.ID, state)
 	if err != nil {
 		return nil, "", "", err
@@ -400,6 +407,9 @@ func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, re
 		if err := t.addSocialLink(ctx, id.ID, *link); err != nil {
 			return nil, "", "", err
 		}
+	}
+	if err := t.saveProviderTokens(ctx, id.ID, state.Tokens); err != nil {
+		return nil, "", "", err
 	}
 	res, err := t.issueVia(ctx, id.ID, authn.MethodSocial, via)
 	if err != nil {
@@ -424,7 +434,7 @@ func (t *Tenant) addSocialLink(ctx context.Context, id string, l core.Link) erro
 
 // linkSocial links an account to subject, who started the flow, and
 // whose session token must come with the callback.
-func (t *Tenant) linkSocial(ctx context.Context, subject, token string, link core.Link) (*Result, error) {
+func (t *Tenant) linkSocial(ctx context.Context, subject, token string, link core.Link, prov Provider, acct externalAccount) (*Result, error) {
 	if token == "" {
 		return nil, reject(ErrUnauthenticated, CodeUnauthenticated)
 	}
@@ -437,7 +447,7 @@ func (t *Tenant) linkSocial(ctx context.Context, subject, token string, link cor
 	}
 	switch id, err := t.a.core.IdentityByLink(ctx, t.id, link.Issuer, link.Subject); {
 	case err == nil && id.ID == subject:
-		return &Result{Next: StepLinked}, nil
+		return t.linked(ctx, subject, prov, acct)
 	case err == nil:
 		return nil, reject(ErrConflict, CodeAccountLinked)
 	case !errors.Is(err, core.ErrNotFound):
@@ -450,6 +460,19 @@ func (t *Tenant) linkSocial(ctx context.Context, subject, token string, link cor
 		return nil, reject(ErrUnauthenticated, CodeInvalidSession)
 	case err != nil:
 		return nil, fmt.Errorf("authent: linking account: %w", err)
+	}
+	return t.linked(ctx, subject, prov, acct)
+}
+
+// linked stores the tokens of an account just linked to subject, and
+// reports the link.
+func (t *Tenant) linked(ctx context.Context, subject string, prov Provider, acct externalAccount) (*Result, error) {
+	sealed, err := t.sealProviderTokens(subject, prov, acct)
+	if err == nil {
+		err = t.saveProviderTokens(ctx, subject, sealed)
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &Result{Next: StepLinked}, nil
 }
@@ -498,5 +521,5 @@ func (u *Users) Unlink(ctx context.Context, id, issuer, subject string) error {
 	case err != nil:
 		return fmt.Errorf("authent: removing link: %w", err)
 	}
-	return nil
+	return t.deleteProviderTokens(ctx, id, issuer, subject)
 }

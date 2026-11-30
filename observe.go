@@ -82,7 +82,10 @@ const (
 	// relying party. Its Event is an error when the delivery failed;
 	// the sign-out that sent it still succeeds.
 	OpBackchannelLogout Op = "backchannel_logout"
-	OpContinue          Op = "continue"
+	// OpProviderToken reads, and if needed refreshes, a user's token at
+	// a social login provider.
+	OpProviderToken Op = "provider_token"
+	OpContinue      Op = "continue"
 	// OpRequestPasswordReset and OpRequestEmailVerification succeed for
 	// unknown addresses too. Their Event is an error when the mail
 	// could not be sent, although the caller sees success.

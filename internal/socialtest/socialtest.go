@@ -51,6 +51,8 @@ type Server struct {
 	mu     sync.Mutex
 	grants map[string]grant
 	tokens map[string]Account
+	// refresh holds the accounts of the refresh tokens.
+	refresh map[string]Account
 	// Requests counts requests by path.
 	requests map[string]int
 	// TokenError, if set, is the error code the token endpoint returns.
@@ -131,8 +133,25 @@ func newServer(t testing.TB) *Server {
 	}
 	return &Server{
 		t: t, ClientID: "client-id", ClientSecret: "client-secret", Now: time.Now, signer: signer,
-		grants: map[string]grant{}, tokens: map[string]Account{}, requests: map[string]int{},
+		grants: map[string]grant{}, tokens: map[string]Account{}, refresh: map[string]Account{}, requests: map[string]int{},
 	}
+}
+
+// RevokeRefreshTokens makes the token endpoint reject the refresh
+// tokens it issued so far.
+func (s *Server) RevokeRefreshTokens() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.refresh)
+}
+
+// Valid reports whether access is an access token that the server
+// issued.
+func (s *Server) Valid(access string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.tokens[access]
+	return ok
 }
 
 // Requests returns how many requests path got.
@@ -219,13 +238,19 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	g, ok := s.grants[r.PostForm.Get("code")]
 	delete(s.grants, r.PostForm.Get("code"))
 	tokenError, mutate := s.tokenError, s.mutate
+	if r.PostForm.Get("grant_type") == "refresh_token" {
+		// Refresh tokens rotate.
+		g.account, ok = s.refresh[r.PostForm.Get("refresh_token")]
+		delete(s.refresh, r.PostForm.Get("refresh_token"))
+	}
 	s.mu.Unlock()
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 	if tokenError != "" {
 		fail(http.StatusBadRequest, tokenError)
 		return
 	}
-	if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge || r.PostForm.Get("redirect_uri") != g.redirect {
+	refreshing := r.PostForm.Get("grant_type") == "refresh_token"
+	if !ok || !refreshing && (base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge || r.PostForm.Get("redirect_uri") != g.redirect) {
 		code := "invalid_grant"
 		if s.github {
 			code = "bad_verification_code"
@@ -233,17 +258,21 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, code)
 		return
 	}
-	access := rand.Text()
+	access, refresh := rand.Text(), rand.Text()
 	s.mu.Lock()
 	s.tokens[access] = g.account
+	s.refresh[refresh] = g.account
 	s.mu.Unlock()
-	resp := map[string]any{"access_token": access, "token_type": "bearer", "scope": "user:email"}
+	resp := map[string]any{"access_token": access, "token_type": "bearer", "scope": "user:email", "refresh_token": refresh, "expires_in": 3600}
 	if !s.github {
 		now := s.Now()
 		c := jwt.Claims{
 			Issuer: s.URL, Subject: g.account.Subject, Audience: jwt.Audience{s.ClientID},
 			IssuedAt: jwt.NumericDate{Time: now}, ExpiresAt: jwt.NumericDate{Time: now.Add(5 * time.Minute)},
-			Extra: map[string]any{"nonce": g.nonce},
+			Extra: map[string]any{},
+		}
+		if !refreshing {
+			c.Extra["nonce"] = g.nonce
 		}
 		if g.account.Email != nil {
 			c.Extra["email"] = g.account.Email

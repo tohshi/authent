@@ -38,6 +38,7 @@
 | GitHub | Uses GitHub's OAuth and API endpoints. |
 | Account linking | Automatic linking requires a trusted provider and verified addresses on both sides, and happens after the user's second factor. Users can also link from a recent session and manage links with `Users.Links` and `Users.Unlink`. |
 | Unverified addresses | With a `Mailer`, sign-in with an address that a trusted provider has not verified yields `link_required` whether the address is new or already in use. Verifying an address by email removes links created before it was verified. |
+| Provider tokens | With `Provider.StoreTokens`, the access and refresh tokens of a sign-in or link are kept sealed with `Secrets`, and `Users.ProviderToken` returns them, refreshed when they expire, for calling the provider's API for the user. |
 | Login continuation | A social login can resume the original request or OpenID Connect interaction after MFA. |
 | Provider requests | Without `Config.HTTPClient`, provider requests reach only public IP addresses, use no proxy, and follow redirects only within one origin, since tenant administrators choose OpenID issuers. A failed discovery is retried after 30 seconds. |
 
@@ -166,8 +167,7 @@ fuzz targets.
   and OAuth implicit or hybrid flows.
 - JWE, JWS JSON serialization, nested JWTs, and Ed448.
 - WebAuthn Android SafetyNet attestation.
-- Apple and Microsoft multi-tenant sign-in, provider token storage, and
-  SMS one-time codes.
+- Apple and Microsoft multi-tenant sign-in, and SMS one-time codes.
 - Admin UI and HTTP admin endpoints.
 - Non-SQL core stores, ORM-specific adapters, and automatic migrations
   between authent versions. See release notes for schema changes.
