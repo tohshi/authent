@@ -2,6 +2,7 @@ package authent
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	"github.com/tohshi/authent/store"
@@ -10,8 +11,13 @@ import (
 func (e memoryEphemeral) PutPending(_ context.Context, tenant, key string, p store.Pending) error {
 	e.m.mu.Lock()
 	defer e.m.mu.Unlock()
+	now := time.Now()
+	if !now.Before(e.m.pendingSweep) {
+		maps.DeleteFunc(e.m.pending, func(_ tenantKey, p store.Pending) bool { return !p.ExpiresAt.After(now) })
+		e.m.pendingSweep = now.Add(time.Minute)
+	}
 	k := tenantKey{tenant, key}
-	if old, ok := e.m.pending[k]; ok && old.ExpiresAt.After(time.Now()) {
+	if old, ok := e.m.pending[k]; ok && old.ExpiresAt.After(now) {
 		return store.ErrConflict
 	}
 	p.Data = append([]byte(nil), p.Data...)

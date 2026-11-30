@@ -32,6 +32,9 @@ type Config struct {
 	// Mailer sends single-use password reset and verification tokens.
 	// It is required for self-service sign-up.
 	Mailer Mailer
+	// RememberDeviceKey signs remembered-device tokens. Use at least 32
+	// random bytes, shared by every instance. Rotation ends existing trust.
+	RememberDeviceKey []byte
 	// Passkey enables passkeys, in tenants that have origins.
 	Passkey *PasskeyPolicy
 	// HTTPClient sends the requests to social login providers:
@@ -109,8 +112,7 @@ type PasswordPolicy struct {
 
 // TOTPPolicy enables TOTP. It requires Config.Secrets, which encrypts the
 // keys of users. Authenticator apps show the TenantSettings.Name of the
-// tenant, or "authent" for a tenant without one. A configured HTTP
-// limiter is strongly recommended.
+// tenant, or "authent" for a tenant without one.
 type TOTPPolicy struct{}
 
 // PasskeyPolicy enables passkeys. Each tenant names its relying party

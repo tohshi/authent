@@ -7,6 +7,12 @@ authent keeps its data in the application's SQL database through
 `sqlstore` package imports no driver; open the database with the driver of
 your choice.
 
+Apply the `attempts` table and its expiry index from `Store.Schema()`
+when upgrading an existing SQL installation. Existing account and session
+data can stay in place. The table keeps password lock windows, email proof
+attempts and rate counters when an ephemeral `CounterStore` is unavailable.
+`Store.DeleteExpired` also removes expired windows.
+
 ## What authent keeps
 
 - **Users.** authent needs to know, for each user, the tenant, an ID, the
@@ -15,7 +21,7 @@ your choice.
   application.
 - **Its own tables**, named with a prefix (`authent_` by default):
   `tenants`, `passwords`, `sessions`, `totp`, `recovery_codes`, `pending`,
-  `flow_tokens`, `passkeys`, `links` for social login accounts, `oauth`
+  `attempts`, `flow_tokens`, `passkeys`, `links` for social login accounts, `oauth`
   for the OpenID Provider, `organizations` and `invitations`, and
   `rebac_tuples` and `rebac_revisions` for relationships. Their columns
   are fixed. Secrets such as TOTP keys are

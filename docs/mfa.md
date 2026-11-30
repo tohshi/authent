@@ -2,11 +2,14 @@
 
 Set `Config.TOTP = &authent.TOTPPolicy{}` to enable TOTP. Authenticator apps show the tenant's `TenantSettings.Name`, or `authent` for a tenant without a name. A `store.PendingStore` implementation is required for the ephemeral store; the built-in memory and SQL stores provide one.
 
+See [Remembered devices](http.md#remembered-devices) for the optional
+browser cookie issued after password sign-in and a second factor.
+
 TOTP needs `Config.Secrets`, such as `authent.AESGCM(key)` with a stable 32-byte key kept outside the database. authent encrypts each TOTP key before it is stored, both while the enrollment waits for its confirmation code and once it is enrolled, and binds the ciphertext to the tenant and user. See [tenants](tenants.md#secrets) for rotating the key.
 
 Call `BeginTOTP` with an authenticated session token, show its URI or secret to the user, and call `ConfirmTOTP` with its pending ID and a current code. The session must have authenticated within the last 10 minutes, and with a passkey if the user has one; otherwise `BeginTOTP` fails with `reauthentication_required` (`ErrForbidden`). Call `StepUp` and retry with the rotated token. This keeps a stolen session, or a stolen session and password, from adding a factor that the attacker controls. The returned recovery codes are shown only once. Successful enrollment revokes the user's existing sessions.
 
-After enrollment, password sign-in returns `second_factor`, a short-lived pending ID, and available factor names. Call `Continue` with a `TOTPCode` or `RecoveryCode`. Each pending ID is single-use, including after an incorrect code. Begin a new sign-in to retry. TOTP counters and recovery code deletion are atomic, so replayed codes fail. Protect all authentication endpoints with an application `authhttp.Options.Limiter`; six-digit codes are guessable without throttling.
+After enrollment, password sign-in returns `second_factor`, a short-lived pending ID, and available factor names. Call `Continue` with a `TOTPCode` or `RecoveryCode`. Each pending ID is single-use, including after an incorrect code. Begin a new sign-in to retry. TOTP counters and recovery code deletion are atomic, so replayed codes fail. The default HTTP limiter protects these endpoints. Apply equivalent limits if you call Tenant methods directly.
 
 From a recent session, `RegenerateRecoveryCodes` replaces the recovery codes with ten new ones, and `RemoveTOTP` removes the key with its recovery codes; `Factors` reports how many codes are left. Recovery codes exist only with a TOTP key. See [account self-service](account.md#factors).
 

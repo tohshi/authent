@@ -16,6 +16,12 @@ import (
 type MailKind string
 
 const (
+	// MailEmailCode carries an eight-digit proof in Token.
+	MailEmailCode MailKind = "email_code"
+	// MailMagicLink carries the proof for a magic link in Token.
+	MailMagicLink MailKind = "magic_link"
+	// MailAccountUnlock carries the token for a password lockout.
+	MailAccountUnlock MailKind = "account_unlock"
 	MailPasswordReset MailKind = "reset"
 	MailVerifyEmail   MailKind = "verify"
 	// MailAccountExists answers a sign-up with an address that already
@@ -58,6 +64,8 @@ type Mail struct {
 	Kind      MailKind
 	Token     string
 	ExpiresAt time.Time
+	// Purpose selects the email flow for MailEmailCode and MailMagicLink.
+	Purpose EmailPurpose
 	// Factor is the factor of MailFactorAdded and MailFactorRemoved.
 	Factor FactorKind
 	// Organization and Role are the ID of the organization and the role
@@ -66,11 +74,10 @@ type Mail struct {
 	Role         string
 }
 
-// Mailer delivers password reset, email verification and security
-// notification messages.
+// Mailer delivers account and security email.
 //
-// SignUp, RequestPasswordReset and RequestEmailVerification call Send only
-// for some addresses, depending on their accounts, and return the same
+// Some flows, including StartEmail and RequestAccountUnlock, call Send only
+// for eligible addresses depending on their accounts, and return the same
 // result either way. Send should therefore hand the mail to a queue and
 // return without waiting for its delivery, so that the duration of these
 // calls does not reveal whether an address has an account. They return
@@ -116,8 +123,12 @@ func (t *Tenant) sendFlowToken(ctx context.Context, id core.Identity, kind strin
 	if err != nil {
 		return fmt.Errorf("authent: storing flow token: %w", err)
 	}
-	if err := t.a.mailer.Send(ctx, Mail{Tenant: t.id, To: id.Email, Kind: mailKind, Token: token, ExpiresAt: expires}); err != nil {
-		return &mailError{fmt.Errorf("authent: sending %s mail: %w", mailKind, err)}
+	return t.sendMail(ctx, Mail{Tenant: t.id, To: id.Email, Kind: mailKind, Token: token, ExpiresAt: expires})
+}
+
+func (t *Tenant) sendMail(ctx context.Context, mail Mail) error {
+	if err := t.a.mailer.Send(ctx, mail); err != nil {
+		return &mailError{fmt.Errorf("authent: sending %s mail: %w", mail.Kind, err)}
 	}
 	return nil
 }

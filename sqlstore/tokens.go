@@ -181,3 +181,16 @@ func (s *Store) markVerified(ctx context.Context, tx Connection, tenant, id stri
 	}
 	return true, nil
 }
+
+func (s *Store) ConsumeToken(ctx context.Context, tenant, hash, kind string, now time.Time) (core.Identity, error) {
+	var user core.Identity
+	_, err := s.consumeFlowToken(ctx, tenant, hash, kind, now, func(ctx context.Context, _ Connection, id, _ string) error {
+		var err error
+		user, err = s.Identity(ctx, tenant, id)
+		if err == nil && (user.Disabled || !user.EmailVerified) {
+			return core.ErrNotFound
+		}
+		return err
+	})
+	return user, err
+}

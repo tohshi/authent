@@ -44,6 +44,7 @@ func (s *Store) Check(ctx context.Context) error {
 		{"passwords", "tenant_id, user_id, hash, updated_at"},
 		{"totp", "tenant_id, user_id, secret, last_counter"},
 		{"recovery_codes", "tenant_id, user_id, hash"},
+		{"attempts", "tenant_id, counter_key, window_id, attempts, expires_at"},
 		{"pending", "tenant_id, token_hash, kind, subject, data, expires_at"},
 		{"flow_tokens", "tenant_id, token_hash, user_id, kind, password_hash, expires_at"},
 		{"passkeys", "tenant_id, credential_id, user_id, sign_count, data"},

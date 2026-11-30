@@ -79,10 +79,6 @@ func (s *Store) savePasskey(ctx context.Context, tenant string, c webauthn.Crede
 	if err != nil {
 		return core.ErrNotFound
 	}
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		q := s.stmt.userByID
 		if s.dialect != SQLite {
@@ -100,14 +96,22 @@ func (s *Store) savePasskey(ctx context.Context, tenant string, c webauthn.Crede
 				return core.ErrExists
 			}
 		}
-		q = s.rebind("INSERT INTO " + s.table("passkeys") + " (tenant_id, credential_id, user_id, sign_count, data) VALUES (?,?,?,?,?)")
-		_, err = tx.ExecContext(ctx, q, tenant, hex.EncodeToString(c.ID), arg, c.SignCount, raw)
-		if err != nil {
-			return fmt.Errorf("sqlstore: saving passkey: %w", err)
-		}
-		return nil
+		return s.insertPasskey(ctx, tx, tenant, arg, c)
 	})
 }
+
+func (s *Store) insertPasskey(ctx context.Context, tx Connection, tenant string, userID any, c webauthn.Credential) error {
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	q := s.rebind("INSERT INTO " + s.table("passkeys") + " (tenant_id, credential_id, user_id, sign_count, data) VALUES (?,?,?,?,?)")
+	if _, err := tx.ExecContext(ctx, q, tenant, hex.EncodeToString(c.ID), userID, c.SignCount, raw); err != nil {
+		return fmt.Errorf("sqlstore: saving passkey: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) UpdatePasskey(ctx context.Context, tenant string, c webauthn.Credential) error {
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
 		q := "SELECT data, sign_count FROM " + s.table("passkeys") + " WHERE tenant_id = ? AND credential_id = ?"

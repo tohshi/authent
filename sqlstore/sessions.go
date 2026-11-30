@@ -192,13 +192,13 @@ func (s *Store) DeleteSessions(ctx context.Context, tenant, subject string) erro
 	return nil
 }
 
-// DeleteExpired removes expired sessions, pending challenges, and flow
-// tokens and OAuth records. Call it periodically; expired rows otherwise remain stored.
+// DeleteExpired removes expired sessions, pending challenges, flow tokens,
+// OAuth records and attempt windows. Call it periodically to clean up storage.
 func (s *Store) DeleteExpired(ctx context.Context) error {
 	if _, err := s.conn(ctx).ExecContext(ctx, s.stmt.deleteExpired, s.now().UnixNano()); err != nil {
 		return fmt.Errorf("sqlstore: deleting expired sessions: %w", err)
 	}
-	for _, name := range []string{"pending", "flow_tokens", "oauth"} {
+	for _, name := range []string{"pending", "flow_tokens", "oauth", "attempts"} {
 		q := s.rebind("DELETE FROM " + s.table(name) + " WHERE expires_at <> 0 AND expires_at <= ?")
 		if _, err := s.conn(ctx).ExecContext(ctx, q, s.now().UnixNano()); err != nil {
 			return fmt.Errorf("sqlstore: deleting expired %s: %w", name, err)

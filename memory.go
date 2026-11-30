@@ -2,8 +2,10 @@ package authent
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/rebac"
@@ -17,24 +19,27 @@ import (
 // development. Its data is lost when the process exits. Hooks receive a
 // nil DBTX from it.
 type MemoryStore struct {
-	mu          sync.Mutex
-	identities  map[tenantKey]core.Identity // by ID
-	emails      map[tenantKey]string        // ID by email; "" while being created
-	passwords   map[tenantKey]string        // by ID
-	totp        map[tenantKey]core.TOTP
-	recovery    map[tenantKey]map[totp.RecoveryCodeHash]struct{}
-	sessions    map[string]*session.MemoryStore
-	pending     map[tenantKey]store.Pending
-	flowTokens  map[tenantKey]flowToken
-	passkeys    map[tenantKey]webauthn.Credential
-	tenants     map[string]core.Tenant
-	domains     map[string]string // tenant ID by domain
-	links       map[linkKey]linkRecord
-	tuples      map[string]*rebac.MemoryStore
-	oauth       map[oauthRowKey]core.OAuthRecord
-	oauthWrites uint64
-	orgs        map[tenantKey]core.Organization
-	invitations map[tenantKey]core.Invitation // by ID
+	mu           sync.Mutex
+	identities   map[tenantKey]core.Identity // by ID
+	emails       map[tenantKey]string        // ID by email; "" while being created
+	passwords    map[tenantKey]string        // by ID
+	totp         map[tenantKey]core.TOTP
+	recovery     map[tenantKey]map[totp.RecoveryCodeHash]struct{}
+	sessions     map[string]*session.MemoryStore
+	pendingSweep time.Time
+	pending      map[tenantKey]store.Pending
+	attempts     map[tenantKey]core.AttemptWindow
+	attemptSweep time.Time
+	flowTokens   map[tenantKey]flowToken
+	passkeys     map[tenantKey]webauthn.Credential
+	tenants      map[string]core.Tenant
+	domains      map[string]string // tenant ID by domain
+	links        map[linkKey]linkRecord
+	tuples       map[string]*rebac.MemoryStore
+	oauth        map[oauthRowKey]core.OAuthRecord
+	oauthWrites  uint64
+	orgs         map[tenantKey]core.Organization
+	invitations  map[tenantKey]core.Invitation // by ID
 }
 
 type tenantKey struct{ tenant, key string }
@@ -49,6 +54,7 @@ func NewMemoryStore() *MemoryStore {
 		recovery:    map[tenantKey]map[totp.RecoveryCodeHash]struct{}{},
 		sessions:    map[string]*session.MemoryStore{},
 		pending:     map[tenantKey]store.Pending{},
+		attempts:    map[tenantKey]core.AttemptWindow{},
 		flowTokens:  map[tenantKey]flowToken{},
 		passkeys:    map[tenantKey]webauthn.Credential{},
 		tenants:     map[string]core.Tenant{},
@@ -90,6 +96,11 @@ func (m *MemoryStore) CreateIdentity(ctx context.Context, tenant string, n core.
 			err = fmt.Errorf("authent: Hooks.InsertUser returned the ID %q of an existing user", id.ID)
 		}
 	}
+	if err == nil && n.Passkey != nil {
+		if _, taken := m.passkeys[tenantKey{tenant, hex.EncodeToString(n.Passkey.ID)}]; taken {
+			err = core.ErrExists
+		}
+	}
 	if err == nil && n.Link != nil {
 		err = m.putLink(tenant, id.ID, *n.Link)
 	}
@@ -99,6 +110,11 @@ func (m *MemoryStore) CreateIdentity(ctx context.Context, tenant string, n core.
 	}
 	m.emails[email] = id.ID
 	m.identities[tenantKey{tenant, id.ID}] = id
+	if n.Passkey != nil {
+		c := *n.Passkey
+		c.Subject = id.ID
+		m.passkeys[tenantKey{tenant, hex.EncodeToString(c.ID)}] = clonePasskey(c)
+	}
 	if hash != "" {
 		m.passwords[tenantKey{tenant, id.ID}] = hash
 	}

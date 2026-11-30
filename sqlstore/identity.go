@@ -117,6 +117,11 @@ func (s *Store) CreateIdentity(ctx context.Context, tenant string, n core.NewIde
 		if taken, lookErr := s.lookUpEmail(ctx, s.conn(ctx), s.stmt.emailTakenLatest, tenant, n.Email); lookErr == nil && taken {
 			return core.Identity{}, core.ErrExists
 		}
+		if n.Passkey != nil {
+			if _, lookErr := s.Passkey(ctx, tenant, n.Passkey.ID); lookErr == nil {
+				return core.Identity{}, core.ErrExists
+			}
+		}
 		if n.Link != nil {
 			return core.Identity{}, s.linkTaken(ctx, tenant, *n.Link, err)
 		}
@@ -146,7 +151,7 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 		if err != nil {
 			return err
 		}
-		if hash != "" || n.Link != nil {
+		if hash != "" || n.Link != nil || n.Passkey != nil {
 			arg, err := s.idArg(id.ID)
 			if err != nil {
 				return fmt.Errorf("sqlstore: new user has ID %q: %w", id.ID, err)
@@ -156,6 +161,13 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 				// the same ID cannot block the new one.
 				if _, err := tx.ExecContext(ctx, s.stmt.setPassword, tenant, arg, hash, s.now().UnixNano()); err != nil {
 					return fmt.Errorf("sqlstore: inserting password: %w", err)
+				}
+			}
+			if n.Passkey != nil {
+				c := *n.Passkey
+				c.Subject = id.ID
+				if err := s.insertPasskey(ctx, tx, tenant, arg, c); err != nil {
+					return err
 				}
 			}
 			if n.Link != nil {

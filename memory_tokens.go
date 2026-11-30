@@ -115,3 +115,19 @@ func (m *MemoryStore) VerifyWithToken(_ context.Context, tenant, hash string, no
 	m.identities[k] = id
 	return nil
 }
+
+func (m *MemoryStore) ConsumeToken(_ context.Context, tenant, hash, kind string, now time.Time) (core.Identity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := tenantKey{tenant, hash}
+	tok, ok := m.flowTokens[key]
+	if !ok || tok.kind != kind || !tok.expires.After(now) {
+		return core.Identity{}, core.ErrNotFound
+	}
+	user, found := m.identities[tenantKey{tenant, tok.id}]
+	if !found || user.Disabled || !user.EmailVerified {
+		return core.Identity{}, core.ErrNotFound
+	}
+	delete(m.flowTokens, key)
+	return user, nil
+}

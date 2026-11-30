@@ -562,7 +562,7 @@ func (m *Manager) List(ctx context.Context, subject string) ([]*Session, error) 
 	now := m.now()
 	out := make([]*Session, 0, len(records))
 	for key, r := range records {
-		if r.Subject != subject {
+		if r.Subject != subject || string(r.Data) == deviceRecord {
 			continue
 		}
 		s, err := decode(key, r)

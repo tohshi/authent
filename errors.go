@@ -42,7 +42,10 @@ const (
 	// such as a cross-origin request.
 	CodeForbidden Code = "forbidden"
 	// CodeRateLimited means the configured limiter refused a request.
-	CodeRateLimited Code = "rate_limited"
+	CodeRateLimited       Code = "rate_limited"
+	CodeAccountLocked     Code = "account_locked"
+	CodeChallengeRequired Code = "challenge_required"
+	CodeInvalidChallenge  Code = "invalid_challenge"
 	// CodeReauthenticationRequired is a request to enroll a factor from a
 	// session that did not authenticate recently enough. StepUp makes it
 	// recent.

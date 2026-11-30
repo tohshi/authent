@@ -46,10 +46,12 @@ type Session struct {
 
 // amrValues maps methods to the values of RFC 8176.
 var amrValues = map[authn.Method]string{
-	authn.MethodPassword: "pwd",
-	authn.MethodTOTP:     "otp",
-	authn.MethodRecovery: "rcc",
-	authn.MethodWebAuthn: "hwk",
+	authn.MethodPassword:         "pwd",
+	authn.MethodRememberedDevice: "remembered_device",
+	authn.MethodEmail:            "email",
+	authn.MethodTOTP:             "otp",
+	authn.MethodRecovery:         "rcc",
+	authn.MethodWebAuthn:         "hwk",
 	// Not in RFC 8176; Microsoft Entra ID uses it for federated sign-in.
 	authn.MethodSocial: "fed",
 }
@@ -118,13 +120,17 @@ func (t *Tenant) describeSession(s *session.Session) Session {
 		IP:         client.IP,
 		UserAgent:  client.UserAgent,
 	}
+	var methods int
 	for _, f := range s.Factors() {
 		if v, ok := amrValues[f.Method]; ok {
 			out.AMR = append(out.AMR, v)
+			if f.Method != authn.MethodRememberedDevice {
+				methods++
+			}
 		}
 	}
 	out.ACR = "urn:authent:acr:single"
-	if len(out.AMR) > 1 {
+	if methods > 1 {
 		out.ACR = "urn:authent:acr:mfa"
 	}
 	return out
@@ -276,5 +282,5 @@ func (t *Tenant) revokeOtherSessions(ctx context.Context, s *Session) error {
 			return fmt.Errorf("authent: revoking session: %w", err)
 		}
 	}
-	return nil
+	return t.sessions.RevokeOtherDevices(ctx, s.Subject, s.ID)
 }
