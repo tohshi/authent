@@ -22,8 +22,11 @@ const (
 	CodeInvalidScope     Code = "invalid_scope"
 	CodeInvalidTarget    Code = "invalid_target"
 	CodeUnsupportedGrant Code = "unsupported_grant_type"
-	CodeOAuthChanged     Code = "oauth_record_changed"
-	CodeOAuthKeyNotFound Code = "oauth_key_not_found"
+	// CodeUnauthorizedClient is a grant that the client is not
+	// registered for.
+	CodeUnauthorizedClient Code = "unauthorized_client"
+	CodeOAuthChanged       Code = "oauth_record_changed"
+	CodeOAuthKeyNotFound   Code = "oauth_key_not_found"
 )
 
 func oauthError(code Code) error {
@@ -134,6 +137,9 @@ func (t *Tenant) Authorize(ctx context.Context, token string, v url.Values) (out
 	req := authorizationRequest{ClientID: c.ID, Revision: c.Revision, RedirectURI: redirectURI, Audience: c.ID, Metadata: c.Metadata, ClientName: c.DisplayName}
 	if state := v.Get("state"); visibleOAuth(state, 1024) && len(v["state"]) == 1 {
 		req.State = state
+	}
+	if !c.allows(GrantAuthorizationCode) {
+		return t.authorizationResponse(req, "error", string(CodeUnauthorizedClient)), nil
 	}
 	if failure := req.parse(v); failure != "" {
 		return t.authorizationResponse(req, "error", failure), nil

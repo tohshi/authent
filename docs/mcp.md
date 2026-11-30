@@ -68,6 +68,12 @@ refresh request cannot switch it. A grant targets one resource. Scopes
 must be permitted for that resource and, for registered clients, for that
 client. A resource grant without `openid` is plain OAuth.
 
+An MCP server that calls another resource for the user can exchange
+the token it received for one to that resource, if the resource it
+serves lists it in `ExchangeClients`; agents that run without a user use
+the client credentials grant. See
+[grant types](openid-provider.md#grant-types).
+
 ## Protected resource
 
 ```go

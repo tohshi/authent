@@ -15,6 +15,11 @@ type OAuthResource struct {
 	URI                  string
 	Scopes               []string
 	IntrospectionClients []string
+	// ExchangeClients identifies the clients, such as the resource
+	// server itself, that may exchange the user tokens it receives for
+	// tokens to other resources (RFC 8693). The client a token was
+	// issued to may always exchange it.
+	ExchangeClients []string `json:",omitempty"`
 }
 
 func normalizeResources(in []OAuthResource) ([]OAuthResource, error) {
@@ -26,21 +31,22 @@ func normalizeResources(in []OAuthResource) ([]OAuthResource, error) {
 	for i := range out {
 		r := &out[i]
 		uri, ok := oauthuri.Resource(r.URI)
-		if !ok || seen[uri] || len(r.Scopes) > 64 || len(r.IntrospectionClients) > 32 {
+		if !ok || seen[uri] || len(r.Scopes) > 64 || len(r.IntrospectionClients) > 32 || len(r.ExchangeClients) > 32 {
 			return nil, errors.New("invalid OAuth resource")
 		}
 		seen[uri] = true
 		r.URI = uri
 		r.Scopes = slices.Clone(r.Scopes)
 		r.IntrospectionClients = slices.Clone(r.IntrospectionClients)
+		r.ExchangeClients = slices.Clone(r.ExchangeClients)
 		for _, s := range r.Scopes {
 			if !validOAuthScope(s) {
 				return nil, errors.New("invalid OAuth resource scope")
 			}
 		}
-		for _, id := range r.IntrospectionClients {
+		for _, id := range slices.Concat(r.IntrospectionClients, r.ExchangeClients) {
 			if !visibleOAuth(id, 128) || strings.Contains(id, "://") {
-				return nil, errors.New("invalid OAuth resource introspection client")
+				return nil, errors.New("invalid OAuth resource client")
 			}
 		}
 	}

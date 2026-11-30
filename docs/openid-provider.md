@@ -29,8 +29,9 @@ return t.Clients().Set(ctx, authent.OAuthClient{
 ```
 
 Client redirects match the registered URL exactly. Clients authenticate with
-`client_secret_basic` or `private_key_jwt`. For the latter, register the
-client's public JWKS instead of a secret. Assertions use the client ID as
+`client_secret_basic`, `client_secret_post` or `private_key_jwt`, one
+method per request. For the last, register the client's public JWKS
+instead of a secret. Assertions use the client ID as
 issuer and subject, the issuer or endpoint URL as audience, and a unique
 `jti` with an expiration at most five minutes ahead. Replacing a client
 registration invalidates its grants and consents.
@@ -49,6 +50,83 @@ be cached for five minutes, so wait at least that long between the two
 steps. Activation retires the active key of the same algorithm, which
 remains in JWKS so relying parties can verify existing tokens. Remove
 retired keys after their retention period.
+
+## Grant types
+
+`OAuthClient.GrantTypes` lists the grants a client may use. The default
+is `GrantAuthorizationCode` and `GrantRefreshToken`; a client without the
+refresh grant gets no refresh tokens, and one without the authorization
+code grant needs no redirect URIs and gets `unauthorized_client` from
+`/authorize`. The token endpoint answers `unauthorized_client` for a
+grant the client is not registered for.
+
+### Client credentials
+
+A confidential client with `GrantClientCredentials` gets tokens for
+itself, for a machine-to-machine call.
+
+```go
+err := t.Clients().Set(ctx, authent.OAuthClient{
+    ID: "billing-worker",
+    Secret: workerSecret,
+    GrantTypes: []string{authent.GrantClientCredentials},
+    Scopes: []string{"invoices:read"},
+})
+```
+
+The request names a registered resource with `resource` or `audience`,
+and optionally scopes, which must be permitted for both the client and
+the resource. Without `scope`, the token gets every scope they share;
+`openid` is never granted. The token has no refresh token and no ID
+token. Its `sub` and `client_id` are the client ID, as RFC 9068
+recommends; authent never issues a user token whose `sub` equals its
+`client_id`, so the two cannot be confused. The token can be introspected
+and revoked like any other, and replacing or deleting the client ends it.
+
+### Token exchange
+
+A confidential client with `GrantTokenExchange` exchanges an access
+token of a user for one to another resource, with which it acts for the
+user (RFC 8693). Send `subject_token` with `subject_token_type`
+`urn:ietf:params:oauth:token-type:access_token`, and `resource` or
+`audience`. The client is the actor; `actor_token` is not accepted. Only
+access tokens of this tenant are accepted, and only from their holder:
+the client they were issued to, or a client that the subject token's
+resource lists in `OAuthResource.ExchangeClients`, such as the resource
+server that received it.
+
+```go
+authent.OAuthResource{
+    URI: "https://files.example.com/",
+    Scopes: []string{"files:read"},
+    ExchangeClients: []string{"files-server"},
+}
+```
+
+The new token has only scopes that the subject token, the client and the
+target resource all have, so an exchange narrows. Its `sub` is the user,
+its `client_id` the client, and its `act` claim names the client, with
+the previous actors nested inside (RFC 8693 section 4.1); introspection
+returns `act` too. The response has `issued_token_type` and no refresh
+token. A chain allows four exchanges. Revoking the grant a token was
+exchanged from, as when the user disconnects the client, ends the
+tokens exchanged from it.
+
+Enable token exchange only for clients you trust with these resources:
+the user consented to the client of the subject token, not to the
+actor.
+
+### Access tokens in the application
+
+An application that serves a resource in the same process verifies a
+token with `Tenant.AuthenticateAccessToken`, which takes the expected
+audience, and authorizes it with `Tenant.CheckAccessToken`. A user
+token checks `user:<id>` with the organization policies that the
+session in which the user authorized the client meets. A delegated token
+checks the user; `AccessToken.Actors` names the clients acting. A
+client token checks `client:<id>`, so a client gets access only where
+the schema relates the `client` type. Scopes are not checked; use
+`AccessToken.HasScope`. Other resource servers use `authent/resource`.
 
 ## Login and consent
 
@@ -115,5 +193,6 @@ without a hint, to end its browser session; it gets 204.
 - [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
 - [RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
 - [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)
+- [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)
 
 For public OAuth clients and resource audiences, see [MCP authorization](mcp.md).
