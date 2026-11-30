@@ -5,10 +5,12 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/sqlstore"
+	"github.com/tohshi/authent/store"
 )
 
 func TestAccountEventOutbox(t *testing.T) {
@@ -150,6 +152,14 @@ func TestAccountEventsShareMutationTransaction(t *testing.T) {
 		if _, err := s.IdentityByEmail(ctx, "tenant", "bob@example.com"); !errors.Is(err, core.ErrNotFound) {
 			t.Fatalf("account creation survived the failed outbox write: %v", err)
 		}
+		signIn := core.WithSessionEvent(ctx, core.AccountSignInSucceeded)
+		session := store.Session{Subject: id.ID, Version: 1, ExpiresAt: time.Now().Add(time.Minute), Data: []byte("{}")}
+		if err := s.SaveSession(signIn, "tenant", "key", session); err == nil {
+			t.Fatal("saved a session without its sign-in event")
+		}
+		if _, err := s.LoadSession(ctx, "tenant", "key"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("session survived the failed outbox write: %v", err)
+		}
 	})
 }
 
@@ -181,6 +191,35 @@ func TestSeparateSessionStoreEvents(t *testing.T) {
 		if len(events) != 3 || events[0].Type != authent.AccountSignedUp || events[1].Type != authent.AccountSignInSucceeded ||
 			events[2].Type != authent.AccountSessionRevoked || events[2].Subject != events[0].Subject {
 			t.Fatalf("outbox events = %+v", events)
+		}
+	})
+}
+
+func TestSeparateSQLEphemeralUsesCoreOutbox(t *testing.T) {
+	forEach(t, func(t *testing.T, b backend) {
+		s := newEnv(t, b).store(t, sqlstore.Config{})
+		ephemeral := newEnv(t, b).store(t, sqlstore.Config{})
+		a, err := authent.New(authent.Config{Store: s, Ephemeral: ephemeral, Password: &authent.PasswordPolicy{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tn := a.Default()
+		const email, pw = "alice@example.com", "correct horse battery staple"
+		if _, err := tn.Users().CreatePassword(ctx, authent.SignUp{Email: email, Password: pw}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := tn.SignIn(ctx, authent.Password{Email: email, Password: pw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tn.SignOut(ctx, res.Session.Token); err != nil {
+			t.Fatal(err)
+		}
+		if events, err := s.AccountEvents(ctx, tn.ID(), 10); err != nil || len(events) != 3 {
+			t.Fatalf("core outbox = %+v, %v", events, err)
+		}
+		if events, err := ephemeral.AccountEvents(ctx, tn.ID(), 10); err != nil || len(events) != 0 {
+			t.Fatalf("ephemeral outbox = %+v, %v", events, err)
 		}
 	})
 }

@@ -56,16 +56,17 @@ type auditedSessions struct {
 }
 
 func (s auditedSessions) SaveSession(ctx context.Context, tenant, key string, r store.Session) error {
-	if err := s.Store.SaveSession(ctx, tenant, key, r); err != nil {
+	if r.Version != 1 || core.SessionEvent(ctx) != core.AccountSignInSucceeded {
+		return s.Store.SaveSession(ctx, tenant, key, r)
+	}
+	if err := s.Store.SaveSession(core.WithSessionEvent(ctx, ""), tenant, key, r); err != nil {
 		return err
 	}
-	if r.Version == 1 && core.SessionEvent(ctx) == core.AccountSignInSucceeded {
-		if err := s.audit.RecordAccountEvent(ctx, tenant, r.Subject, core.AccountSignInSucceeded, ""); err != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			_ = s.Store.DeleteSession(cleanup, tenant, key, 0)
-			return err
-		}
+	if err := s.audit.RecordAccountEvent(ctx, tenant, r.Subject, core.AccountSignInSucceeded, ""); err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = s.Store.DeleteSession(cleanup, tenant, key, 0)
+		return err
 	}
 	return nil
 }
@@ -78,7 +79,7 @@ func (s auditedSessions) DeleteSession(ctx context.Context, tenant, key string, 
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if err := s.Store.DeleteSession(ctx, tenant, key, version); err != nil {
+	if err := s.Store.DeleteSession(core.WithSessionEvent(ctx, ""), tenant, key, version); err != nil {
 		return err
 	}
 	if r.Subject != "" {
@@ -95,7 +96,7 @@ func (s auditedSessions) DeleteSessions(ctx context.Context, tenant, subject str
 	if err != nil {
 		return err
 	}
-	if err := s.Store.DeleteSessions(ctx, tenant, subject); err != nil {
+	if err := s.Store.DeleteSessions(core.WithSessionEvent(ctx, ""), tenant, subject); err != nil {
 		return err
 	}
 	if len(sessions) != 0 {
