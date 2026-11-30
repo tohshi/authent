@@ -75,6 +75,11 @@ type Provider struct {
 	// domain: a provider that asserts an address it does not control can
 	// take over the account of its owner.
 	TrustEmail bool
+	// StoreTokens keeps the access and refresh tokens that the provider
+	// issues when a user signs in or links an account, encrypted with
+	// Config.Secrets, so that the application can call the provider's
+	// API for the user with Users.ProviderToken. It needs Config.Secrets.
+	StoreTokens bool
 }
 
 // Google returns a Provider with the ID "google" for Google's OpenID

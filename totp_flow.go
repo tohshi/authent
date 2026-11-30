@@ -61,6 +61,9 @@ type mfaState struct {
 	Link *mfaLink `json:"link,omitempty"`
 	// Via is the organization whose provider passed the first factor.
 	Via string `json:"via,omitempty"`
+	// Tokens are the provider's tokens to store once the second factor
+	// succeeds.
+	Tokens *sealedTokens `json:"tokens,omitempty"`
 }
 
 type mfaLink struct {
@@ -72,7 +75,7 @@ type mfaLink struct {
 func (t *Tenant) newMFAPending(ctx context.Context, subject string, state mfaState) (string, error) {
 	// Keep the method-only format for requests without a return URL.
 	data := []byte(state.Method)
-	if state.ReturnTo != "" || state.Link != nil || state.Via != "" {
+	if state.ReturnTo != "" || state.Link != nil || state.Via != "" || state.Tokens != nil {
 		var err error
 		data, err = json.Marshal(state)
 		if err != nil {
@@ -381,9 +384,11 @@ func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) 
 // finishMFA links the account that a social login brought, once its
 // second factor has succeeded.
 func (t *Tenant) finishMFA(ctx context.Context, subject string, state mfaState) error {
-	if state.Link == nil {
-		return nil
+	if state.Link != nil {
+		l := core.Link{Issuer: state.Link.Issuer, Subject: state.Link.Subject, CreatedAt: time.Unix(0, state.Link.Created)}
+		if err := t.addSocialLink(ctx, subject, l); err != nil {
+			return err
+		}
 	}
-	l := core.Link{Issuer: state.Link.Issuer, Subject: state.Link.Subject, CreatedAt: time.Unix(0, state.Link.Created)}
-	return t.addSocialLink(ctx, subject, l)
+	return t.saveProviderTokens(ctx, subject, state.Tokens)
 }

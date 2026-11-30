@@ -285,6 +285,11 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 	if s.RememberDevice && len(a.deviceKey) == 0 {
 		return nil, errors.New("authent: remembering devices requires Config.RememberDeviceKey")
 	}
+	for _, p := range s.Providers {
+		if p.StoreTokens && a.secrets == nil {
+			return nil, fmt.Errorf("authent: provider %q stores tokens, which needs Config.Secrets", p.ID)
+		}
+	}
 	idle, absolute := s.Session.IdleTimeout, s.Session.AbsoluteTimeout
 	if idle == 0 {
 		idle = defaultIdleTimeout
@@ -487,6 +492,7 @@ type storedProvider struct {
 	RedirectURL string       `json:"redirect_url"`
 	Scopes      []string     `json:"scopes,omitempty"`
 	TrustEmail  bool         `json:"trust_email,omitempty"`
+	StoreTokens bool         `json:"store_tokens,omitempty"`
 }
 
 // purposeClientSecret is the purpose of a sealed client secret of a
@@ -510,7 +516,7 @@ func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) 
 	for _, p := range s.Providers {
 		sp := storedProvider{
 			ID: p.ID, Kind: p.Kind, Issuer: p.Issuer, ClientID: p.ClientID,
-			RedirectURL: p.RedirectURL, Scopes: p.Scopes, TrustEmail: p.TrustEmail,
+			RedirectURL: p.RedirectURL, Scopes: p.Scopes, TrustEmail: p.TrustEmail, StoreTokens: p.StoreTokens,
 		}
 		if p.ClientSecret != "" {
 			if a.secrets == nil {
@@ -545,7 +551,7 @@ func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 	for _, sp := range st.Providers {
 		p := Provider{
 			ID: sp.ID, Kind: sp.Kind, Issuer: sp.Issuer, ClientID: sp.ClientID,
-			RedirectURL: sp.RedirectURL, Scopes: sp.Scopes, TrustEmail: sp.TrustEmail,
+			RedirectURL: sp.RedirectURL, Scopes: sp.Scopes, TrustEmail: sp.TrustEmail, StoreTokens: sp.StoreTokens,
 		}
 		if sp.Secret != nil {
 			if a.secrets == nil {

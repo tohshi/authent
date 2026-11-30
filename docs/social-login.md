@@ -167,6 +167,36 @@ res, err := t.CompleteSocial(ctx, authent.SocialCallback{..., SessionToken: toke
 `t.Users().Unlink(ctx, id, issuer, subject)` removes one. `Unlink` does not
 check that the user can still sign in another way.
 
+## Provider tokens
+
+With `Provider.StoreTokens`, authent keeps the access and refresh tokens
+that the provider issues when a user signs in or links an account, so
+that the application, or an agent acting for the user, can call the
+provider's API. Request the API's scopes with `Provider.Scopes`.
+
+```go
+tok, err := t.Users().ProviderToken(ctx, userID, "github")
+if err != nil {
+    return err // provider_token_not_found: sign in with the provider again
+}
+req.Header.Set("Authorization", tok.TokenType+" "+tok.AccessToken)
+```
+
+`ProviderToken` returns the token of the account linked to the user,
+refreshed first if it expires within a minute and the provider issued a
+refresh token. `RefreshProviderToken` refreshes it now, as when the
+provider rejected it early. A refresh token that the provider rejects is
+deleted; once the access token expires, `ProviderToken` fails with
+`provider_token_not_found` until the user signs in with the provider
+again. Refreshed ID tokens must describe the same account.
+
+Tokens need `Config.Secrets`, and are sealed for the tenant, the user and
+the linked account. A sign-in that waits for a second factor stores them
+once it succeeds. Unlinking the account or deleting the user deletes
+them; a sign-in through an organization's provider stores none. Treat
+the token as the user's credential at the provider: do not log it or
+show it to others.
+
 ## HTTP
 
 `authhttp` serves the flow at `/social/{provider}/start` and
@@ -195,4 +225,4 @@ failed sign-ins.
 ## Storage
 
 `sqlstore` keeps links in the `links` table; add it to your migrations
-from `Schema()`. Provider tokens are not stored.
+from `Schema()`. Provider tokens are kept, sealed, in the `oauth` table.
