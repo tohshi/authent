@@ -44,6 +44,11 @@ type TenantSettings struct {
 	// Use absolute paths on the issuer origin, or URLs on that origin.
 	LoginURL   string
 	ConsentURL string
+	// DeviceURL is the application page on which users enter the code
+	// of the device authorization grant; setting it enables the grant.
+	// It is an absolute path on the issuer origin, or a URL on that
+	// origin.
+	DeviceURL string
 	// ClientMetadataDocuments enables public clients identified by HTTPS metadata URLs.
 	ClientMetadataDocuments bool
 	// OAuthResources lists the resource indicators this tenant issues tokens for.
@@ -351,7 +356,7 @@ func normalizeSettings(s TenantSettings) (TenantSettings, error) {
 			return s, err
 		}
 	}
-	for _, page := range []string{s.LoginURL, s.ConsentURL} {
+	for _, page := range []string{s.LoginURL, s.ConsentURL, s.DeviceURL} {
 		if page != "" && !validInteractionPage(s.Issuer, page) {
 			return s, errors.New("invalid OpenID interaction page URL")
 		}
@@ -454,6 +459,7 @@ type storedSettings struct {
 	Issuer                  string           `json:"issuer,omitempty"`
 	LoginURL                string           `json:"login_url,omitempty"`
 	ConsentURL              string           `json:"consent_url,omitempty"`
+	DeviceURL               string           `json:"device_url,omitempty"`
 	ClientMetadataDocuments bool             `json:"client_metadata_documents,omitempty"`
 	OAuthResources          []OAuthResource  `json:"oauth_resources,omitempty"`
 	Origins                 []string         `json:"origins,omitempty"`
@@ -489,7 +495,7 @@ func clientSecretAAD(tenant string, p storedProvider) []byte {
 func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
 	st := storedSettings{
 		Passwordless: s.Passwordless, RequireChallenge: s.RequireChallenge, RememberDevice: s.RememberDevice,
-		Name: s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, Origins: s.Origins, RPID: s.RPID,
+		Name: s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, DeviceURL: s.DeviceURL, Origins: s.Origins, RPID: s.RPID,
 		ClientMetadataDocuments: s.ClientMetadataDocuments, OAuthResources: s.OAuthResources,
 		IdleTimeout: s.Session.IdleTimeout, AbsoluteTimeout: s.Session.AbsoluteTimeout,
 	}
@@ -523,7 +529,7 @@ func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 	}
 	s := TenantSettings{
 		Passwordless: st.Passwordless, RequireChallenge: st.RequireChallenge, RememberDevice: st.RememberDevice,
-		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, Origins: st.Origins, RPID: st.RPID,
+		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, DeviceURL: st.DeviceURL, Origins: st.Origins, RPID: st.RPID,
 		ClientMetadataDocuments: st.ClientMetadataDocuments, OAuthResources: st.OAuthResources,
 		Session:  SessionPolicy{IdleTimeout: st.IdleTimeout, AbsoluteTimeout: st.AbsoluteTimeout},
 		Disabled: c.Disabled,

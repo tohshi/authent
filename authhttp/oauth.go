@@ -23,6 +23,8 @@ func (h *Handler) registerOpenID() {
 	h.mux.HandleFunc("GET /authorize/consent", h.authorizationConsent)
 	h.mux.HandleFunc("POST /authorize/consent", h.completeConsent)
 	h.mux.HandleFunc("POST /token", h.oauthToken)
+	h.mux.HandleFunc("POST /device_authorization", h.deviceAuthorization)
+	h.mux.HandleFunc("POST /device/verify", h.verifyUserCode)
 	h.mux.HandleFunc("GET /userinfo", h.userInfo)
 	h.mux.HandleFunc("POST /userinfo", h.userInfo)
 	h.mux.HandleFunc("POST /revoke", h.revoke)
@@ -38,7 +40,7 @@ func (h *Handler) registerOpenID() {
 // the OAuth shape {"error": ...}.
 func isOAuthPath(p string) bool {
 	switch p {
-	case "/authorize", "/authorize/consent", "/end-session":
+	case "/authorize", "/authorize/consent", "/end-session", "/device/verify":
 		return true
 	}
 	return isCORSPath(p)
@@ -295,13 +297,51 @@ func (h *Handler) oauthToken(w http.ResponseWriter, r *http.Request) {
 		RefreshToken: v.Get("refresh_token"), Scope: v.Get("scope"), Resource: v.Get("resource"),
 		Audience: v.Get("audience"), SubjectToken: v.Get("subject_token"), SubjectTokenType: v.Get("subject_token_type"),
 		ActorToken: v.Get("actor_token"), ActorTokenType: v.Get("actor_token_type"),
-		RequestedTokenType: v.Get("requested_token_type"),
+		RequestedTokenType: v.Get("requested_token_type"), DeviceCode: v.Get("device_code"),
 	})
 	if err != nil {
 		oauthFail(w, err)
 		return
 	}
 	oauthJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) deviceAuthorization(w http.ResponseWriter, r *http.Request) {
+	v, client, err := oauthAuthenticatedForm(w, r)
+	if err != nil {
+		oauthFail(w, err)
+		return
+	}
+	out, err := h.tenant(r).AuthorizeDevice(r.Context(), client, v.Get("scope"), v.Get("resource"))
+	if err != nil {
+		oauthFail(w, err)
+		return
+	}
+	oauthJSON(w, http.StatusOK, out)
+}
+
+// verifyUserCode takes the user code that the device page posts, and
+// answers {"url": ...} as completeConsent does: the login or consent
+// page, or the device page with the result.
+func (h *Handler) verifyUserCode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		UserCode string `json:"user_code"`
+	}
+	if !h.decode(w, r, &in) {
+		return
+	}
+	token, err := h.carrier.Token(r)
+	if err != nil {
+		oauthFail(w, invalidOAuthRequest())
+		return
+	}
+	out, err := h.tenant(r).VerifyUserCode(r.Context(), token, in.UserCode)
+	if err != nil {
+		oauthFail(w, err)
+		return
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	oauthJSON(w, http.StatusOK, map[string]string{"url": out.URL})
 }
 
 func (h *Handler) userInfo(w http.ResponseWriter, r *http.Request) {

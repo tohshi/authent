@@ -24,11 +24,11 @@ type OAuthClient struct {
 	Public bool
 	ID     string
 	// GrantTypes are the grants the client may use: GrantAuthorizationCode,
-	// GrantRefreshToken, GrantClientCredentials and GrantTokenExchange.
-	// The default is the authorization code and refresh token grants.
-	// Only confidential clients may use client credentials or token
-	// exchange, and RedirectURIs are required with the authorization
-	// code grant only.
+	// GrantRefreshToken, GrantClientCredentials, GrantTokenExchange and
+	// GrantDeviceCode. The default is the authorization code and refresh
+	// token grants. Only confidential clients may use client credentials
+	// or token exchange, and RedirectURIs are required with the
+	// authorization code grant only.
 	GrantTypes             []string `json:",omitempty"`
 	RedirectURIs           []string
 	PostLogoutRedirectURIs []string
@@ -58,6 +58,7 @@ const (
 	GrantRefreshToken      = "refresh_token"
 	GrantClientCredentials = "client_credentials"
 	GrantTokenExchange     = "urn:ietf:params:oauth:grant-type:token-exchange"
+	GrantDeviceCode        = "urn:ietf:params:oauth:grant-type:device_code"
 )
 
 // grantTypes returns the grants the client may use.
@@ -97,9 +98,10 @@ func validGrantTypes(c OAuthClient) bool {
 				return false
 			}
 		case GrantRefreshToken:
-			if !slices.Contains(grants, GrantAuthorizationCode) {
+			if !slices.Contains(grants, GrantAuthorizationCode) && !slices.Contains(grants, GrantDeviceCode) {
 				return false
 			}
+		case GrantDeviceCode:
 		case GrantClientCredentials, GrantTokenExchange:
 			if c.Public {
 				return false

@@ -25,8 +25,15 @@ const (
 	// CodeUnauthorizedClient is a grant that the client is not
 	// registered for.
 	CodeUnauthorizedClient Code = "unauthorized_client"
-	CodeOAuthChanged       Code = "oauth_record_changed"
-	CodeOAuthKeyNotFound   Code = "oauth_key_not_found"
+	// The responses of the device authorization grant while the user
+	// has not approved, or after the user denied or the code expired
+	// (RFC 8628 section 3.5).
+	CodeAuthorizationPending Code = "authorization_pending"
+	CodeSlowDown             Code = "slow_down"
+	CodeAccessDenied         Code = "access_denied"
+	CodeExpiredToken         Code = "expired_token"
+	CodeOAuthChanged         Code = "oauth_record_changed"
+	CodeOAuthKeyNotFound     Code = "oauth_key_not_found"
 )
 
 func oauthError(code Code) error {
@@ -66,6 +73,9 @@ type authorizationRequest struct {
 	Scopes, Prompt, ACR                                                []string
 	MaxAge                                                             *int64
 	Resource, Metadata                                                 bool
+	// Device is the key of the device authorization that the request
+	// approves, instead of returning a code to a redirect URI.
+	Device string `json:",omitempty"`
 }
 
 type authorizationInteraction struct {
@@ -82,6 +92,10 @@ type ConsentRequest struct {
 	ClientID   string   `json:"client_id"`
 	Audience   string   `json:"audience"`
 	Scopes     []string `json:"scopes"`
+	// Device reports that the user entered a code of another device,
+	// which the approval signs in. Warn the user to approve only a
+	// device they started the sign-in on.
+	Device bool `json:"device,omitempty"`
 }
 
 func validInteractionPage(issuer, raw string) bool {
@@ -210,6 +224,11 @@ func (t *Tenant) satisfiesAuthorization(req authorizationRequest, s *Session) bo
 }
 
 func (t *Tenant) authorizationResponse(r authorizationRequest, key, value string) *OAuthRedirect {
+	if r.Device != "" {
+		// The device polls for the result; the browser goes back to the
+		// device page.
+		return t.deviceResponse(value)
+	}
 	u, _ := url.Parse(r.RedirectURI)
 	q := u.Query()
 	for _, param := range []string{"code", "error", "error_description", "state", "iss"} {
@@ -335,7 +354,10 @@ func (t *Tenant) afterAuthorizationLogin(ctx context.Context, r authorizationReq
 	if err != nil && !errors.Is(err, core.ErrNotFound) {
 		return nil, err
 	}
-	if r.Metadata || errors.Is(err, core.ErrNotFound) || slices.Contains(r.Prompt, "consent") {
+	// A device asks every time, so that a code that someone else
+	// started never signs in without the user's approval (RFC 8628
+	// section 5.4).
+	if r.Metadata || r.Device != "" || errors.Is(err, core.ErrNotFound) || slices.Contains(r.Prompt, "consent") {
 		if slices.Contains(r.Prompt, "none") || t.settings.ConsentURL == "" {
 			return t.authorizationResponse(r, "error", "consent_required"), nil
 		}
@@ -354,7 +376,10 @@ func (t *Tenant) AuthorizationConsent(ctx context.Context, id, token string) (*C
 	if err != nil {
 		return nil, err
 	}
-	return &ConsentRequest{ClientID: in.Request.ClientID, ClientName: in.Request.ClientName, Audience: in.Request.Audience, Scopes: in.Request.Scopes}, nil
+	return &ConsentRequest{
+		ClientID: in.Request.ClientID, ClientName: in.Request.ClientName, Audience: in.Request.Audience, Scopes: in.Request.Scopes,
+		Device: in.Request.Device != "",
+	}, nil
 }
 
 func (t *Tenant) consentInteraction(ctx context.Context, id, token string) (authorizationInteraction, *Session, error) {
@@ -387,10 +412,15 @@ func (t *Tenant) CompleteConsent(ctx context.Context, id, token string, approve 
 	}
 	r := in.Request
 	if !approve {
+		if r.Device != "" {
+			if err := t.denyDevice(ctx, r.Device); err != nil {
+				return nil, err
+			}
+		}
 		return t.authorizationResponse(r, "error", "access_denied"), nil
 	}
 	subject = s.Subject
-	if !r.Metadata {
+	if !r.Metadata && r.Device == "" {
 		record := core.OAuthRecord{Kind: "consent", Key: r.consentKey(s.Subject), Subject: s.Subject}
 		consent := oauthConsent{ClientID: r.ClientID, ClientName: r.ClientName, Audience: r.Audience, Scopes: r.Scopes, CreatedAt: t.a.now()}
 		if err := oauthWrite(ctx, t, record, consent); err != nil && !errors.Is(err, core.ErrOAuthChanged) {
@@ -412,17 +442,24 @@ type oauthCode struct {
 }
 
 func (t *Tenant) issueCode(ctx context.Context, r authorizationRequest, s *Session) (*OAuthRedirect, error) {
+	if r.Device != "" {
+		return t.approveDevice(ctx, r, s)
+	}
 	raw, err := randomToken()
 	if err != nil {
 		return nil, err
 	}
 	row := core.OAuthRecord{Kind: "code", Key: pendingHash(raw), Subject: s.Subject, ExpiresAt: t.a.now().Add(oauthTokenTTL)}
-	// The code and its grant keep what the tokens need, not where the
-	// user's device is.
-	sess := *s
-	sess.IP, sess.UserAgent, sess.LastUsedAt, sess.Current = "", "", time.Time{}, false
-	if err := oauthWrite(ctx, t, row, oauthCode{Request: r, Session: sess, Issuer: t.settings.Issuer}); err != nil {
+	if err := oauthWrite(ctx, t, row, oauthCode{Request: r, Session: grantSession(s), Issuer: t.settings.Issuer}); err != nil {
 		return nil, err
 	}
 	return t.authorizationResponse(r, "code", raw), nil
+}
+
+// grantSession returns what the tokens of a grant need of s, not where
+// the user's device is.
+func grantSession(s *Session) Session {
+	out := *s
+	out.IP, out.UserAgent, out.LastUsedAt, out.Current = "", "", time.Time{}, false
+	return out
 }
