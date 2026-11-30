@@ -214,6 +214,9 @@ const (
 	// revoked or for another audience, or whose user or client no
 	// longer exists or is disabled.
 	CodeInvalidToken Code = "invalid_token"
+	// CodeInvalidUserCode is a user code of the device authorization
+	// grant that is malformed, unknown, expired or already used.
+	CodeInvalidUserCode Code = "invalid_user_code"
 )
 
 // Codes that appear only in Events. Errors carry CodeInvalidCredentials

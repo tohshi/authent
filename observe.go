@@ -72,7 +72,11 @@ const (
 	OpOAuthRevoke        Op = "oauth_revoke"
 	OpUserInfo           Op = "userinfo"
 	OpEndSession         Op = "end_session"
-	OpContinue           Op = "continue"
+	// OpAuthorizeDevice starts a device authorization, and
+	// OpVerifyUserCode is a user entering its code.
+	OpAuthorizeDevice Op = "authorize_device"
+	OpVerifyUserCode  Op = "verify_user_code"
+	OpContinue        Op = "continue"
 	// OpRequestPasswordReset and OpRequestEmailVerification succeed for
 	// unknown addresses too. Their Event is an error when the mail
 	// could not be sent, although the caller sees success.

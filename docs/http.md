@@ -300,8 +300,9 @@ type requirement is a second barrier: browsers cannot send
 
 The OAuth endpoints that browser-based clients call from their own
 origin skip this check, since they authenticate the client or a bearer
-token and never read the session cookie: `/token`, `/revoke`,
-`/introspect`, `/userinfo`, `/jwks` and the discovery documents. They send
+token and never read the session cookie: `/token`,
+`/device_authorization`, `/revoke`, `/introspect`, `/userinfo`, `/jwks`
+and the discovery documents. They send
 `Access-Control-Allow-Origin: *` and answer CORS preflight requests.
 
 Relying parties may also post forms to `POST /authorize` and

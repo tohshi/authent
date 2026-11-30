@@ -125,6 +125,38 @@ Enable token exchange only for clients you trust with these resources:
 the user consented to the client of the subject token, not to the
 actor.
 
+### Device authorization
+
+A client on a device without a browser, such as a CLI, uses the device
+authorization grant (RFC 8628) with `GrantDeviceCode`; public clients
+may. Set `TenantSettings.DeviceURL` to an application page on the
+issuer origin, which enables the grant and the
+`device_authorization_endpoint`.
+
+The client posts `client_id` and `scope`, and optionally `resource`, to
+`/device_authorization`, shows the user the `user_code` and
+`verification_uri`, or a QR code of `verification_uri_complete`, and
+polls `/token` with `grant_type`
+`urn:ietf:params:oauth:grant-type:device_code` and the `device_code`.
+Until the user approves, polls get `authorization_pending`, and a poll
+sooner than the interval gets `slow_down`, which adds five seconds to
+it. Then they get the tokens once, or `access_denied` or
+`expired_token`. Codes expire after ten minutes. User codes are eight
+letters from an alphabet without vowels, written `XXXX-XXXX`; case,
+hyphens and spaces do not matter.
+
+The device page reads `user_code` from its query, or asks for it, and
+posts `{"user_code":"…"}` to `POST /device/verify` with the session
+cookie, or calls `Tenant.VerifyUserCode`. It answers `{"url":"…"}`;
+navigate the browser there. The approval continues through the login and
+consent pages as an authorization request does. A device always asks for
+consent, and `ConsentRequest.Device` is set: tell the user to approve
+only a sign-in they started on a device of their own, since anyone can
+start one and send its code. The browser returns to the device page with
+`status=approved`, or with an error such as `status=access_denied`. A
+code that is unknown, expired or used gets `invalid_user_code`; authhttp
+limits user code attempts per IP address.
+
 ### Access tokens in the application
 
 An application that serves a resource in the same process verifies a
@@ -203,5 +235,6 @@ without a hint, to end its browser session; it gets 204.
 - [RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
 - [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)
 - [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)
+- [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)
 
 For public OAuth clients and resource audiences, see [MCP authorization](mcp.md).

@@ -29,6 +29,9 @@ type OAuthTokenRequest struct {
 	// exchange (RFC 8693).
 	Audience, SubjectToken, SubjectTokenType, ActorToken, ActorTokenType string
 	RequestedTokenType                                                   string
+	// DeviceCode is the device_code of the device authorization grant
+	// (RFC 8628).
+	DeviceCode string
 }
 
 // OAuthTokens is the successful OAuth token endpoint response.
@@ -98,6 +101,8 @@ func (t *Tenant) Token(ctx context.Context, in OAuthTokenRequest) (out *OAuthTok
 		exchange = t.clientCredentials
 	case GrantTokenExchange:
 		exchange = t.exchangeToken
+	case GrantDeviceCode:
+		exchange = t.exchangeDeviceCode
 	default:
 		return nil, oauthError(CodeUnsupportedGrant)
 	}
@@ -142,34 +147,9 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 	if err := t.validateTokenResource(r, in.Resource); err != nil {
 		return nil, err
 	}
-	if t.a.secrets == nil {
-		return nil, errors.New("authent: refresh tokens require Config.Secrets")
-	}
-	id, err := randomToken()
+	out, id, err := t.issueGrant(ctx, c, code)
 	if err != nil {
 		return nil, err
-	}
-	seed, err := randomToken()
-	if err != nil {
-		return nil, err
-	}
-	sealed, err := t.a.secrets.Seal([]byte(seed), secretAAD("op-refresh", t.id, id))
-	if err != nil {
-		return nil, err
-	}
-	grant := oauthGrant{oauthCode: code, SealedSeed: sealed, Generation: 1, CreatedAt: t.a.now()}
-	grantTTL := refreshTTL
-	if !c.allows(GrantRefreshToken) {
-		grantTTL = oauthTokenTTL
-		grant.SealedSeed, grant.Generation = nil, 0
-	}
-	out, err := t.signOAuthTokens(ctx, c, id, grant, []byte(seed), true)
-	if err != nil {
-		return nil, err
-	}
-	g := core.OAuthRecord{Kind: "grant", Key: id, Subject: code.Session.Subject, ExpiresAt: t.a.now().Add(grantTTL)}
-	if err := oauthWrite(ctx, t, g, grant); err != nil {
-		return nil, invalidGrantWrite(err)
 	}
 	// Mark the code used after the grant exists, so that a replay always
 	// finds the grant it must revoke.
@@ -182,6 +162,42 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 		return nil, invalidGrantWrite(err)
 	}
 	return out, nil
+}
+
+// issueGrant stores a grant of what the user authorized in code and
+// signs its tokens, with a refresh token if the client may use one. It
+// returns the ID of the grant.
+func (t *Tenant) issueGrant(ctx context.Context, c registeredClient, code oauthCode) (*OAuthTokens, string, error) {
+	if t.a.secrets == nil {
+		return nil, "", errors.New("authent: refresh tokens require Config.Secrets")
+	}
+	id, err := randomToken()
+	if err != nil {
+		return nil, "", err
+	}
+	seed, err := randomToken()
+	if err != nil {
+		return nil, "", err
+	}
+	sealed, err := t.a.secrets.Seal([]byte(seed), secretAAD("op-refresh", t.id, id))
+	if err != nil {
+		return nil, "", err
+	}
+	grant := oauthGrant{oauthCode: code, SealedSeed: sealed, Generation: 1, CreatedAt: t.a.now()}
+	grantTTL := refreshTTL
+	if !c.allows(GrantRefreshToken) {
+		grantTTL = oauthTokenTTL
+		grant.SealedSeed, grant.Generation = nil, 0
+	}
+	out, err := t.signOAuthTokens(ctx, c, id, grant, []byte(seed), true)
+	if err != nil {
+		return nil, "", err
+	}
+	g := core.OAuthRecord{Kind: "grant", Key: id, Subject: code.Session.Subject, ExpiresAt: t.a.now().Add(grantTTL)}
+	if err := oauthWrite(ctx, t, g, grant); err != nil {
+		return nil, "", invalidGrantWrite(err)
+	}
+	return out, id, nil
 }
 
 // verifyPKCE verifies an S256 PKCE verifier against its challenge (RFC
