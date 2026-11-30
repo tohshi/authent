@@ -146,7 +146,7 @@ func (k *APIKeys) create(ctx context.Context, in NewAPIKey) (*APIKey, string, er
 	switch in.Owner.Type {
 	case core.UserType:
 	case OrganizationType:
-		if k.t.a.orgs == nil {
+		if k.t.policy.orgs == nil {
 			return nil, "", invalid
 		}
 	default:
@@ -319,7 +319,7 @@ func (t *Tenant) checkAPIKeyOwner(ctx context.Context, ownerType, ownerID string
 			return invalid
 		}
 	case OrganizationType:
-		if t.a.orgs == nil {
+		if t.policy.orgs == nil {
 			return invalid
 		}
 		switch _, err := t.a.core.Organization(ctx, t.id, ownerID); {
@@ -371,7 +371,7 @@ func (t *Tenant) checkAPIKey(ctx context.Context, key *APIKey, permission string
 	if err := t.checkAPIKeyOwner(ctx, key.Owner.Type, key.Owner.ID); err != nil {
 		return false, err
 	}
-	if key.Owner.Type == core.UserType && t.a.orgs != nil {
+	if key.Owner.Type == core.UserType && t.policy.orgs != nil {
 		// A key passed no provider and no second factor.
 		return t.checkWithPolicies(ctx, &Session{ACR: acrSingle}, key.Owner.ID, permission, object, opts)
 	}

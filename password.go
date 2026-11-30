@@ -74,7 +74,7 @@ func (t *Tenant) signUp(ctx context.Context, in SignUp) (*Result, string, error)
 		return nil, "", err
 	}
 	a := t.a
-	if a.mailer == nil || a.hasher == nil {
+	if !t.policy.passwordSignUp {
 		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	email, hash, err := t.hashNewPassword(ctx, in)
@@ -125,27 +125,33 @@ func (t *Tenant) hashNewPassword(ctx context.Context, in SignUp) (email, hash st
 	if err != nil {
 		return "", "", err
 	}
-	if len(in.Password) > a.maxBytes {
-		// Sign-in rejects longer input, whatever its normal form.
+	if len(in.Password) > t.policy.newPasswordBytes {
+		// Bound the cost of normalizing new passwords.
 		return "", "", reject(ErrInvalidInput, CodePasswordTooLong)
 	}
-	hash, err = a.policy.Hash(ctx, a.hasher, in.Password)
+	hash, err = t.policy.password.Hash(ctx, a.hasher, in.Password)
 	if err != nil {
 		return "", "", policyError(err)
 	}
 	return email, hash, nil
 }
 
-func (t *Tenant) createPasswordUser(ctx context.Context, in SignUp) (core.Identity, error) {
+func (t *Tenant) provisionUser(ctx context.Context, in ProvisionUser, requirePassword bool) (core.Identity, error) {
 	a := t.a
-	if a.hasher == nil {
-		return core.Identity{}, reject(ErrInvalidInput, CodeMethodDisabled)
+	var email, hash string
+	var err error
+	if in.Password == "" && !requirePassword {
+		email, err = NormalizeEmail(in.Email)
+	} else {
+		if !t.policy.passwordEnabled {
+			return core.Identity{}, reject(ErrInvalidInput, CodeMethodDisabled)
+		}
+		email, hash, err = t.hashNewPassword(ctx, SignUp{Email: in.Email, Password: in.Password})
 	}
-	email, hash, err := t.hashNewPassword(ctx, in)
 	if err != nil {
 		return core.Identity{}, err
 	}
-	id, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email}, hash, a.coreHooks())
+	id, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email, EmailVerified: in.EmailVerified}, hash, a.coreHooks())
 	switch {
 	case errors.Is(err, core.ErrExists):
 		return core.Identity{}, core.ErrExists
@@ -291,29 +297,20 @@ func (t *Tenant) secondFactorResult(ctx context.Context, subject string, state m
 }
 
 func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject string, state mfaState, deviceToken string) (*Result, error) {
-	var factors []FactorKind
-	_, lookupErr := t.a.core.TOTP(ctx, t.id, subject)
-	switch {
-	case lookupErr == nil:
-		if t.a.totp == nil {
-			return nil, errors.New("authent: TOTP is enrolled but not configured")
-		}
-		factors = append(factors, FactorTOTP, FactorRecovery)
-	case errors.Is(lookupErr, core.ErrNotFound):
-	default:
-		return nil, fmt.Errorf("authent: checking second factor: %w", lookupErr)
+	if !t.methodAllowed(state.Method) || state.Via != "" && t.policy.orgs == nil {
+		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	creds, err := t.a.core.ListPasskeys(ctx, t.id, subject)
+	factors, err := t.enrolledFactors(ctx, subject)
 	if err != nil {
 		return nil, err
 	}
-	if len(creds) > 0 {
-		if t.rp == nil {
-			return nil, errors.New("authent: passkey is enrolled but not configured")
+	if len(factors) == 0 {
+		if t.policy.requireMFA {
+			return t.requireEnrollment(ctx, subject, state.ReturnTo)
 		}
-		factors = append(factors, FactorPasskey)
+		return nil, nil
 	}
-	if len(factors) > 0 {
+	if !t.policy.requireMFA {
 		if trusted, err := t.deviceTrusted(ctx, subject, deviceToken); err != nil {
 			return nil, err
 		} else if trusted {
@@ -326,13 +323,41 @@ func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject strin
 			}
 			return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, nil
 		}
-		pending, err := t.newMFAPending(ctx, subject, state)
+	}
+	pending, err := t.newMFAPending(ctx, subject, state)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{Next: StepSecondFactor, Pending: pending, Factors: factors}, nil
+}
+
+func (t *Tenant) enrolledFactors(ctx context.Context, subject string) ([]FactorKind, error) {
+	var factors []FactorKind
+	if boolOverride(t.policy.TOTPEnabled, true) {
+		_, err := t.a.core.TOTP(ctx, t.id, subject)
+		switch {
+		case err == nil:
+			if !t.policy.totpEnabled {
+				return nil, errors.New("authent: TOTP is enrolled but not configured")
+			}
+			factors = append(factors, FactorTOTP, FactorRecovery)
+		case !errors.Is(err, core.ErrNotFound):
+			return nil, fmt.Errorf("authent: checking second factor: %w", err)
+		}
+	}
+	if boolOverride(t.policy.PasskeyEnabled, true) {
+		creds, err := t.a.core.ListPasskeys(ctx, t.id, subject)
 		if err != nil {
 			return nil, err
 		}
-		return &Result{Next: StepSecondFactor, Pending: pending, Factors: factors}, nil
+		if len(creds) > 0 {
+			if t.rp == nil {
+				return nil, errors.New("authent: passkey is enrolled but not configured")
+			}
+			factors = append(factors, FactorPasskey)
+		}
 	}
-	return nil, nil
+	return factors, nil
 }
 
 // authenticatePassword checks a password without issuing a session. It is
@@ -343,12 +368,12 @@ func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, 
 
 func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (string, Code, error) {
 	a := t.a
-	if a.hasher == nil {
+	if !t.policy.passwordEnabled {
 		return "", "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	invalid := reject(ErrUnauthenticated, CodeInvalidCredentials)
-	if len(c.Password) > a.maxBytes {
-		// Longer than any password the policy allows.
+	if len(c.Password) > a.verificationBytes {
+		// Bound verification independently of the tenant's new-password policy.
 		return "", "", invalid
 	}
 	unknown := func() (string, Code, error) {
@@ -387,7 +412,7 @@ func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (s
 	if id.Disabled {
 		return "", CodeAccountDisabled, invalid
 	}
-	if a.mailer != nil && !id.EmailVerified {
+	if t.policy.verifiedEmail && !id.EmailVerified {
 		return "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
 	if rehash != "" {

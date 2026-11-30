@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/url"
 	"slices"
-	"time"
 
 	"github.com/tohshi/authent/internal/jwt"
 	"github.com/tohshi/authent/internal/oauthuri"
@@ -37,7 +36,11 @@ func (t *Tenant) AuthorizationServerMetadata() (map[string]any, error) {
 	for _, r := range t.settings.OAuthResources {
 		scopes = append(scopes, r.Scopes...)
 	}
-	grants := []string{GrantAuthorizationCode, GrantRefreshToken, GrantClientCredentials, GrantTokenExchange}
+	grants := []string{GrantAuthorizationCode}
+	if t.policy.refreshEnabled {
+		grants = append(grants, GrantRefreshToken)
+	}
+	grants = append(grants, GrantClientCredentials, GrantTokenExchange)
 	m := map[string]any{
 		"issuer":                                t.settings.Issuer,
 		"authorization_endpoint":                t.oauthEndpoint("/authorize"),
@@ -99,7 +102,7 @@ func (t *Tenant) EndSession(ctx context.Context, token string, in OAuthLogout) (
 	var redirect *OAuthRedirect
 	if in.IDTokenHint != "" {
 		var err error
-		hint, err = t.verifyOAuthJWT(ctx, in.IDTokenHint, "JWT", jwt.WithLeeway(t.absolute+time.Minute))
+		hint, err = t.verifyOAuthJWT(ctx, in.IDTokenHint, "JWT", jwt.WithLeeway(t.logoutHintLeeway()))
 		if CodeOf(err) == CodeInvalidGrant {
 			return nil, bad
 		}

@@ -50,11 +50,30 @@ func (t *Tenant) beginPasskeyRegistration(ctx context.Context, sessionToken stri
 	if err != nil {
 		return nil, err
 	}
-	user, err := t.a.core.Identity(ctx, t.id, s.Subject)
+	return t.startPasskeyRegistration(ctx, s.Subject, st.Handle(), "")
+}
+
+// BeginMFAPasskey starts passkey enrollment with the token from
+// MailMFAEnrollment. After FinishPasskeyRegistration, sign in again.
+func (t *Tenant) BeginMFAPasskey(ctx context.Context, token string) (*PasskeyRegistration, error) {
+	o := t.observe(OpBeginPasskeyRegistration)
+	if t.rp == nil {
+		return nil, o.done(ctx, "", reject(ErrInvalidInput, CodeMethodDisabled))
+	}
+	id, err := t.takeEnrollmentProof(ctx, token)
+	if err != nil {
+		return nil, o.done(ctx, "", err)
+	}
+	out, err := t.startPasskeyRegistration(ctx, id.ID, "", id.Email)
+	return out, o.done(ctx, id.ID, err)
+}
+
+func (t *Tenant) startPasskeyRegistration(ctx context.Context, subject, sessionHandle, proofEmail string) (*PasskeyRegistration, error) {
+	user, err := t.a.core.Identity(ctx, t.id, subject)
 	if err != nil {
 		return nil, err
 	}
-	creds, err := t.a.core.ListPasskeys(ctx, t.id, s.Subject)
+	creds, err := t.a.core.ListPasskeys(ctx, t.id, subject)
 	if err != nil {
 		return nil, err
 	}
@@ -67,15 +86,15 @@ func (t *Tenant) beginPasskeyRegistration(ctx context.Context, sessionToken stri
 			return nil, err
 		}
 	}
-	opts, ch, err := t.rp.BeginRegistration(webauthn.User{Subject: s.Subject, Handle: handle, Name: user.Email, DisplayName: user.Email}, creds)
+	opts, ch, err := t.rp.BeginRegistration(webauthn.User{Subject: subject, Handle: handle, Name: user.Email, DisplayName: user.Email}, creds)
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(passkeyRegistrationState{Challenge: ch, Session: st.Handle()})
+	data, err := json.Marshal(passkeyRegistrationState{Challenge: ch, Session: sessionHandle, Email: proofEmail})
 	if err != nil {
 		return nil, err
 	}
-	pending, err := t.newPending(ctx, "passkey_register", s.Subject, data)
+	pending, err := t.putPending(ctx, "passkey_register", subject, data, ch.ExpiresAt)
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +106,7 @@ type passkeyRegistrationState struct {
 	Challenge webauthn.Challenge `json:"challenge"`
 	// Session is the handle of the session that began the registration.
 	Session string `json:"session"`
+	Email   string `json:"email,omitempty"`
 }
 
 // FinishPasskeyRegistration verifies the browser response and stores the
@@ -122,7 +142,7 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 	if ch.Subject != p.Subject {
 		return reject(ErrUnauthenticated, CodeInvalidPending)
 	}
-	if err := t.enrollingSession(ctx, p.Subject, state.Session); err != nil {
+	if err := t.enrollmentAuthorized(ctx, p.Subject, state.Session, state.Email); err != nil {
 		return err
 	}
 	switch id, err := t.a.core.Identity(ctx, t.id, p.Subject); {
@@ -130,7 +150,7 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 		return reject(ErrUnauthenticated, CodeInvalidPending)
 	case err != nil:
 		return err
-	case id.Disabled:
+	case id.Disabled || t.requireVerifiedSession() && !id.EmailVerified:
 		return reject(ErrUnauthenticated, CodeInvalidSession)
 	}
 	reg, err := t.rp.FinishRegistration(ctx, ch, response)
@@ -237,7 +257,7 @@ func (t *Tenant) PasskeyOptions(ctx context.Context, in PasskeyOptionsRequest) (
 	if err != nil {
 		return nil, err
 	}
-	pending, err := t.newPending(ctx, "passkey_login", ch.Subject, raw)
+	pending, err := t.putPending(ctx, "passkey_login", ch.Subject, raw, ch.ExpiresAt)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +312,7 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 	if err != nil {
 		return nil, "", err
 	}
-	if id.Disabled || t.a.mailer != nil && !id.EmailVerified {
+	if id.Disabled || t.policy.verifiedEmail && !id.EmailVerified {
 		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	if stepUpToken != "" {

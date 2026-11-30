@@ -106,6 +106,9 @@ func (t *Tenant) Token(ctx context.Context, in OAuthTokenRequest) (out *OAuthTok
 	case GrantAuthorizationCode:
 		exchange = t.exchangeCode
 	case GrantRefreshToken:
+		if !t.policy.refreshEnabled {
+			return nil, oauthError(CodeUnsupportedGrant)
+		}
 		exchange = t.rotateRefresh
 	case GrantClientCredentials:
 		exchange = t.clientCredentials
@@ -188,37 +191,41 @@ func (t *Tenant) exchangeCode(ctx context.Context, c registeredClient, in OAuthT
 // signs its tokens, with a refresh token if the client may use one, bound
 // to the DPoP key jkt if set. It returns the ID of the grant.
 func (t *Tenant) issueGrant(ctx context.Context, c registeredClient, code oauthCode, jkt string) (*OAuthTokens, string, error) {
-	if t.a.secrets == nil {
-		return nil, "", errors.New("authent: refresh tokens require Config.Secrets")
+	if _, err := t.activeGrantUser(ctx, code.Session.Subject, &code.Session); err != nil {
+		return nil, "", err
 	}
 	id, err := randomToken()
 	if err != nil {
 		return nil, "", err
 	}
-	seed, err := randomToken()
+	var seed string
+	grant := oauthGrant{oauthCode: code, CreatedAt: t.a.now()}
+	grantTTL := t.policy.AccessTokenTTL
+	if t.policy.refreshEnabled && c.allows(GrantRefreshToken) {
+		if t.a.secrets == nil {
+			return nil, "", errors.New("authent: refresh tokens require Config.Secrets")
+		}
+		seed, err = randomToken()
+		if err != nil {
+			return nil, "", err
+		}
+		grant.SealedSeed, err = t.a.secrets.Seal([]byte(seed), secretAAD("op-refresh", t.id, id))
+		if err != nil {
+			return nil, "", err
+		}
+		grant.Generation = 1
+		grantTTL = t.policy.RefreshGrantTTL
+		if c.Public {
+			// A public client's refresh token is bound to its DPoP key.
+			grant.JKT = jkt
+		}
+	}
+	expires := grant.CreatedAt.Add(grantTTL)
+	out, err := t.signOAuthTokens(ctx, c, id, grant, []byte(seed), true, jkt, grant.CreatedAt, expires)
 	if err != nil {
 		return nil, "", err
 	}
-	sealed, err := t.a.secrets.Seal([]byte(seed), secretAAD("op-refresh", t.id, id))
-	if err != nil {
-		return nil, "", err
-	}
-	grant := oauthGrant{oauthCode: code, SealedSeed: sealed, Generation: 1, CreatedAt: t.a.now()}
-	if c.Public {
-		// A public client has no credentials of its own, so its refresh
-		// token is bound to the key (RFC 9449 section 5).
-		grant.JKT = jkt
-	}
-	grantTTL := refreshTTL
-	if !c.allows(GrantRefreshToken) {
-		grantTTL = oauthTokenTTL
-		grant.SealedSeed, grant.Generation = nil, 0
-	}
-	out, err := t.signOAuthTokens(ctx, c, id, grant, []byte(seed), true, jkt)
-	if err != nil {
-		return nil, "", err
-	}
-	g := core.OAuthRecord{Kind: "grant", Key: id, Subject: code.Session.Subject, ExpiresAt: t.a.now().Add(grantTTL)}
+	g := core.OAuthRecord{Kind: "grant", Key: id, Subject: code.Session.Subject, ExpiresAt: expires}
 	if err := oauthWrite(ctx, t, g, grant); err != nil {
 		return nil, "", invalidGrantWrite(err)
 	}
@@ -266,7 +273,7 @@ func invalidGrantWrite(err error) error {
 // an ID token, the access token may use another active key, since only
 // authent and resource servers read it. A jkt binds the access token to
 // a DPoP key.
-func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id string, g oauthGrant, seed []byte, withID bool, jkt string) (*OAuthTokens, error) {
+func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id string, g oauthGrant, seed []byte, withID bool, jkt string, now, grantExpires time.Time) (*OAuthTokens, error) {
 	r := g.Request
 	withID = withID && slices.Contains(r.Scopes, "openid")
 	key, priv, err := t.oauthSigner(ctx, c.idTokenAlg(), withID)
@@ -281,7 +288,14 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 	if err != nil {
 		return nil, err
 	}
-	now := t.a.now()
+	accessExpiry := now.Truncate(time.Second).Add(t.policy.AccessTokenTTL)
+	if grantExpires.Before(accessExpiry) {
+		accessExpiry = grantExpires.Truncate(time.Second)
+	}
+	expiresIn := accessExpiry.Unix() - now.Unix()
+	if expiresIn <= 0 {
+		return nil, oauthError(CodeInvalidGrant)
+	}
 	s := g.Session
 	subject := g.subject()
 	// A user token never has the subject of its client, so that a
@@ -293,7 +307,7 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 	scope := strings.Join(r.Scopes, " ")
 	claims := jwt.Claims{
 		Issuer: g.Issuer, Subject: subject, Audience: jwt.Audience{r.Audience}, ID: jti,
-		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(oauthTokenTTL)),
+		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(accessExpiry),
 		Extra: map[string]any{"client_id": r.ClientID, "scope": scope, "grant_id": id},
 	}
 	if len(g.Actors) != 0 {
@@ -312,7 +326,7 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 		return nil, err
 	}
 	out := &OAuthTokens{
-		subject: subject, AccessToken: access, TokenType: tokenType, ExpiresIn: int(oauthTokenTTL.Seconds()),
+		subject: subject, AccessToken: access, TokenType: tokenType, ExpiresIn: int(expiresIn),
 		Scope: scope,
 	}
 	if g.Generation > 0 {
@@ -326,6 +340,7 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 		sum := sha256.Sum256([]byte(access))
 		claims.ID = ""
 		claims.Audience = jwt.Audience{r.ClientID}
+		claims.ExpiresAt = jwt.NewNumericDate(now.Add(t.policy.IDTokenTTL))
 		claims.Extra = map[string]any{
 			"auth_time": s.AuthTime.Unix(), "amr": s.AMR, "acr": s.ACR, "sid": s.ID,
 			"at_hash": base64.RawURLEncoding.EncodeToString(sum[:len(sum)/2]),
@@ -419,7 +434,7 @@ func (t *Tenant) rotateRefresh(ctx context.Context, c registeredClient, in OAuth
 	if g.JKT != "" && in.jkt != g.JKT {
 		return nil, oauthError(CodeInvalidDPoPProof)
 	}
-	if _, err := t.activeGrantUser(ctx, row.Subject); err != nil {
+	if _, err := t.activeGrantUser(ctx, row.Subject, &g.Session); err != nil {
 		return nil, err
 	}
 	// A refresh may narrow scopes for its access token. The rotated refresh
@@ -439,7 +454,7 @@ func (t *Tenant) rotateRefresh(ctx context.Context, c registeredClient, in OAuth
 	}
 	g.Generation++
 	narrowed.Generation = g.Generation
-	out, err := t.signOAuthTokens(ctx, c, row.Key, narrowed, seed, false, in.jkt)
+	out, err := t.signOAuthTokens(ctx, c, row.Key, narrowed, seed, false, in.jkt, t.a.now(), row.ExpiresAt)
 	if err != nil {
 		return nil, err
 	}
@@ -478,9 +493,12 @@ func (t *Tenant) deleteGrant(ctx context.Context, row core.OAuthRecord) error {
 	}
 }
 
-func (t *Tenant) activeGrantUser(ctx context.Context, subject string) (core.Identity, error) {
+func (t *Tenant) activeGrantUser(ctx context.Context, subject string, s *Session) (core.Identity, error) {
+	if !t.applySessionPolicy(s) {
+		return core.Identity{}, oauthError(CodeInvalidGrant)
+	}
 	id, err := t.a.core.Identity(ctx, t.id, subject)
-	if errors.Is(err, core.ErrNotFound) || err == nil && id.Disabled {
+	if errors.Is(err, core.ErrNotFound) || err == nil && (id.Disabled || t.requireVerifiedSession() && !id.EmailVerified) {
 		return core.Identity{}, oauthError(CodeInvalidGrant)
 	}
 	return id, err
@@ -620,7 +638,7 @@ func (t *Tenant) Introspect(ctx context.Context, a OAuthClientAuth, raw string) 
 		return OAuthIntrospection{}, nil
 	}
 	if !g.Client {
-		if _, err := t.activeGrantUser(ctx, row.Subject); err != nil {
+		if _, err := t.activeGrantUser(ctx, row.Subject, &g.Session); err != nil {
 			if CodeOf(err) == CodeInvalidGrant {
 				return OAuthIntrospection{}, nil
 			}
@@ -716,7 +734,7 @@ func (t *Tenant) UserInfo(ctx context.Context, in UserInfoRequest) (out map[stri
 	if g.Request.Resource || !slices.Contains(scopes, "openid") {
 		return nil, oauthError(CodeInvalidGrant)
 	}
-	id, err := t.activeGrantUser(ctx, row.Subject)
+	id, err := t.activeGrantUser(ctx, row.Subject, &g.Session)
 	if err != nil {
 		return nil, err
 	}

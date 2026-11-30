@@ -27,7 +27,7 @@ type SSOStart struct {
 // provider, or fails with CodeSSONotConfigured.
 func (t *Tenant) ssoProvider(ctx context.Context, org string) (core.Organization, OrganizationSettings, error) {
 	notConfigured := reject(ErrNotFound, CodeSSONotConfigured)
-	if t.a.orgs == nil || org == "" {
+	if t.policy.orgs == nil || org == "" {
 		return core.Organization{}, OrganizationSettings{}, notConfigured
 	}
 	o, err := t.a.core.Organization(ctx, t.id, org)
@@ -61,7 +61,7 @@ func (t *Tenant) StartSSO(ctx context.Context, in SSOStart) (*Redirect, error) {
 		return nil, err
 	}
 	org := in.Organization
-	if org == "" && in.Email != "" && t.a.orgs != nil {
+	if org == "" && in.Email != "" && t.policy.orgs != nil {
 		email, err := NormalizeEmail(in.Email)
 		if err != nil {
 			return nil, err
@@ -108,6 +108,15 @@ func (t *Tenant) CompleteSSO(ctx context.Context, cb SocialCallback) (*Result, e
 // just-in-time provisioning gives them.
 func (t *Tenant) startSession(ctx context.Context, principals ...authn.Principal) (string, *session.Session, error) {
 	if len(principals) > 0 {
+		if t.policy.requireMFA {
+			var a assurance
+			for _, p := range principals {
+				t.addAssurance(&a, p.Method, p.Via)
+			}
+			if !a.mfa() {
+				return "", nil, reject(ErrForbidden, CodeMFARequired)
+			}
+		}
 		if err := t.join(ctx, principals[0].Subject, principals[0].Via); err != nil {
 			return "", nil, err
 		}
@@ -120,7 +129,7 @@ func (t *Tenant) startSession(ctx context.Context, principals ...authn.Principal
 // address, if those organizations have a JoinRole and the user is not a
 // member yet.
 func (t *Tenant) join(ctx context.Context, user, via string) error {
-	if t.a.orgs == nil {
+	if t.policy.orgs == nil {
 		return nil
 	}
 	orgs := []string{}
@@ -149,7 +158,7 @@ func (t *Tenant) join(ctx context.Context, user, via string) error {
 }
 
 func (t *Tenant) joinOrganization(ctx context.Context, org, user string) error {
-	p := t.a.orgs
+	p := t.policy.orgs
 	o, err := t.a.core.Organization(ctx, t.id, org)
 	switch {
 	case errors.Is(err, core.ErrNotFound):

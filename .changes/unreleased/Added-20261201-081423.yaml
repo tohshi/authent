@@ -1,0 +1,3 @@
+kind: Added
+body: 'TenantSettings.Policy configures enrollment, password rules, verified email, sign-in methods, MFA, managed passkey attestation, authentication lifetimes, OAuth tokens, and organizations per tenant. Trusted applications can provision accounts and issue single-use MFA enrollment proofs.'
+time: 2026-12-01T08:14:23.000000+09:00

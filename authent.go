@@ -32,6 +32,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"runtime"
@@ -57,20 +58,24 @@ type Auth struct {
 	schema       *rebac.Schema
 
 	// hasher and policy are nil when passwords are disabled.
-	hasher    *password.Hasher
-	policy    *password.Policy
-	dummyHash string
-	maxBytes  int
-	pending   store.PendingStore
-	totp      *TOTPPolicy
-	secrets   Secrets
-	mailer    Mailer
-	deviceKey []byte
-	counters  store.CounterStore
-	passkey   *PasskeyPolicy
-	orgs      *OrganizationPolicy
-	resolver  Resolver
-	apiKeys   *APIKeyPolicy
+	hasher                *password.Hasher
+	policy                *password.Policy
+	dummyHash             string
+	verificationBytes     int
+	passwordRules         PasswordPolicy
+	passwordFloor         int
+	passwordBreachChecker BreachChecker
+	attestation           map[string]PasskeyAttestation
+	pending               store.PendingStore
+	totp                  *TOTPPolicy
+	secrets               Secrets
+	mailer                Mailer
+	deviceKey             []byte
+	counters              store.CounterStore
+	passkey               *PasskeyPolicy
+	orgs                  *OrganizationPolicy
+	resolver              Resolver
+	apiKeys               *APIKeyPolicy
 
 	metadataClients      *metadataClients
 	httpClient           *http.Client
@@ -93,22 +98,29 @@ func New(c Config) (*Auth, error) {
 		return nil, errors.New("authent: Config.Store is nil")
 	}
 	a := &Auth{
-		core:      c.Store,
-		ephemeral: c.Ephemeral,
-		observer:  c.Observer,
-		hooks:     c.Hooks,
-		mailer:    c.Mailer,
-		deviceKey: slices.Clone(c.RememberDeviceKey),
-		passkey:   c.Passkey,
-		secrets:   c.Secrets,
-		now:       c.now,
-		schema:    c.ReBAC,
+		core:                  c.Store,
+		ephemeral:             c.Ephemeral,
+		observer:              c.Observer,
+		hooks:                 c.Hooks,
+		mailer:                c.Mailer,
+		deviceKey:             slices.Clone(c.RememberDeviceKey),
+		passkey:               c.Passkey,
+		passwordBreachChecker: c.PasswordBreachChecker,
+		secrets:               c.Secrets,
+		now:                   c.now,
+		schema:                c.ReBAC,
 
 		httpClient:      c.HTTPClient,
 		metadataClients: newMetadataClients(c.ClientMetadataHTTPClient),
 		conns:           connectors{m: map[string]cachedConnector{}},
 		githubWeb:       c.githubWeb,
 		githubAPI:       c.githubAPI,
+	}
+	if c.Passkey != nil {
+		var err error
+		if a.attestation, err = cloneAttestation(c.Passkey.Attestation); err != nil {
+			return nil, err
+		}
 	}
 	if c.Organizations != nil {
 		if err := checkOrganizations(c.Organizations, c.ReBAC); err != nil {
@@ -190,8 +202,15 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 	if maxLen == 0 {
 		maxLen = password.DefaultMaxLength
 	}
-	if minLen < 8 || maxLen < minLen {
+	if minLen < 8 || maxLen < minLen || maxLen > math.MaxInt/4 {
 		return fmt.Errorf("authent: invalid password lengths %d to %d", minLen, maxLen)
+	}
+	verifyBytes := p.VerificationMaxBytes
+	if verifyBytes == 0 {
+		verifyBytes = 4 * max(maxLen, password.DefaultMaxLength)
+	}
+	if verifyBytes < 4*maxLen {
+		return errors.New("authent: password verification byte limit is below four times the maximum password length")
 	}
 	// Each Argon2id hash holds 64 MiB while it runs; more hashes than
 	// processors would not finish sooner, only take more memory.
@@ -212,32 +231,35 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 	if err != nil {
 		return fmt.Errorf("authent: %w", err)
 	}
-	var policyOpts []password.PolicyOption
-	if len(p.Blocklist) > 0 {
-		b, err := password.NewStaticBlocklist(p.Blocklist...)
-		if err != nil {
-			return fmt.Errorf("authent: %w", err)
-		}
-		policyOpts = append(policyOpts, password.WithBlocklist(b))
-	}
-	var breaches password.BreachChecker = noBreaches{}
-	if p.Breaches != nil {
-		breaches = p.Breaches
-	}
-	policy, err := password.NewPolicy(minLen, maxLen, breaches, policyOpts...)
+	policy, err := newPasswordRules(minLen, maxLen, p.Breaches, p.Blocklist)
 	if err != nil {
-		return fmt.Errorf("authent: %w", err)
+		return err
 	}
-	// Unknown users are verified against this hash so that the response
-	// time does not reveal whether an account exists.
+	// Unknown users are verified against this hash to equalize sign-in cost.
 	dummy, err := h.Hash(context.Background(), "authent-dummy-password")
 	if err != nil {
 		return fmt.Errorf("authent: %w", err)
 	}
 	a.hasher, a.policy, a.dummyHash = h, policy, dummy
-	// A code point is at most 4 bytes in UTF-8.
-	a.maxBytes = 4 * maxLen
+	a.passwordRules = PasswordPolicy{MinLength: minLen, MaxLength: maxLen, Breaches: p.Breaches, Blocklist: slices.Clone(p.Blocklist)}
+	a.passwordFloor = max(8, p.MinLength)
+	a.verificationBytes = verifyBytes
 	return nil
+}
+
+func newPasswordRules(minLen, maxLen int, breaches BreachChecker, blocklist []string) (*password.Policy, error) {
+	var policyOpts []password.PolicyOption
+	if len(blocklist) > 0 {
+		b, err := password.NewStaticBlocklist(blocklist...)
+		if err != nil {
+			return nil, fmt.Errorf("authent: %w", err)
+		}
+		policyOpts = append(policyOpts, password.WithBlocklist(b))
+	}
+	if breaches == nil {
+		breaches = noBreaches{}
+	}
+	return password.NewPolicy(minLen, maxLen, breaches, policyOpts...)
 }
 
 type noBreaches struct{}
@@ -251,6 +273,8 @@ const (
 	// StepDone means the flow is complete and Result.Session is set.
 	StepDone         Step = "done"
 	StepSecondFactor Step = "second_factor"
+	// StepEnrollFactor means an MFA enrollment link was sent to the verified email.
+	StepEnrollFactor Step = "enroll_factor"
 	StepVerifyEmail  Step = "verify_email"
 	// StepLinked means CompleteSocial linked an account to the user who
 	// started the flow. It issues no session.

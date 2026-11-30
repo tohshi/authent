@@ -37,6 +37,10 @@ func (t *Tenant) checkPermission(ctx context.Context, s *Session, permission str
 	if s == nil || s.Tenant != t.id || s.ID == "" || s.Subject == "" || !t.a.now().Before(s.ExpiresAt) {
 		return false, invalid
 	}
+	current := *s
+	if !t.applySessionPolicy(&current) {
+		return false, invalid
+	}
 	e := t.relationships.engine
 	if e == nil {
 		return false, reject(ErrForbidden, CodeForbidden)
@@ -47,11 +51,11 @@ func (t *Tenant) checkPermission(ctx context.Context, s *Session, permission str
 		return false, invalid
 	case err != nil:
 		return false, fmt.Errorf("authent: loading user for permission check: %w", err)
-	case u.Disabled || u.ID != s.Subject:
+	case u.Disabled || u.ID != s.Subject || t.requireVerifiedSession() && !u.EmailVerified:
 		return false, invalid
 	}
-	if t.a.orgs != nil {
-		return t.checkWithPolicies(ctx, s, u.ID, permission, object, opts)
+	if t.policy.orgs != nil {
+		return t.checkWithPolicies(ctx, &current, u.ID, permission, object, opts)
 	}
 	return e.Check(ctx, object, permission, rebac.Sub(core.UserType, u.ID), opts...)
 }
@@ -66,13 +70,34 @@ type Relationships struct {
 
 var errNoReBAC = errors.New("authent: Config.ReBAC is not set")
 
-func newRelationships(a *Auth, tenant string) (Relationships, error) {
-	s := a.core.Relationships(tenant)
-	e, err := engine.NewEngine(a.schema, s)
+func (t *Tenant) newRelationships() (Relationships, error) {
+	s := t.a.core.Relationships(t.id)
+	var tuples engine.TupleStore = s
+	if t.a.orgs != nil && t.policy.orgs == nil {
+		tuples = withoutOrganizations{s}
+	}
+	e, err := engine.NewEngine(t.a.schema, tuples)
 	if err != nil {
 		return Relationships{}, fmt.Errorf("authent: initializing relationships: %w", err)
 	}
 	return Relationships{e, s}, nil
+}
+
+// withoutOrganizations keeps organization tuples out of authorization
+// queries while the capability is disabled. The stored graph is retained.
+type withoutOrganizations struct{ engine.TupleStore }
+
+func (s withoutOrganizations) Read(ctx context.Context, rev rebac.Revision, f engine.Filter) iter.Seq2[rebac.Tuple, error] {
+	return func(yield func(rebac.Tuple, error) bool) {
+		for tuple, err := range s.TupleStore.Read(ctx, rev, f) {
+			if err == nil && (tuple.Object.Type == OrganizationType || tuple.Subject.Object.Type == OrganizationType) {
+				continue
+			}
+			if !yield(tuple, err) {
+				return
+			}
+		}
+	}
 }
 
 // Relationships returns the tenant's relationship API. Its methods

@@ -131,6 +131,9 @@ func (t *Tenant) RegisterClient(ctx context.Context, initialAccessToken string, 
 	if !p.Open && initialAccessToken == "" {
 		return nil, reject(ErrUnauthenticated, CodeInvalidToken)
 	}
+	if !t.policy.refreshEnabled && slices.Contains(in.GrantTypes, GrantRefreshToken) {
+		return nil, oauthError(CodeInvalidClientMetadata)
+	}
 	c, meta, err := registrationClient(p, in)
 	if err != nil {
 		return nil, err

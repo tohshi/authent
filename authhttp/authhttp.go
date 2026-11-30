@@ -219,6 +219,7 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("POST /step-up", h.stepUp)
 	h.mux.HandleFunc("POST /continue", h.continueSignIn)
 	h.mux.HandleFunc("POST /totp/begin", h.beginTOTP)
+	h.mux.HandleFunc("POST /mfa/enrollment/begin", h.beginMFAEnrollment)
 	h.mux.HandleFunc("POST /totp/confirm", h.confirmTOTP)
 	h.mux.HandleFunc("POST /password-reset/request", h.requestPasswordReset)
 	h.mux.HandleFunc("POST /password-reset/complete", h.resetPassword)
