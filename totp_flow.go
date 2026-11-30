@@ -59,6 +59,8 @@ type mfaState struct {
 	// Link is an account that a social login links to the subject
 	// once the second factor succeeds.
 	Link *mfaLink `json:"link,omitempty"`
+	// Via is the organization whose provider passed the first factor.
+	Via string `json:"via,omitempty"`
 }
 
 type mfaLink struct {
@@ -70,7 +72,7 @@ type mfaLink struct {
 func (t *Tenant) newMFAPending(ctx context.Context, subject string, state mfaState) (string, error) {
 	// Keep the method-only format for requests without a return URL.
 	data := []byte(state.Method)
-	if state.ReturnTo != "" || state.Link != nil {
+	if state.ReturnTo != "" || state.Link != nil || state.Via != "" {
 		var err error
 		data, err = json.Marshal(state)
 		if err != nil {
@@ -369,7 +371,7 @@ func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) 
 	}
 	now := t.a.now()
 	principal.AuthTime = now
-	token, s, err := t.sessions.CreateFactors(ctx, authn.Principal{Subject: subject, Method: state.Method, AuthTime: now}, principal)
+	token, s, err := t.startSession(ctx, authn.Principal{Subject: subject, Method: state.Method, AuthTime: now, Via: state.Via}, principal)
 	if err != nil {
 		return nil, "", fmt.Errorf("authent: creating MFA session: %w", err)
 	}

@@ -134,3 +134,112 @@ or of a disabled user fail with `invalid_flow_token`.
 `authhttp` serves acceptance at `POST /invitations/accept` with
 `{"token"}`, with or without a session, and answers
 `{"organization", "user", "role"}`.
+
+## Domains
+
+An organization proves that it controls an email domain with a DNS TXT
+record. Verified domains route single sign-on and just-in-time
+provisioning, and make the organization's provider trusted for the
+addresses in them.
+
+```go
+d, err := orgs.AddDomain(ctx, org.ID, "acme.com")
+// Publish: TXT d.RecordName = d.RecordValue
+//   _authent-challenge.acme.com  "authent-domain-verification=<token>"
+d, err = orgs.VerifyDomain(ctx, org.ID, "acme.com")
+list, err := orgs.Domains(ctx, org.ID)
+err = orgs.RemoveDomain(ctx, org.ID, "acme.com")
+```
+
+- `VerifyDomain` looks the record up with `Config.Resolver`, by default
+  `net.DefaultResolver`, and fails with `domain_verification_failed`
+  when no value matches. A failed lookup other than a missing record is
+  returned as an error without a code. The record can be removed once the
+  domain is verified.
+- Several organizations may claim a domain, but only one can verify it;
+  the others fail with `domain_in_use` until it removes the domain.
+- Domains are stored in lowercase A-labels and need at least two labels.
+
+## Enterprise sign-in
+
+An organization can have its own OpenID Provider, such as its Okta or
+Microsoft Entra ID tenant. Configure it in the organization's settings:
+
+```go
+err := orgs.UpdateSettings(ctx, org.ID, authent.OrganizationSettings{
+	Provider: &authent.Provider{
+		Kind: authent.ProviderOIDC, Issuer: "https://acme.okta.com",
+		ClientID: id, ClientSecret: secret,
+		RedirectURL: "https://app.example.com/auth/sso/callback",
+	},
+	JoinRole:        "member",
+	RequireProvider: true,
+})
+```
+
+The client secret is stored encrypted with `Config.Secrets`.
+`Tenant.StartSSO` routes a sign-in by the domain of an address, or by
+organization ID, and `Tenant.CompleteSSO` ends it at the callback, as for
+[social login](social-login.md):
+
+```go
+r, err := t.StartSSO(ctx, authent.SSOStart{Email: email, ReturnTo: "/"})
+if authent.CodeOf(err) == authent.CodeSSONotConfigured {
+	// No organization signs this domain in; ask for a password.
+}
+```
+
+The organization's provider vouches only for addresses in the
+organization's verified domains. Such an address signs in the user
+linked to the account, links the account to the verified user with the
+address, or creates a verified user. Other addresses are treated as
+for a provider without `TrustEmail`, and an address of an unverified user
+fails with `account_exists`, so that a provider cannot take over an
+account outside its domains.
+
+Sessions record which organization's provider signed the user in, in
+`Session.SSO`.
+
+`authhttp` serves `GET /sso/start?email=…` (or `organization=`), which
+redirects to the provider, `POST /sso/start` with `{"email"}` or
+`{"organization"}`, which answers `{"url"}`, and `GET` and
+`POST /sso/callback`. They bind the flow to the browser with the same
+cookie as social login.
+
+## Just-in-time provisioning
+
+With `OrganizationSettings.JoinRole`, a user who is not a member joins
+the organization with that role when a session starts for them, if
+
+- the organization's provider signed them in, or
+- their address is verified and its domain is a verified domain of the
+  organization.
+
+Users who are members keep their role. Joining happens after any second
+factor, when the session is created. Because it happens at every
+sign-in, a removed member of a verified domain joins again the next time
+they sign in: clear `JoinRole`, or disable the user, to keep someone
+out. An organization that provisions members with SCIM should not set
+`JoinRole`.
+
+## Policy
+
+`OrganizationSettings.RequireProvider` and `RequireMFA` restrict what
+the organization's membership grants:
+
+- `RequireProvider`: the session must have signed in through the
+  organization's provider (`Session.SSO` lists it).
+- `RequireMFA`: the session must have passed two factors
+  (`Session.ACR` is `urn:authent:acr:mfa`).
+
+`Tenant.Check`, and so `RequirePermission`, applies them for every
+organization the user is directly related to. If the session does not
+meet an organization's policy, the check runs as if the user had no
+direct relationship to that organization: access through the membership
+ends, while access granted otherwise stays. A check on the organization
+object itself, and a check that only such a membership would allow, fail
+with `sso_required` or `mfa_required` (`ErrForbidden`), which wraps an
+`*OrganizationPolicyError` naming the organization, so that the
+application can send the user to `StartSSO` or `StepUp`. The graph
+queries of `Relationships` take explicit subjects and do not apply
+policies.

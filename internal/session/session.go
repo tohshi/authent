@@ -49,6 +49,8 @@ func init() {
 type Factor struct {
 	Method authn.Method `json:"method"`
 	Time   time.Time    `json:"time"`
+	// Via is Principal.Via of the factor's last use.
+	Via string `json:"via,omitempty"`
 }
 
 // Session is the state stored for a session. Its authentication state
@@ -205,7 +207,7 @@ func (s *Session) addFactor(f Factor) {
 	if i < 0 {
 		s.st.Factors = append(s.st.Factors, f)
 	} else if f.Time.After(s.st.Factors[i].Time) {
-		s.st.Factors[i].Time = f.Time
+		s.st.Factors[i] = f
 	}
 }
 
@@ -377,9 +379,9 @@ func (m *Manager) assignToken(s *Session) (string, error) {
 func (m *Manager) factor(p authn.Principal) Factor {
 	now := m.now()
 	if p.AuthTime.IsZero() || p.AuthTime.After(now) {
-		return Factor{Method: p.Method, Time: now}
+		return Factor{Method: p.Method, Time: now, Via: p.Via}
 	}
-	return Factor{Method: p.Method, Time: p.AuthTime}
+	return Factor{Method: p.Method, Time: p.AuthTime, Via: p.Via}
 }
 
 // Get returns the session for token. It returns ErrInvalidSession if the

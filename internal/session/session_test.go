@@ -191,7 +191,7 @@ func TestStepUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Factor{{authn.MethodPassword, t0}, {authn.MethodTOTP, t1}}
+	want := []Factor{{Method: authn.MethodPassword, Time: t0}, {Method: authn.MethodTOTP, Time: t1}}
 	if f := got.Factors(); len(f) != 2 || f[0].Method != want[0].Method || !f[0].Time.Equal(t0) ||
 		f[1].Method != want[1].Method || !f[1].Time.Equal(t1) {
 		t.Fatalf("Factors = %+v, want %+v", f, want)

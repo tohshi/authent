@@ -78,6 +78,11 @@ func (m *MemoryStore) DeleteOrganization(ctx context.Context, tenant, id string)
 			delete(m.invitations, ik)
 		}
 	}
+	for dk := range m.domainClaims {
+		if dk.tenant == tenant && dk.org == id {
+			delete(m.domainClaims, dk)
+		}
+	}
 	if tuples := m.tuples[tenant]; tuples != nil {
 		tuples.DeleteReference(rebac.Obj(core.OrganizationType, id))
 	}

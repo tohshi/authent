@@ -40,6 +40,7 @@ type MemoryStore struct {
 	oauthWrites  uint64
 	orgs         map[tenantKey]core.Organization
 	invitations  map[tenantKey]core.Invitation // by ID
+	domainClaims map[domainKey]core.Domain
 }
 
 type tenantKey struct{ tenant, key string }
@@ -47,23 +48,24 @@ type tenantKey struct{ tenant, key string }
 // NewMemoryStore returns an empty MemoryStore.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		identities:  map[tenantKey]core.Identity{},
-		emails:      map[tenantKey]string{},
-		passwords:   map[tenantKey]string{},
-		totp:        map[tenantKey]core.TOTP{},
-		recovery:    map[tenantKey]map[totp.RecoveryCodeHash]struct{}{},
-		sessions:    map[string]*session.MemoryStore{},
-		pending:     map[tenantKey]store.Pending{},
-		attempts:    map[tenantKey]core.AttemptWindow{},
-		flowTokens:  map[tenantKey]flowToken{},
-		passkeys:    map[tenantKey]webauthn.Credential{},
-		tenants:     map[string]core.Tenant{},
-		domains:     map[string]string{},
-		links:       map[linkKey]linkRecord{},
-		tuples:      map[string]*rebac.MemoryStore{},
-		oauth:       map[oauthRowKey]core.OAuthRecord{},
-		orgs:        map[tenantKey]core.Organization{},
-		invitations: map[tenantKey]core.Invitation{},
+		identities:   map[tenantKey]core.Identity{},
+		emails:       map[tenantKey]string{},
+		passwords:    map[tenantKey]string{},
+		totp:         map[tenantKey]core.TOTP{},
+		recovery:     map[tenantKey]map[totp.RecoveryCodeHash]struct{}{},
+		sessions:     map[string]*session.MemoryStore{},
+		pending:      map[tenantKey]store.Pending{},
+		attempts:     map[tenantKey]core.AttemptWindow{},
+		flowTokens:   map[tenantKey]flowToken{},
+		passkeys:     map[tenantKey]webauthn.Credential{},
+		tenants:      map[string]core.Tenant{},
+		domains:      map[string]string{},
+		links:        map[linkKey]linkRecord{},
+		tuples:       map[string]*rebac.MemoryStore{},
+		oauth:        map[oauthRowKey]core.OAuthRecord{},
+		orgs:         map[tenantKey]core.Organization{},
+		invitations:  map[tenantKey]core.Invitation{},
+		domainClaims: map[domainKey]core.Domain{},
 	}
 }
 

@@ -146,7 +146,7 @@ func (s *Store) DeleteOrganization(ctx context.Context, tenant, id string) error
 		if err := r.deleteReference(ctx, tx, core.OrganizationType, id); err != nil {
 			return err
 		}
-		for _, table := range []string{"invitations", "organizations"} {
+		for _, table := range []string{"invitations", "organization_domains", "organizations"} {
 			q := s.rebind("DELETE FROM " + s.table(table) + " WHERE tenant_id = ? AND org_id = ?")
 			if _, err := tx.ExecContext(ctx, q, tenant, id); err != nil {
 				return fmt.Errorf("sqlstore: deleting organization's %s: %w", table, err)

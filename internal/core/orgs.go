@@ -33,6 +33,19 @@ type Invitation struct {
 	ExpiresAt    time.Time
 }
 
+// Domain is an email domain that an organization claims. It is verified
+// once VerifiedAt is set; a domain is verified for at most one
+// organization of a tenant.
+type Domain struct {
+	Organization string
+	Domain       string
+	// Token is the value the organization publishes in DNS to prove that
+	// it controls the domain.
+	Token      string
+	CreatedAt  time.Time
+	VerifiedAt time.Time
+}
+
 // OrganizationStore keeps the organizations of tenants and their
 // invitations. Membership is kept as relationship tuples; the writes
 // here change them atomically with the organization records.
@@ -50,7 +63,8 @@ type OrganizationStore interface {
 	// organization with the ID of o. It returns ErrNotFound if there is
 	// none.
 	UpdateOrganization(ctx context.Context, tenant string, o Organization) error
-	// DeleteOrganization deletes an organization, its invitations, and
+	// DeleteOrganization deletes an organization, its invitations and
+	// domains, and
 	// the live tuples that refer to it as an object or subject,
 	// atomically. It returns ErrNotFound if there is no such
 	// organization.
@@ -104,6 +118,25 @@ type OrganizationStore interface {
 	// and revision of JoinOrganization, or ErrNotFound, changing nothing,
 	// if any of these do not hold.
 	AcceptInvitation(ctx context.Context, tenant string, inv Invitation, user string, now time.Time, roles []string) (string, rebac.Revision, error)
+
+	// AddDomain stores a claim of d.Organization to d.Domain. It returns
+	// ErrNotFound if the organization does not exist, and ErrExists if it
+	// claims the domain already.
+	AddDomain(ctx context.Context, tenant string, d Domain) error
+	// Domains returns the domains that organization org claims, in byte
+	// order.
+	Domains(ctx context.Context, tenant, org string) ([]Domain, error)
+	// VerifyDomain marks the claim of org to domain verified at at,
+	// unless it is verified already. It returns ErrNotFound if org does
+	// not claim the domain, and ErrExists if another organization of the
+	// tenant has verified it.
+	VerifyDomain(ctx context.Context, tenant, org, domain string, at time.Time) error
+	// RemoveDomain deletes the claim of org to domain, or returns
+	// ErrNotFound.
+	RemoveDomain(ctx context.Context, tenant, org, domain string) error
+	// OrganizationByDomain returns the organization that has verified
+	// domain, or ErrNotFound.
+	OrganizationByDomain(ctx context.Context, tenant, domain string) (Organization, error)
 }
 
 // BestRole returns the first of roles that a tuple without a caveat

@@ -306,8 +306,8 @@ func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject strin
 			return nil, err
 		} else if trusted {
 			now := t.a.now()
-			token, s, err := t.sessions.CreateFactors(ctx,
-				authn.Principal{Subject: subject, Method: state.Method, AuthTime: now},
+			token, s, err := t.startSession(ctx,
+				authn.Principal{Subject: subject, Method: state.Method, AuthTime: now, Via: state.Via},
 				authn.Principal{Subject: subject, Method: authn.MethodRememberedDevice, AuthTime: now})
 			if err != nil {
 				return nil, err

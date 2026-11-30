@@ -114,6 +114,10 @@ const (
 	OpResendInvitation   Op = "resend_invitation"
 	OpRevokeInvitation   Op = "revoke_invitation"
 	OpAcceptInvitation   Op = "accept_invitation"
+	OpAddDomain          Op = "add_domain"
+	OpVerifyDomain       Op = "verify_domain"
+	OpRemoveDomain       Op = "remove_domain"
+	OpCompleteSSO        Op = "complete_sso"
 	// OpNotify is a security notification mail. Its Event is an error
 	// when the Mailer fails; the operation that sent it still succeeds.
 	OpNotify Op = "notify"

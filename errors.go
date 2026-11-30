@@ -165,6 +165,29 @@ const (
 	// CodeInvitationMismatch is an invitation accepted from the session
 	// of a user whose email is not the invited address.
 	CodeInvitationMismatch Code = "invitation_mismatch"
+	// CodeInvalidOrganizationSettings is an OrganizationSettings that is
+	// not valid.
+	CodeInvalidOrganizationSettings Code = "invalid_organization_settings"
+	// CodeInvalidDomain is a name that is not an email domain.
+	CodeInvalidDomain Code = "invalid_domain"
+	// CodeDomainExists is a domain that the organization claims already.
+	CodeDomainExists Code = "domain_exists"
+	// CodeDomainNotFound is a domain that the organization does not
+	// claim.
+	CodeDomainNotFound Code = "domain_not_found"
+	// CodeDomainVerificationFailed is a domain whose TXT record does not
+	// have the expected value.
+	CodeDomainVerificationFailed Code = "domain_verification_failed"
+	// CodeSSONotConfigured is a single sign-on for an organization that
+	// does not exist or has no provider, or for an address whose domain
+	// no organization has verified.
+	CodeSSONotConfigured Code = "sso_not_configured"
+	// CodeSSORequired is a permission check that an organization denies
+	// because the session did not sign in through its provider.
+	CodeSSORequired Code = "sso_required"
+	// CodeMFARequired is a permission check that an organization denies
+	// because the session did not pass two factors.
+	CodeMFARequired Code = "mfa_required"
 )
 
 // Codes that appear only in Events. Errors carry CodeInvalidCredentials

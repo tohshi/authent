@@ -119,7 +119,11 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | Organizations | `Tenant.Organizations` creates, lists, renames and deletes organizations within a tenant. `Config.Organizations` names the roles, which are relations of the `organization` type of the ReBAC schema. |
 | Membership | Roles are stored as relationships, so `Tenant.Check` and `RequirePermission` authorize members unchanged. `SetMember` gives one role and removes the others in one write; `RemoveMember` ends a user's organization access without deleting the user. |
 | Invitations | `Invite` mails a single-use token; `ResendInvitation` replaces it and `RevokeInvitation` ends it. Invitations expire after 7 days by default. `Tenant.AcceptInvitation`, served at `POST /invitations/accept`, adds the member and verifies their address in one transaction. |
-| Cleanup | Deleting an organization removes its invitations and every tuple that refers to it; deleting a user removes their memberships. |
+| Domains | `AddDomain` and `VerifyDomain` prove control of an email domain with a DNS TXT record. A domain is verified for at most one organization of a tenant. |
+| Enterprise sign-in | An organization's own OpenID Provider signs its users in with `Tenant.StartSSO`, routed by the domain of an address, and `CompleteSSO`, served at `/sso/start` and `/sso/callback`. It vouches only for addresses in the organization's verified domains. |
+| Just-in-time provisioning | With `JoinRole`, users who sign in through the organization's provider, or with a verified address in a verified domain, join the organization. |
+| Organization policy | `RequireProvider` and `RequireMFA` make `Tenant.Check` ignore a member's relationship to the organization unless the session signed in through its provider or passed two factors, and report `sso_required` or `mfa_required`. |
+| Cleanup | Deleting an organization removes its invitations, domains and every tuple that refers to it; deleting a user removes their memberships. |
 
 ## Identity provider and MCP
 
