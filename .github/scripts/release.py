@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish the core Go module before publishing its adapters."""
+"""Prepare, check and publish the root module and its adapters together."""
 
 import json
 import os
@@ -12,6 +12,8 @@ import tempfile
 
 ROOT_MODULE = "github.com/tohshi/authent"
 ADAPTERS = {"redis": "Redis", "pgx": "pgx"}
+# Nested modules that require the root module. Only the adapters are tagged.
+DEPENDENTS = (*ADAPTERS, "integration")
 VERSION_RE = re.compile(r"v0\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 HEADING_RE = re.compile(r"^## (v[0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)")
 
@@ -20,11 +22,24 @@ class ReleaseError(Exception):
     pass
 
 
-def run(*args, check=True):
-    result = subprocess.run(args, text=True, capture_output=True)
+def run(*args, check=True, cwd=None):
+    result = subprocess.run(args, text=True, capture_output=True, cwd=cwd)
     if check and result.returncode:
         raise ReleaseError(f"{' '.join(args)} failed: {result.stderr.strip()}")
     return result
+
+
+def tags_for(version):
+    return (version, *(f"{adapter}/{version}" for adapter in ADAPTERS))
+
+
+def marker(adapter, version):
+    return f"{ADAPTERS[adapter]} module tag: `{adapter}/{version}`"
+
+
+def validate_version(version):
+    if not VERSION_RE.fullmatch(version):
+        raise ReleaseError("version must be a v0.x.y tag without a prerelease suffix")
 
 
 def source_commit():
@@ -57,82 +72,40 @@ def notes_for(version):
     return "\n".join(section).strip() + "\n"
 
 
-def check_adapter_requirement(adapter, version):
-    path = f"{adapter}/go.mod"
+def check_requirement(module, version):
+    path = f"{module}/go.mod"
     try:
         mod = json.loads(run("go", "mod", "edit", "-json", path).stdout)
     except (ValueError, KeyError) as exc:
         raise ReleaseError(f"{path} is invalid: {exc}") from exc
-    required = [entry["Version"] for entry in mod.get("Require", []) if entry["Path"] == ROOT_MODULE]
+    required = [entry["Version"] for entry in mod.get("Require") or [] if entry["Path"] == ROOT_MODULE]
     if required != [version]:
-        raise ReleaseError(f"{path} must require {ROOT_MODULE} {version}")
+        raise ReleaseError(f"{path} must require {ROOT_MODULE} {version}; run release.py prepare {version}")
 
 
 def remote_tags(version):
-    names = (version, *(f"{adapter}/{version}" for adapter in ADAPTERS))
     output = run("git", "ls-remote", "--tags", "origin").stdout
     refs = {}
     for line in output.splitlines():
         sha, ref = line.split("\t", 1)
         refs[ref] = sha
     tags = {}
-    for name in names:
+    for name in tags_for(version):
         ref = f"refs/tags/{name}"
         tags[name] = refs.get(f"{ref}^{{}}", refs.get(ref))
     return tags
 
 
-def validate_version(version):
-    if not VERSION_RE.fullmatch(version):
-        raise ReleaseError("version must be a v0.x.y tag without a prerelease suffix")
-
-
-def check_core(version):
-    validate_version(version)
-    commit = source_commit()
-    notes = notes_for(version)
-    root_tag = remote_tags(version)[version]
-    if root_tag is not None and root_tag != commit:
-        raise ReleaseError(f"{version} already points to another commit")
-    return commit, notes, root_tag is None
-
-
-def check_adapter(adapter, version):
-    validate_version(version)
-    commit = source_commit()
-    notes_for(version)
-    check_adapter_requirement(adapter, version)
-    tags = remote_tags(version)
-    root_commit = tags[version]
-    if root_commit is None:
-        raise ReleaseError(f"publish the core tag {version} before the {ADAPTERS[adapter]} module")
-    if run("git", "merge-base", "--is-ancestor", root_commit, commit, check=False).returncode:
-        raise ReleaseError(f"core tag {version} is not an ancestor of this commit")
-    tag = f"{adapter}/{version}"
-    if tags[tag] is not None and tags[tag] != commit:
-        raise ReleaseError(f"{tag} already points to another commit")
-    return commit, tags[tag] is None
-
-
 def existing_release(version):
     existing = run("gh", "release", "view", version, "--json", "tagName,isDraft,body", check=False)
-    if existing.returncode == 0:
-        release = json.loads(existing.stdout)
-        if release.get("tagName") != version:
-            raise ReleaseError(f"GitHub Release for {version} has an unexpected tag")
-        if release.get("isDraft") is not False:
-            raise ReleaseError(f"GitHub Release for {version} is a draft or has unknown status; publish or delete it manually")
-        return release
-    return None
-
-
-def publish_tag(tag, commit):
-    run(
-        "git", "-c", "user.name=github-actions[bot]",
-        "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-        "tag", "-a", tag, "-m", f"Release {tag}", commit,
-    )
-    run("git", "push", "--atomic", "origin", f"refs/tags/{tag}")
+    if existing.returncode:
+        return None
+    release = json.loads(existing.stdout)
+    if release.get("tagName") != version:
+        raise ReleaseError(f"GitHub Release for {version} has an unexpected tag")
+    if release.get("isDraft") is not False:
+        raise ReleaseError(f"GitHub Release for {version} is a draft or has unknown status; publish or delete it manually")
+    return release
 
 
 def write_release_notes(version, notes, create):
@@ -145,41 +118,63 @@ def write_release_notes(version, notes, create):
             run("gh", "release", "edit", version, "--notes-file", str(notes_file))
 
 
-def publish_core(version):
-    commit, notes, missing = check_core(version)
-    release = existing_release(version)
-    if missing:
-        publish_tag(version, commit)
-    if release is None:
-        write_release_notes(version, notes, create=True)
+def prepare(version):
+    """Point the nested modules at version before it is published.
+
+    Their relative replace directives keep builds and go mod tidy working
+    until the tags exist.
+    """
+    validate_version(version)
+    for module in DEPENDENTS:
+        run("go", "mod", "edit", f"-require={ROOT_MODULE}@{version}", cwd=module)
+        run("go", "mod", "tidy", cwd=module)
+    notes_for(version)
 
 
-def publish_adapter(adapter, version):
-    commit, missing = check_adapter(adapter, version)
+def check(version):
+    validate_version(version)
+    commit = source_commit()
+    notes = notes_for(version)
+    for module in DEPENDENTS:
+        check_requirement(module, version)
+    tags = remote_tags(version)
+    for name, sha in tags.items():
+        if sha is not None and sha != commit:
+            raise ReleaseError(f"{name} already points to another commit")
+    missing = [name for name, sha in tags.items() if sha is None]
+    return commit, notes, missing
+
+
+def publish(version):
+    commit, notes, missing = check(version)
     release = existing_release(version)
-    if release is None:
-        raise ReleaseError(f"publish the core GitHub Release {version} before the {ADAPTERS[adapter]} module")
     if missing:
-        publish_tag(f"{adapter}/{version}", commit)
-    marker = f"{ADAPTERS[adapter]} module tag: `{adapter}/{version}`"
-    body = release.get("body") or ""
-    if marker not in body:
-        write_release_notes(version, body.rstrip() + f"\n\n{marker}\n", create=False)
+        for name in missing:
+            run(
+                "git", "-c", "user.name=github-actions[bot]",
+                "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                "tag", "-f", "-a", name, "-m", f"Release {name}", commit,
+            )
+        # One atomic push, so the root module is never published without
+        # the adapters that were released with it.
+        run("git", "push", "--atomic", "origin", *(f"refs/tags/{name}" for name in missing))
+    body = notes if release is None else release.get("body") or ""
+    absent = [marker(adapter, version) for adapter in ADAPTERS if marker(adapter, version) not in body]
+    if release is None or absent:
+        write_release_notes(version, body.rstrip() + "\n\n" + "\n".join(absent) + "\n", create=release is None)
 
 
 def main():
-    usage = "usage: release.py check-core|publish-core|check-redis|publish-redis|check-pgx|publish-pgx VERSION"
+    usage = "usage: release.py prepare|check|publish VERSION"
     if len(sys.argv) != 3:
         raise ReleaseError(usage)
     command, version = sys.argv[1:]
-    action, _, module = command.partition("-")
-    if action not in ("check", "publish") or module not in ("core", *ADAPTERS):
+    actions = {"prepare": prepare, "check": check, "publish": publish}
+    if command not in actions:
         raise ReleaseError(usage)
-    if module == "core":
-        (check_core if action == "check" else publish_core)(version)
-    else:
-        (check_adapter if action == "check" else publish_adapter)(module, version)
+    actions[command](version)
     print(f"{command} {version}: complete")
+
 
 if __name__ == "__main__":
     try:

@@ -3,13 +3,8 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
-      phase:
-        description: Publish core first, then each adapter after its preparation PR
-        required: true
-        type: choice
-        options: [core, redis, pgx]
       version:
-        description: Version to publish (for example v0.1.0)
+        description: Version to publish for the root module and adapters (for example v0.1.0)
         required: true
         type: string
 
@@ -34,14 +29,8 @@ jobs:
           go-version-file: go.mod
       - name: Validate version and release files
         env:
-          RELEASE_PHASE: ${{ inputs.phase }}
           RELEASE_VERSION: ${{ inputs.version }}
-        run: python3 .github/scripts/release.py "check-$RELEASE_PHASE" "$RELEASE_VERSION"
-      - name: Build adapter with the published root module
-        if: inputs.phase != 'core'
-        env:
-          RELEASE_PHASE: ${{ inputs.phase }}
-        run: bash .github/scripts/check-adapter-consumer.sh "$RELEASE_PHASE"
+        run: python3 .github/scripts/release.py check "$RELEASE_VERSION"
 
   ci:
     name: CI
@@ -67,6 +56,21 @@ jobs:
       - name: Tag modules and create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_PHASE: ${{ inputs.phase }}
           RELEASE_VERSION: ${{ inputs.version }}
-        run: python3 .github/scripts/release.py "publish-$RELEASE_PHASE" "$RELEASE_VERSION"
+        run: python3 .github/scripts/release.py publish "$RELEASE_VERSION"
+
+  verify:
+    name: Verify published modules
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build adapters with the published root module
+        run: |
+          bash .github/scripts/check-adapter-consumer.sh redis
+          bash .github/scripts/check-adapter-consumer.sh pgx
