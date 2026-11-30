@@ -44,6 +44,8 @@ var rateClasses = map[string]rateClass{
 	"POST /email/change/confirm":        {"recovery-proof", 40, 10},
 	"GET /social/{provider}/start":      {"social-start", 40, 10},
 	"POST /social/{provider}/start":     {"social-start", 40, 10},
+	// User codes are short, so guesses are limited per address.
+	"POST /device/verify": {"device-code", 20, 10},
 }
 
 func (l defaultLimiter) Allow(ctx context.Context, a Attempt) (bool, error) {

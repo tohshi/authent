@@ -265,6 +265,7 @@ func New(a *authent.Auth, o Options) *Handler {
 // the client or a bearer token, so they need no cross-origin protection.
 var corsPaths = map[string]bool{
 	"/token":                            true,
+	"/device_authorization":             true,
 	"/revoke":                           true,
 	"/introspect":                       true,
 	"/userinfo":                         true,
