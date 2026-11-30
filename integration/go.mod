@@ -7,7 +7,7 @@ replace github.com/tohshi/authent => ../
 require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/tohshi/authent v0.0.2
+	github.com/tohshi/authent v0.0.3
 	golang.org/x/crypto v0.59.0
 	modernc.org/sqlite v1.63.0
 )
