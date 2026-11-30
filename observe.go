@@ -35,7 +35,8 @@ type Event struct {
 	// Code of the returned error in a few cases, such as CodeUnknownUser.
 	// It is empty on success and for most failures.
 	Code Code
-	// Subject is the user the flow was for. It is set only on success.
+	// Subject is the user the flow was for. It is set only on success
+	// and when the flow is pending.
 	Subject string
 	// Duration is how long the flow took.
 	Duration time.Duration
@@ -66,6 +67,18 @@ const (
 	OpOAuthRevoke        Op = "oauth_revoke"
 	OpUserInfo           Op = "userinfo"
 	OpEndSession         Op = "end_session"
+	OpContinue           Op = "continue"
+	// OpRequestPasswordReset and OpRequestEmailVerification succeed for
+	// unknown addresses too. Their Event is an error when the mail
+	// could not be sent, although the caller sees success.
+	OpRequestPasswordReset     Op = "request_password_reset"
+	OpResetPassword            Op = "reset_password"
+	OpRequestEmailVerification Op = "request_email_verification"
+	OpVerifyEmail              Op = "verify_email"
+	OpBeginTOTP                Op = "begin_totp"
+	OpConfirmTOTP              Op = "confirm_totp"
+	OpBeginPasskeyRegistration Op = "begin_passkey_registration"
+	OpRegisterPasskey          Op = "register_passkey"
 )
 
 // Outcome is how a flow ended.
@@ -73,6 +86,9 @@ type Outcome string
 
 const (
 	OutcomeSuccess Outcome = "success"
+	// OutcomePending means the first step succeeded and the flow needs a
+	// second factor, which Continue checks in an Event of its own.
+	OutcomePending Outcome = "pending"
 	// OutcomeRejected means the request was refused; the error is an
 	// *Error.
 	OutcomeRejected Outcome = "rejected"
@@ -120,6 +136,8 @@ type observation struct {
 	start time.Time
 	// code, if set, replaces the error's Code in the Event.
 	code Code
+	// pending reports success as OutcomePending.
+	pending bool
 }
 
 func (t *Tenant) observe(op Op) *observation {
@@ -139,6 +157,8 @@ func (o *observation) done(ctx context.Context, subject string, err error) error
 	e := Event{Tenant: o.t.id, Op: o.op, Duration: time.Since(o.start)}
 	var ae *Error
 	switch {
+	case err == nil && o.pending:
+		e.Outcome, e.Subject = OutcomePending, subject
 	case err == nil:
 		e.Outcome, e.Subject = OutcomeSuccess, subject
 	case errors.As(err, &ae):
@@ -154,4 +174,10 @@ func (o *observation) done(ctx context.Context, subject string, err error) error
 		obs.Observe(ctx, e)
 	}()
 	return err
+}
+
+// result emits the Event of a flow that returned res and returns err.
+func (o *observation) result(ctx context.Context, res *Result, subject string, err error) error {
+	o.pending = err == nil && res != nil && res.Next == StepSecondFactor
+	return o.done(ctx, subject, err)
 }

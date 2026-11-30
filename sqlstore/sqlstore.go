@@ -97,7 +97,8 @@ type Users struct {
 	IDType IDType
 	// DatabaseID means the database assigns IDs, by a column default or
 	// auto-increment. Otherwise NewID assigns them, or authent generates a
-	// UUIDv7. A BigInt ID needs DatabaseID or NewID.
+	// UUIDv7. A BigInt ID needs DatabaseID or NewID. With MySQL,
+	// DatabaseID needs a BigInt AUTO_INCREMENT column.
 	DatabaseID bool
 	// NewID, if set, returns the ID of a new user.
 	//
@@ -186,6 +187,11 @@ func NewDriver(db Driver, c Config) (*Store, error) {
 	u, err := mapUsers(c.Users, c.Prefix)
 	if err != nil {
 		return nil, err
+	}
+	if c.Dialect == MySQL && u.databaseID && u.idType != BigInt {
+		// MySQL has no RETURNING, and LastInsertId reports only an
+		// auto-increment column.
+		return nil, errors.New("sqlstore: with MySQL, Users.DatabaseID needs a BigInt auto-increment ID")
 	}
 	s := &Store{db: db, dialect: c.Dialect, users: u, prefix: c.Prefix, now: time.Now}
 	switch {

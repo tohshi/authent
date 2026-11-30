@@ -175,6 +175,12 @@ application with `CrossOrigin.AddTrustedOrigin`. The JSON codec's content
 type requirement is a second barrier: browsers cannot send
 `application/json` to another origin without a CORS preflight.
 
+The OAuth endpoints that browser-based clients call from their own
+origin skip this check, since they authenticate the client or a bearer
+token and never read the session cookie: `/token`, `/revoke`,
+`/introspect`, `/userinfo`, `/jwks` and the discovery documents. They send
+`Access-Control-Allow-Origin: *` and answer CORS preflight requests.
+
 ## Other frameworks
 
 Applications on another framework, or on gRPC, call the methods of

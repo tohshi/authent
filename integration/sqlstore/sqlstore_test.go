@@ -270,6 +270,33 @@ func TestCheck(t *testing.T) {
 			u.Email = "nope"
 			wantProblem(t, e.store(t, sqlstore.Config{Users: u}).Check(ctx), "users table")
 		})
+		t.Run("UnusableUniqueIndexes", func(t *testing.T) {
+			// Each table has a unique index that covers the tenant and the
+			// email but cannot keep them unique, or that ON CONFLICT
+			// cannot use.
+			text := map[sqlstore.Dialect]string{sqlstore.Postgres: "TEXT", sqlstore.MySQL: "VARCHAR(255)", sqlstore.SQLite: "TEXT"}[b.dialect]
+			ts := map[sqlstore.Dialect]string{sqlstore.Postgres: "TIMESTAMPTZ", sqlstore.MySQL: "DATETIME(6)", sqlstore.SQLite: "TIMESTAMP"}[b.dialect]
+			cases := map[string]string{"extra column": "UNIQUE (org, mail, plan)"}
+			switch b.dialect {
+			case sqlstore.Postgres:
+				cases["deferrable"] = "UNIQUE (org, mail) DEFERRABLE"
+				cases["include"] = "UNIQUE (org) INCLUDE (mail)"
+			case sqlstore.MySQL:
+				cases["prefix"] = "UNIQUE (org, mail, plan(10))"
+				cases["email prefix"] = "UNIQUE (org, mail(10))"
+			}
+			for name, index := range cases {
+				t.Run(name, func(t *testing.T) {
+					e := newEnv(t, b)
+					e.exec(t, "CREATE TABLE @idx_users (org "+text+" NOT NULL, uid "+text+" PRIMARY KEY, mail "+text+" NOT NULL, plan "+text+" NOT NULL, "+
+						"verified_at "+ts+" NULL, "+index+")")
+					u := sqlstore.Users{Table: e.prefix + "idx_users", TenantID: "org", ID: "uid", IDType: sqlstore.Text, Email: "mail",
+						EmailVerified: sqlstore.Flag{Column: "verified_at", Time: true},
+						NewID:         func() (string, error) { return rand.Text(), nil }}
+					wantProblem(t, e.store(t, sqlstore.Config{Users: u}).Check(ctx), "no unique index")
+				})
+			}
+		})
 		t.Run("Emails", func(t *testing.T) {
 			e := newEnv(t, b)
 			s := e.store(t, sqlstore.Config{})

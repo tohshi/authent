@@ -127,6 +127,11 @@ verifying that the account controls it, for every domain. `Google` and
 identity provider only if it verifies addresses: a provider that asserts
 an address it does not control can take over the account of its owner.
 
+When a trusted provider vouches for the verified address of a user who has
+a second factor, the account is linked only after the second factor
+passes in `Continue`. A sign-in that stops at the second factor links
+nothing.
+
 A user whose address is not verified is never linked automatically, even
 by a trusted provider. Whoever signed up with the address first, perhaps
 not its owner, could otherwise keep a password to the account its owner

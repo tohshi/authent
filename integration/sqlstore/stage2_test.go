@@ -187,12 +187,20 @@ func TestFlowTokens(t *testing.T) {
 				if _, err := s.FlowToken(ctx, "tenant", "verify-1", "verify", now.Add(2*time.Minute)); !errors.Is(err, core.ErrNotFound) {
 					t.Fatalf("expired FlowToken = %v", err)
 				}
-				// A second link of an address that is already verified
+				if err := s.VerifyWithToken(ctx, "tenant", "verify-1", now); err != nil {
+					t.Fatalf("VerifyWithToken(verify-1): %v", err)
+				}
+				// The first verification ends the other tokens.
+				if err := s.VerifyWithToken(ctx, "tenant", "verify-2", now); !errors.Is(err, core.ErrNotFound) {
+					t.Fatalf("VerifyWithToken(verify-2) = %v, want ErrNotFound", err)
+				}
+				// A later link of an address that is already verified
 				// changes no row, which MySQL reports as 0 affected.
-				for _, h := range []string{"verify-1", "verify-2"} {
-					if err := s.VerifyWithToken(ctx, "tenant", h, now); err != nil {
-						t.Fatalf("VerifyWithToken(%s): %v", h, err)
-					}
+				if err := s.IssueToken(ctx, "tenant", id.ID, "verify", "verify-3", now.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.VerifyWithToken(ctx, "tenant", "verify-3", now); err != nil {
+					t.Fatalf("VerifyWithToken(verify-3): %v", err)
 				}
 				got, err := s.Identity(ctx, "tenant", id.ID)
 				if err != nil || !got.EmailVerified {

@@ -49,6 +49,7 @@ func Run(t *testing.T, c Config) {
 		{"Links", testLinks},
 		{"LinkWithInsertHook", testLinkWithInsertHook},
 		{"ResetRemovesLinks", testResetRemovesLinks},
+		{"SignUpToken", testSignUpToken},
 		{"ConcurrentLink", testConcurrentLink},
 		{"Relationships", testRelationships},
 		{"ConcurrentUserDeletionAndGrant", testConcurrentUserDeletionAndGrant},

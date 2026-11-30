@@ -14,10 +14,10 @@ a, err := authent.New(authent.Config{
 | Field | |
 |---|---|
 | `Tenant` | The tenant ID |
-| `Op` | `sign_up`, `sign_in`, `session`, `sign_out`, `step_up`, `import_password_hash`, `complete_social`, `check_permission`, `create_password_user`, `delete_user`, `set_user_disabled`, `list_user_sessions`, `revoke_user_session`, `revoke_user_sessions`, `authorize`, `oauth_consent`, `oauth_token`, `oauth_introspect`, `oauth_revoke`, `userinfo`, `end_session` |
-| `Outcome` | `success`, `rejected` (an `*authent.Error`), or `error` (no decision, such as a store failure) |
+| `Op` | `sign_up`, `sign_in`, `session`, `sign_out`, `step_up`, `import_password_hash`, `complete_social`, `check_permission`, `create_password_user`, `delete_user`, `set_user_disabled`, `list_user_sessions`, `revoke_user_session`, `revoke_user_sessions`, `authorize`, `oauth_consent`, `oauth_token`, `oauth_introspect`, `oauth_revoke`, `userinfo`, `end_session`, `continue`, `request_password_reset`, `reset_password`, `request_email_verification`, `verify_email`, `begin_totp`, `confirm_totp`, `begin_passkey_registration`, `register_passkey` |
+| `Outcome` | `success`, `pending` (the first factor passed and a second factor is needed; `continue` reports it), `rejected` (an `*authent.Error`), or `error` (no decision, such as a store failure, or mail that could not be sent) |
 | `Code` | Why a flow was rejected |
-| `Subject` | The user, on success only |
+| `Subject` | The user, on success and when pending |
 | `Duration` | How long the flow took |
 
 Events never carry passwords, tokens, their hashes or email addresses.

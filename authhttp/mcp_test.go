@@ -175,4 +175,29 @@ func TestMCPAuthorization(t *testing.T) {
 	if _, err := v.Verify(ctx, resource.Request{Authorization: "Bearer " + out.AccessToken}, "files:read"); err != nil {
 		t.Fatal(err)
 	}
+
+	// A browser client reaches the other OAuth endpoints from its origin.
+	crossSite := map[string]string{"Origin": "https://client.example.test", "Sec-Fetch-Site": "cross-site"}
+	for _, path := range []string{"/jwks", "/.well-known/openid-configuration", "/revoke", "/introspect", "/userinfo"} {
+		pre := call("OPTIONS", issuer+path, "", crossSite)
+		want(pre, 204)
+		if pre.Header().Get("Access-Control-Allow-Origin") != "*" || !strings.Contains(pre.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
+			t.Errorf("preflight of %s: %v", path, pre.Header())
+		}
+	}
+	for _, path := range []string{"/jwks", "/.well-known/openid-configuration"} {
+		if w := call("GET", issuer+path, "", crossSite); w.Code != 200 || w.Header().Get("Access-Control-Allow-Origin") != "*" {
+			t.Errorf("GET %s = %d, %v", path, w.Code, w.Header())
+		}
+	}
+	formHeaders := map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://client.example.test", "Sec-Fetch-Site": "cross-site"}
+	// A public client cannot introspect, but is not stopped by the origin check.
+	want(call("POST", issuer+"/introspect", url.Values{"client_id": {id}, "token": {out.AccessToken}}.Encode(), formHeaders), 401)
+	w = call("POST", issuer+"/revoke", url.Values{"client_id": {id}, "token": {out.RefreshToken}}.Encode(), formHeaders)
+	want(w, 200)
+	if w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Error("revocation endpoint lacks CORS")
+	}
+	// Session endpoints keep the cross-origin protection.
+	want(call("POST", issuer+"/sign-out", "", crossSite), 403)
 }

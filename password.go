@@ -43,30 +43,88 @@ func (Password) credential() {}
 // It requires Config.Mailer and a password that satisfies the PasswordPolicy.
 // New and existing addresses both return StepVerifyEmail without a session.
 // To provision accounts from trusted application code, use Users.CreatePassword.
+//
+// The password is kept in the verification token that SignUp mails, and
+// VerifyEmail sets it, so that nobody can choose the password of an
+// address they do not receive mail for. Until then, the account has no
+// password. For an address with an unverified account, SignUp mails a new
+// token that sets the new password. For a verified account, it mails a
+// MailAccountExists notice with a password reset token. Like
+// RequestPasswordReset, it succeeds when the Mailer fails.
 func (t *Tenant) SignUp(ctx context.Context, in SignUp) (*Result, error) {
 	o := t.observe(OpSignUp)
 	res, subject, err := t.signUp(ctx, in)
-	return res, o.done(ctx, subject, err)
+	if err != nil {
+		if hideMailError(ctx, o, subject, err) == nil {
+			return &Result{Next: StepVerifyEmail}, nil
+		}
+		return nil, err
+	}
+	return res, o.done(ctx, subject, nil)
 }
 
 func (t *Tenant) signUp(ctx context.Context, in SignUp) (*Result, string, error) {
 	if err := t.usable(); err != nil {
 		return nil, "", err
 	}
-	if t.a.mailer == nil {
+	a := t.a
+	if a.mailer == nil || a.hasher == nil {
 		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	id, err := t.createPasswordUser(ctx, in)
+	email, hash, err := t.hashNewPassword(ctx, in)
+	if err != nil {
+		return nil, "", err
+	}
+	done := &Result{Next: StepVerifyEmail}
+	id, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email}, "", a.coreHooks())
 	switch {
 	case errors.Is(err, core.ErrExists):
-		return &Result{Next: StepVerifyEmail}, "", nil
+		return done, "", t.signUpExisting(ctx, email, hash)
 	case err != nil:
-		return nil, "", err
+		return nil, "", fmt.Errorf("authent: creating user: %w", err)
 	}
-	if err := t.sendFlowToken(ctx, id.ID, id.Email, "verify"); err != nil {
-		return nil, "", err
+	// A reused ID must not inherit sessions of a deleted user.
+	if err := a.ephemeral.DeleteSessions(ctx, t.id, id.ID); err != nil {
+		return nil, "", fmt.Errorf("authent: clearing sessions of new user: %w", err)
 	}
-	return &Result{Next: StepVerifyEmail}, id.ID, nil
+	return done, id.ID, t.sendFlowToken(ctx, id, "verify", MailVerifyEmail, hash)
+}
+
+// signUpExisting mails the owner of an address that has an account, so
+// that a new and an existing address take the same steps.
+func (t *Tenant) signUpExisting(ctx context.Context, email, hash string) error {
+	id, err := t.a.core.IdentityByEmail(ctx, t.id, email)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		// Deleted since; the caller may sign up again.
+		return nil
+	case err != nil:
+		return fmt.Errorf("authent: looking up user: %w", err)
+	case id.Disabled:
+		return nil
+	case id.EmailVerified:
+		return t.sendFlowToken(ctx, id, "reset", MailAccountExists, "")
+	}
+	return t.sendFlowToken(ctx, id, "verify", MailVerifyEmail, hash)
+}
+
+// hashNewPassword normalizes the email of in and hashes its password
+// after checking it against the policy.
+func (t *Tenant) hashNewPassword(ctx context.Context, in SignUp) (email, hash string, err error) {
+	a := t.a
+	email, err = NormalizeEmail(in.Email)
+	if err != nil {
+		return "", "", err
+	}
+	if len(in.Password) > a.maxBytes {
+		// Sign-in rejects longer input, whatever its normal form.
+		return "", "", reject(ErrInvalidInput, CodePasswordTooLong)
+	}
+	hash, err = a.policy.Hash(ctx, a.hasher, in.Password)
+	if err != nil {
+		return "", "", policyError(err)
+	}
+	return email, hash, nil
 }
 
 func (t *Tenant) createPasswordUser(ctx context.Context, in SignUp) (core.Identity, error) {
@@ -74,17 +132,9 @@ func (t *Tenant) createPasswordUser(ctx context.Context, in SignUp) (core.Identi
 	if a.hasher == nil {
 		return core.Identity{}, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	email, err := NormalizeEmail(in.Email)
+	email, hash, err := t.hashNewPassword(ctx, in)
 	if err != nil {
 		return core.Identity{}, err
-	}
-	if len(in.Password) > a.maxBytes {
-		// Sign-in rejects longer input, whatever its normal form.
-		return core.Identity{}, reject(ErrInvalidInput, CodePasswordTooLong)
-	}
-	hash, err := a.policy.Hash(ctx, a.hasher, in.Password)
-	if err != nil {
-		return core.Identity{}, policyError(err)
 	}
 	id, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email}, hash, a.coreHooks())
 	switch {
@@ -188,7 +238,7 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	default:
 		err = reject(ErrInvalidInput, CodeInvalidRequest)
 	}
-	return res, o.done(ctx, subject, err)
+	return res, o.result(ctx, res, subject, err)
 }
 
 // signInPassword returns, besides the result, a more specific Code for

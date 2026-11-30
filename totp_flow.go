@@ -56,12 +56,21 @@ func (t *Tenant) takePending(ctx context.Context, token, kind string) (store.Pen
 type mfaState struct {
 	Method   authn.Method `json:"method"`
 	ReturnTo string       `json:"return_to,omitempty"`
+	// Link is an account that a social login links to the subject
+	// once the second factor succeeds.
+	Link *mfaLink `json:"link,omitempty"`
+}
+
+type mfaLink struct {
+	Issuer  string `json:"iss"`
+	Subject string `json:"sub"`
+	Created int64  `json:"created"`
 }
 
 func (t *Tenant) newMFAPending(ctx context.Context, subject string, state mfaState) (string, error) {
 	// Keep the method-only format for requests without a return URL.
 	data := []byte(state.Method)
-	if state.ReturnTo != "" {
+	if state.ReturnTo != "" || state.Link != nil {
 		var err error
 		data, err = json.Marshal(state)
 		if err != nil {
@@ -84,7 +93,7 @@ func (t *Tenant) takeMFA(ctx context.Context, pending string) (string, mfaState,
 	if err := json.Unmarshal(p.Data, &state); err != nil {
 		return "", mfaState{}, fmt.Errorf("authent: decoding MFA state: %w", err)
 	}
-	if state.Method != authn.MethodSocial {
+	if state.Method != authn.MethodSocial || state.Link != nil && (state.Link.Issuer == "" || state.Link.Subject == "") {
 		return "", mfaState{}, errors.New("authent: invalid MFA state")
 	}
 	if _, err := t.checkReturnTo(state.ReturnTo); err != nil {
@@ -105,6 +114,12 @@ type TOTPEnrollment struct {
 // have authenticated within the last 10 minutes, with a passkey if the
 // user has one; otherwise it fails with CodeReauthenticationRequired.
 func (t *Tenant) BeginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrollment, error) {
+	o := t.observe(OpBeginTOTP)
+	out, err := t.beginTOTP(ctx, sessionToken)
+	return out, o.done(ctx, "", err)
+}
+
+func (t *Tenant) beginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrollment, error) {
 	if t.a.totp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
@@ -143,6 +158,12 @@ func (t *Tenant) BeginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 // ConfirmTOTP activates a key and returns ten recovery codes, which must
 // be shown once and stored by the user.
 func (t *Tenant) ConfirmTOTP(ctx context.Context, pending, code string) ([]string, error) {
+	o := t.observe(OpConfirmTOTP)
+	out, err := t.confirmTOTP(ctx, pending, code)
+	return out, o.done(ctx, "", err)
+}
+
+func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]string, error) {
 	if err := t.usable(); err != nil {
 		return nil, err
 	}
@@ -244,29 +265,37 @@ func (a totpAdapter) ConsumeRecoveryCode(ctx context.Context, subject string, h 
 
 // Continue completes a sign-in or password reset with a second factor.
 func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*Result, error) {
+	o := t.observe(OpContinue)
+	res, subject, err := t.continueMFA(ctx, pending, c)
+	if err != nil {
+		subject = ""
+	}
+	return res, o.done(ctx, subject, err)
+}
+
+func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) (*Result, string, error) {
 	if err := t.usable(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if assertion, ok := c.(PasskeyAssertion); ok && t.rp != nil {
-		res, _, err := t.finishPasskey(ctx, assertion, pending, "")
-		return res, err
+		return t.finishPasskey(ctx, assertion, pending, "")
 	}
 	if t.a.totp == nil {
-		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
+		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	subject, state, err := t.takeMFA(ctx, pending)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	id, err := t.a.core.Identity(ctx, t.id, subject)
 	if errors.Is(err, core.ErrNotFound) {
-		return nil, reject(ErrUnauthenticated, CodeInvalidCredentials)
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if id.Disabled {
-		return nil, reject(ErrUnauthenticated, CodeInvalidCredentials)
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	adapter := totpAdapter{t}
 	var principal authn.Principal
@@ -274,34 +303,47 @@ func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*R
 	case TOTPCode:
 		a, err := totp.NewAuthenticator(adapter, totp.WithClock(t.a.now))
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		principal, err = a.Authenticate(ctx, subject, string(c))
 		if errors.Is(err, totp.ErrInvalidCode) || errors.Is(err, totp.ErrNotEnrolled) {
-			return nil, reject(ErrUnauthenticated, CodeInvalidSecondFactor)
+			return nil, "", reject(ErrUnauthenticated, CodeInvalidSecondFactor)
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	case RecoveryCode:
 		a, err := totp.NewRecoveryAuthenticator(adapter)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		principal, err = a.Authenticate(ctx, subject, string(c))
 		if errors.Is(err, totp.ErrInvalidRecoveryCode) {
-			return nil, reject(ErrUnauthenticated, CodeInvalidSecondFactor)
+			return nil, "", reject(ErrUnauthenticated, CodeInvalidSecondFactor)
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	default:
-		return nil, reject(ErrInvalidInput, CodeInvalidRequest)
+		return nil, "", reject(ErrInvalidInput, CodeInvalidRequest)
+	}
+	if err := t.finishMFA(ctx, subject, state); err != nil {
+		return nil, "", err
 	}
 	now := t.a.now()
 	token, s, err := t.sessions.CreateFactors(ctx, authn.Principal{Subject: subject, Method: state.Method, AuthTime: now}, principal)
 	if err != nil {
-		return nil, fmt.Errorf("authent: creating MFA session: %w", err)
+		return nil, "", fmt.Errorf("authent: creating MFA session: %w", err)
 	}
-	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}, ReturnTo: state.ReturnTo}, nil
+	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}, ReturnTo: state.ReturnTo}, subject, nil
+}
+
+// finishMFA links the account that a social login brought, once its
+// second factor has succeeded.
+func (t *Tenant) finishMFA(ctx context.Context, subject string, state mfaState) error {
+	if state.Link == nil {
+		return nil
+	}
+	l := core.Link{Issuer: state.Link.Issuer, Subject: state.Link.Subject, CreatedAt: time.Unix(0, state.Link.Created)}
+	return t.addSocialLink(ctx, subject, l)
 }

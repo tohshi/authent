@@ -254,7 +254,7 @@ func TestSocialWithMailer(t *testing.T) {
 	}
 	// Linked from a session, the account signs in once the address is
 	// verified.
-	alice, _, err := sf.store.PasswordByEmail(ctx, DefaultTenantID, "alice@example.com")
+	alice, err := sf.store.IdentityByEmail(ctx, DefaultTenantID, "alice@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -761,4 +761,47 @@ func enrollTOTP(t *testing.T, f *fixture, token string) totp.Key {
 		t.Fatal(err)
 	}
 	return key
+}
+
+func TestSocialAutoLinkWaitsForSecondFactor(t *testing.T) {
+	sf := newSocialFixture(t, true, func(c *Config) { c.TOTP = &TOTPPolicy{} })
+	_, s := sf.signIn(t, "idp", account("idp-alice", "alice@example.com", true))
+	issued, err := sf.social(t, sf.t, "idp", account("idp-alice", "alice@example.com", true), SocialStart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := enrollTOTP(t, sf.fixture, issued.Session.Token)
+	sf.clock.advance(time.Minute)
+
+	// Another account that vouches for the address waits for the second
+	// factor before it is linked.
+	for _, sub := range []string{"idp-abandoned", "idp-second"} {
+		res, err := sf.social(t, sf.t, "idp", account(sub, "alice@example.com", true), SocialStart{})
+		if err != nil || res.Next != StepSecondFactor {
+			t.Fatalf("%s: CompleteSocial = %+v, %v", sub, res, err)
+		}
+		if _, err := sf.store.IdentityByLink(ctx, DefaultTenantID, sf.idp.URL, sub); !errors.Is(err, core.ErrNotFound) {
+			t.Fatalf("%s: linked before the second factor: %v", sub, err)
+		}
+		if sub == "idp-abandoned" {
+			if _, err := sf.t.Continue(ctx, res.Pending, TOTPCode("000000")); CodeOf(err) != CodeInvalidSecondFactor {
+				t.Fatalf("wrong code: %v", err)
+			}
+			continue
+		}
+		code, err := key.Code(sf.clock.now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sf.t.Continue(ctx, res.Pending, TOTPCode(code)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := sf.store.IdentityByLink(ctx, DefaultTenantID, sf.idp.URL, "idp-abandoned"); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("abandoned sign-in was linked: %v", err)
+	}
+	got, err := sf.store.IdentityByLink(ctx, DefaultTenantID, sf.idp.URL, "idp-second")
+	if err != nil || got.ID != s.Subject {
+		t.Errorf("link after the second factor = %+v, %v, want user %s", got, err, s.Subject)
+	}
 }

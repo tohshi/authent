@@ -37,6 +37,12 @@ type PasskeyRegistration struct {
 // second factor if the user has one; otherwise it fails with
 // CodeReauthenticationRequired.
 func (t *Tenant) BeginPasskeyRegistration(ctx context.Context, sessionToken string) (*PasskeyRegistration, error) {
+	o := t.observe(OpBeginPasskeyRegistration)
+	out, err := t.beginPasskeyRegistration(ctx, sessionToken)
+	return out, o.done(ctx, "", err)
+}
+
+func (t *Tenant) beginPasskeyRegistration(ctx context.Context, sessionToken string) (*PasskeyRegistration, error) {
 	if t.rp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
@@ -79,6 +85,11 @@ func (t *Tenant) BeginPasskeyRegistration(ctx context.Context, sessionToken stri
 // FinishPasskeyRegistration verifies the browser response and stores the
 // credential for future sign-ins.
 func (t *Tenant) FinishPasskeyRegistration(ctx context.Context, pending string, response []byte) error {
+	o := t.observe(OpRegisterPasskey)
+	return o.done(ctx, "", t.finishPasskeyRegistration(ctx, pending, response))
+}
+
+func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, response []byte) error {
 	if err := t.usable(); err != nil {
 		return err
 	}
@@ -275,6 +286,9 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 		}
 		if subject != id.ID {
 			return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
+		}
+		if err := t.finishMFA(ctx, id.ID, mfa); err != nil {
+			return nil, "", err
 		}
 		principals = append([]authn.Principal{{Subject: id.ID, Method: mfa.Method, AuthTime: t.a.now()}}, principals...)
 		returnTo = mfa.ReturnTo

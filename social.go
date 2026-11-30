@@ -208,7 +208,7 @@ func (t *Tenant) CompleteSocial(ctx context.Context, cb SocialCallback) (*Result
 	o := t.observe(OpCompleteSocial)
 	res, subject, code, err := t.completeSocial(ctx, cb)
 	o.code = code
-	return res, o.done(ctx, subject, err)
+	return res, o.result(ctx, res, subject, err)
 }
 
 func (t *Tenant) completeSocial(ctx context.Context, cb SocialCallback) (*Result, string, Code, error) {
@@ -306,19 +306,10 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 		if !verified || !existing.EmailVerified {
 			return nil, "", "", reject(ErrConflict, CodeAccountExists)
 		}
-		if existing.Disabled {
-			return nil, "", CodeAccountDisabled, reject(ErrUnauthenticated, CodeInvalidCredentials)
-		}
-		switch err := a.core.AddLink(ctx, t.id, existing.ID, link); {
-		case errors.Is(err, core.ErrExists):
-			// A concurrent sign-in with the account linked it first.
-			return nil, "", "", reject(ErrConflict, CodeAccountLinked)
-		case errors.Is(err, core.ErrNotFound):
-			return nil, "", "", reject(ErrUnauthenticated, CodeInvalidCredentials)
-		case err != nil:
-			return nil, "", "", fmt.Errorf("authent: linking account: %w", err)
-		}
-		return t.socialSession(ctx, existing, returnTo)
+		// The link is added once the user passes their second factor,
+		// if they have one, so that an account that vouches for the
+		// address cannot bypass it later.
+		return t.socialSessionWithLink(ctx, existing, returnTo, &link)
 	case !errors.Is(err, core.ErrNotFound):
 		return nil, "", "", fmt.Errorf("authent: looking up email: %w", err)
 	}
@@ -340,24 +331,53 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 
 // socialSession signs in id after a provider vouched for them.
 func (t *Tenant) socialSession(ctx context.Context, id core.Identity, returnTo string) (*Result, string, Code, error) {
+	return t.socialSessionWithLink(ctx, id, returnTo, nil)
+}
+
+// socialSessionWithLink signs in id and, after any second factor, links
+// the account of link to them.
+func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, returnTo string, link *core.Link) (*Result, string, Code, error) {
 	if id.Disabled {
 		return nil, "", CodeAccountDisabled, reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	if t.a.mailer != nil && !id.EmailVerified {
 		return nil, "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
-	mfa, err := t.secondFactorResult(ctx, id.ID, mfaState{Method: authn.MethodSocial, ReturnTo: returnTo})
+	state := mfaState{Method: authn.MethodSocial, ReturnTo: returnTo}
+	if link != nil {
+		state.Link = &mfaLink{Issuer: link.Issuer, Subject: link.Subject, Created: link.CreatedAt.UnixNano()}
+	}
+	mfa, err := t.secondFactorResult(ctx, id.ID, state)
 	if err != nil {
 		return nil, "", "", err
 	}
 	if mfa != nil {
 		return mfa, id.ID, "", nil
 	}
+	if link != nil {
+		if err := t.addSocialLink(ctx, id.ID, *link); err != nil {
+			return nil, "", "", err
+		}
+	}
 	res, err := t.issue(ctx, id.ID, authn.MethodSocial)
 	if err != nil {
 		return nil, "", "", err
 	}
 	return res, id.ID, "", nil
+}
+
+// addSocialLink links the account of l to the identity id.
+func (t *Tenant) addSocialLink(ctx context.Context, id string, l core.Link) error {
+	switch err := t.a.core.AddLink(ctx, t.id, id, l); {
+	case errors.Is(err, core.ErrExists):
+		// A concurrent sign-in with the account linked it first.
+		return reject(ErrConflict, CodeAccountLinked)
+	case errors.Is(err, core.ErrNotFound):
+		return reject(ErrUnauthenticated, CodeInvalidCredentials)
+	case err != nil:
+		return fmt.Errorf("authent: linking account: %w", err)
+	}
+	return nil
 }
 
 // linkSocial links an account to subject, who started the flow, and

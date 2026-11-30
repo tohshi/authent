@@ -146,13 +146,38 @@ func New(a *authent.Auth, o Options) *Handler {
 	return h
 }
 
+// corsPaths are the OAuth endpoints that browser-based clients, such as
+// single-page applications and MCP clients, call from their own origin.
+// The cookie of the session plays no part in them: they authenticate
+// the client or a bearer token, so they need no cross-origin protection.
+var corsPaths = map[string]bool{
+	"/token":                            true,
+	"/revoke":                           true,
+	"/introspect":                       true,
+	"/userinfo":                         true,
+	"/jwks":                             true,
+	"/.well-known/openid-configuration": true,
+	"/.well-known/oauth-authorization-server": true,
+}
+
+func isCORSPath(p string) bool {
+	return corsPaths[p] || strings.HasPrefix(p, "/.well-known/oauth-authorization-server/")
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Token exchange uses client credentials or PKCE without session cookies.
-	if r.URL.Path != "/token" {
-		if err := h.checkOrigin(r); err != nil {
-			h.fail(w, r, err)
+	if isCORSPath(r.URL.Path) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate")
+		if r.Method == http.MethodOptions {
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Max-Age", "600")
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+	} else if err := h.checkOrigin(r); err != nil {
+		h.fail(w, r, err)
+		return
 	}
 	r, err := h.resolveTenant(r)
 	if err != nil {

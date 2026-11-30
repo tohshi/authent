@@ -17,7 +17,7 @@ func (t *Tenant) StepUp(ctx context.Context, token string, c Credential) (*Resul
 	o := t.observe(OpStepUp)
 	res, subject, code, err := t.stepUp(ctx, token, c)
 	o.code = code
-	return res, o.done(ctx, subject, err)
+	return res, o.result(ctx, res, subject, err)
 }
 
 func (t *Tenant) stepUp(ctx context.Context, token string, c Credential) (*Result, string, Code, error) {

@@ -127,7 +127,16 @@ func TestOpenIDProvider(t *testing.T) {
 		t.Fatalf("consent request = %+v", request)
 	}
 	body := `{"approve":true,"interaction":"` + consent.Query().Get("interaction") + `"}`
-	allowed := location(call("POST", "/authorize/consent", body, "application/json", cookie))
+	approved := call("POST", "/authorize/consent", body, "application/json", cookie)
+	assertStatus(approved, 200)
+	var approval struct {
+		URL string `json:"url"`
+	}
+	decode(approved, &approval)
+	allowed, err := url.Parse(approval.URL)
+	if err != nil || approved.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("consent response = %q, %v, Cache-Control %q", approval.URL, err, approved.Header().Get("Cache-Control"))
+	}
 	if allowed.Host != "portal.example.test" || allowed.Query().Get("state") != "client-state" || allowed.Query().Get("iss") != issuer {
 		t.Fatalf("client redirect = %q", allowed)
 	}
@@ -159,6 +168,28 @@ func TestOpenIDProvider(t *testing.T) {
 	if successes != 1 {
 		t.Fatalf("successful exchanges = %d", successes)
 	}
+	// A replayed code revokes what it was exchanged for.
+	assertStatus(exchange(form), 400)
+	var revoked authent.OAuthIntrospection
+	decode(call("POST", "/introspect", url.Values{"token": {tokens.AccessToken}}.Encode(), "application/x-www-form-urlencoded", basic), &revoked)
+	if revoked.Active {
+		t.Fatal("code replay did not revoke the grant")
+	}
+	// The consent is remembered, so the next authorization returns a code
+	// right away.
+	again := url.Values{}
+	for k, v := range q {
+		again[k] = v
+	}
+	again.Del("prompt")
+	again.Del("max_age")
+	again.Set("state", "again")
+	second := location(call("GET", "/authorize?"+again.Encode(), "", "", cookie))
+	if second.Host != "portal.example.test" || second.Query().Get("code") == "" {
+		t.Fatalf("second authorization = %q", second)
+	}
+	form.Set("code", second.Query().Get("code"))
+	decode(exchange(form), &tokens)
 	var jwks jwt.JWKSet
 	decode(call("GET", "/jwks", "", "", nil), &jwks)
 	idVerifier, err := jwt.NewVerifier(jwt.NewStaticKeySet(jwks.Keys...), jwt.WithAlgorithms(jwt.RS256), jwt.WithIssuer(issuer), jwt.WithAudience(clientID))
@@ -193,6 +224,14 @@ func TestOpenIDProvider(t *testing.T) {
 	decode(call("POST", "/introspect", url.Values{"token": {refreshed.AccessToken}}.Encode(), "application/x-www-form-urlencoded", basic), &status)
 	if status.Active {
 		t.Fatal("refresh token replay did not revoke the grant")
+	}
+	// Step-up gives the session a new ID; the ID token still signs it out.
+	stepped := call("POST", "/step-up", creds, "application/json", cookie)
+	assertStatus(stepped, 200)
+	if got := stepped.Result().Cookies(); len(got) != 1 {
+		t.Fatalf("step-up cookies = %d", len(got))
+	} else {
+		cookies = got
 	}
 	logout := url.Values{"id_token_hint": {tokens.IDToken}, "post_logout_redirect_uri": {logoutURI}, "state": {"logged-out"}}
 	if got := location(call("GET", "/end-session?"+logout.Encode(), "", "", cookie)); got.String() != logoutURI+"?state=logged-out" {

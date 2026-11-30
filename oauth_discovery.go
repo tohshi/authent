@@ -129,7 +129,9 @@ func (t *Tenant) EndSession(ctx context.Context, token string, in OAuthLogout) (
 		return nil, err
 	}
 	if s != nil {
-		if hint != nil && (hint.Subject != s.Subject || hint.Extra["sid"] != s.ID) {
+		// The session may have a new ID since the hint was issued, after
+		// a step-up or another sign-in, and still belongs to its user.
+		if hint != nil && hint.Subject != s.Subject {
 			return nil, bad
 		}
 		subject = s.Subject
