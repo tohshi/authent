@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/tohshi/authent/internal/authn"
+	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/session"
 	"github.com/tohshi/authent/internal/totp"
 )
