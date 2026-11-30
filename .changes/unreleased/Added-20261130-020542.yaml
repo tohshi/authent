@@ -1,3 +1,0 @@
-kind: Added
-body: Configure an application-wide ReBAC schema with `Config.ReBAC`. Each tenant keeps its own relationships and revision history. Use `Tenant.Check` or `Handler.RequirePermission` to authorize a signed-in user, and `Tenant.Relationships().Write` with `sqlstore.WithTx` to commit grants with application data. `Users.Delete` removes the user and their live relationships in the same transaction. Add `rebac_tuples` and `rebac_revisions` from `Store.Schema()` to your migrations.
-time: 2026-11-30T02:05:42.274675+09:00

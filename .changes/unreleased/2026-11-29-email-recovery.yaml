@@ -1,3 +1,0 @@
-kind: Added
-body: 'Mailer-backed email verification and password reset with single-use durable tokens, non-enumerating requests, and session revocation after reset. A self-service sign-up keeps its password in the verification token, so the password takes effect only when the owner of the address uses it; a sign-up for an address that has an account mails its owner instead. The first verification of an address ends its other verification tokens, and a reset ends the other reset tokens of the user and marks the email verified. When the Mailer fails, these requests still succeed and the Observer receives an error event.'
-time: 2026-11-29T23:55:00.000000+09:00

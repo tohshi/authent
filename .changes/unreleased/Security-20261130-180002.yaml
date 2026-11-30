@@ -1,3 +1,0 @@
-kind: Security
-body: '`Users.SetDisabled` ends the password reset and email verification tokens of the user it disables, so enabling the user again does not revive them, and a disabled user''s tokens fail with `invalid_flow_token` instead of changing the account.'
-time: 2026-11-30T18:00:02.000000+09:00

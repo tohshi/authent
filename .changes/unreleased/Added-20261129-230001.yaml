@@ -1,3 +1,0 @@
-kind: Added
-body: 'Sign-up and sign-in with an email and password, and server-side sessions: `Tenant.SignUp`, `Tenant.SignIn`, `Tenant.Session` and `Tenant.SignOut`, with stable error codes, hooks that run in the creating transaction, and `authent.NormalizeEmail`.'
-time: 2026-11-29T23:00:01.000000+09:00

@@ -1,3 +1,0 @@
-kind: Added
-body: '`authhttp` serves social login at `/social/{provider}/start` and `/social/{provider}/callback`, binding each flow to the browser with a `__Host-authent_social` cookie and redirecting to a checked `return_to`. `Options.SocialResponse` replaces the response to a returning browser, and the `Limiter` also covers these GET endpoints.'
-time: 2026-11-30T18:00:01.000000+09:00

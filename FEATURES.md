@@ -2,8 +2,6 @@
 
 [← authent README](README.md)
 
-This list describes the API on `main`.
-
 ## Accounts and passwords
 
 | Feature | Details |
@@ -25,7 +23,7 @@ This list describes the API on `main`.
 
 | Feature | Details |
 |---|---|
-| OpenID Connect and Google | `Tenant.StartSocial` and `CompleteSocial` use authorization code with PKCE, single-use state and nonce, and ID token verification. |
+| OpenID Connect and Google | `Tenant.StartSocial` and `CompleteSocial` use authorization code with PKCE, single-use state and nonce, ID token verification, and PAR when the provider requires it. |
 | GitHub | Uses GitHub's OAuth and API endpoints. |
 | Account linking | Automatic linking requires a trusted provider and verified addresses on both sides, and happens after the user's second factor. Users can also link from a recent session and manage links with `Users.Links` and `Users.Unlink`. |
 | Unverified addresses | With a `Mailer`, sign-in with an address that a trusted provider has not verified yields `link_required` whether the address is new or already in use. Verifying an address by email removes links created before it was verified. |
@@ -121,9 +119,6 @@ fuzz targets.
 | JWS and JWK | RS, PS, ES, and EdDSA. Includes algorithm allow-lists, key binding, strict parsing, 2048–8192-bit RSA keys, remote key sets, and `x5c` validation. |
 | WebAuthn | Registration and assertions, CBOR and COSE, FIDO Metadata Service, and packed, TPM, Android Key, Apple, and FIDO U2F attestation. |
 | TOTP and HOTP | RFC 4226 and RFC 6238 vectors, replay protection, and recovery codes. |
-| OpenID Connect relying party | PKCE, PAR, JAR, DPoP, `private_key_jwt`, and logout. Social login uses PKCE, client secrets, and PAR when required by the provider. |
-| DPoP and OpenID Connect provider core | Proof generation and verification, authorization codes, and token issuance. |
-| Account primitives | Sessions, password hashing, and internal API key primitives. |
 
 ## Out of scope
 

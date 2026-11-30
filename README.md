@@ -16,10 +16,8 @@ The root module depends only on the Go standard library and `golang.org/x`.
 
 ## Install
 
-The examples and feature list describe the API on `main`.
-
 ```sh
-go get github.com/tohshi/authent@main
+go get github.com/tohshi/authent
 ```
 
 ## Quick start

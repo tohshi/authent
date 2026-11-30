@@ -1,3 +1,0 @@
-kind: Added
-body: '`Users.ImportPasswordHash` imports Argon2id, bcrypt, Werkzeug scrypt and Django PBKDF2-SHA256 hashes from another system; they are replaced with Argon2id on the next sign-in.'
-time: 2026-11-29T23:00:04.000000+09:00
