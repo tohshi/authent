@@ -8,7 +8,7 @@ import (
 	"github.com/tohshi/authent"
 )
 
-// Sign a user up, then in, and read the session. Real applications pass a
+// Provision a user, sign in, and read the session. Real applications pass a
 // sqlstore.Store instead of the memory store.
 func Example() {
 	a, err := authent.New(authent.Config{
@@ -21,7 +21,7 @@ func Example() {
 	ctx := context.Background()
 	t := a.Default()
 
-	if _, err := t.SignUp(ctx, authent.SignUp{Email: "Alice@Example.com", Password: "correct horse battery staple"}); err != nil {
+	if _, err := t.Users().CreatePassword(ctx, authent.SignUp{Email: "Alice@Example.com", Password: "correct horse battery staple"}); err != nil {
 		log.Fatal(err)
 	}
 	_, err = t.SignIn(ctx, authent.Password{Email: "alice@example.com", Password: "wrong password!!"})
@@ -78,7 +78,10 @@ func ExampleAuth_CreateTenant() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	res, err := acme.SignUp(ctx, authent.SignUp{Email: "alice@example.com", Password: "correct horse battery staple"})
+	if _, err := acme.Users().CreatePassword(ctx, authent.SignUp{Email: "alice@example.com", Password: "correct horse battery staple"}); err != nil {
+		log.Fatal(err)
+	}
+	res, err := acme.SignIn(ctx, authent.Password{Email: "alice@example.com", Password: "correct horse battery staple"})
 	if err != nil {
 		log.Fatal(err)
 	}

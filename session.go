@@ -90,7 +90,12 @@ func (t *Tenant) sessionState(ctx context.Context, token string, o *observation)
 		o.code = CodeAccountDisabled
 		return nil, nil, invalid
 	}
-	out := &Session{
+	out := t.describeSession(s)
+	return &out, s, nil
+}
+
+func (t *Tenant) describeSession(s *session.Session) Session {
+	out := Session{
 		ID:        s.Handle(),
 		Tenant:    t.id,
 		Subject:   s.Subject(),
@@ -107,7 +112,7 @@ func (t *Tenant) sessionState(ctx context.Context, token string, o *observation)
 	if len(out.AMR) > 1 {
 		out.ACR = "urn:authent:acr:mfa"
 	}
-	return out, s, nil
+	return out
 }
 
 // reauthWindow is how recently a session must have authenticated to

@@ -30,7 +30,11 @@ func TestTenantAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := tenant.SignUp(ctx, authent.SignUp{Email: "alice@example.com", Password: "correct horse battery staple"})
+	const email, password = "alice@example.com", "correct horse battery staple"
+	if _, err := tenant.Users().CreatePassword(ctx, authent.SignUp{Email: email, Password: password}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := tenant.SignIn(ctx, authent.Password{Email: email, Password: password})
 	if err != nil {
 		t.Fatal(err)
 	}

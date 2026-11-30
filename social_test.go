@@ -2,8 +2,11 @@ package authent
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
 	"errors"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +16,7 @@ import (
 	"github.com/tohshi/authent/internal/jwt"
 	"github.com/tohshi/authent/internal/socialtest"
 	"github.com/tohshi/authent/internal/totp"
+	"github.com/tohshi/authent/internal/webauthntest"
 )
 
 const appOrigin = "https://app.example"
@@ -203,15 +207,19 @@ func TestSocialAccountExists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sf.store.setDisabled(DefaultTenantID, disabled.ID, true)
+	if err := sf.t.Users().SetDisabled(ctx, disabled.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	_, err = sf.social(t, sf.t, "idp", account("idp-dave", "dave@example.com", true), SocialStart{})
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
-	if got := sf.obs.take(); len(got) != 1 || got[0].Code != CodeAccountDisabled {
+	if got := sf.obs.take(); len(got) != 2 || got[0].Op != OpSetUserDisabled || got[1].Code != CodeAccountDisabled {
 		t.Errorf("events = %+v", got)
 	}
 	// A linked account of a disabled user does not sign in either.
 	sub, _ := sf.signIn(t, "idp", account("idp-erin", "erin@example.com", true))
-	sf.store.setDisabled(DefaultTenantID, sub, true)
+	if err := sf.t.Users().SetDisabled(ctx, sub, true); err != nil {
+		t.Fatal(err)
+	}
 	_, err = sf.social(t, sf.t, "idp", account("idp-erin", "erin@example.com", true), SocialStart{})
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
 
@@ -339,16 +347,87 @@ func TestSocialSecondFactor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if done.ReturnTo != "/back" {
+		t.Errorf("ReturnTo after Continue = %q, want /back", done.ReturnTo)
+	}
 	got, err := sf.t.Session(ctx, done.Session.Token)
 	if err != nil || got.Subject != s.Subject || !slices.Equal(got.AMR, []string{"fed", "otp"}) || got.ACR != "urn:authent:acr:mfa" {
 		t.Errorf("session after Continue = %+v, %v", got, err)
 	}
 }
 
+func TestSocialPasskeyResumesAuthorization(t *testing.T) {
+	sf := newSocialFixture(t, true, func(c *Config) {
+		c.Passkey = &PasskeyPolicy{}
+		c.Tenant.Issuer = appOrigin
+		c.Tenant.LoginURL = "/login"
+		c.Tenant.ConsentURL = "/consent"
+	})
+	alice := account("idp-alice", "alice@example.com", true)
+	start, err := sf.social(t, sf.t, "idp", alice, SocialStart{})
+	if err != nil || start.Session == nil {
+		t.Fatalf("social sign-in: %+v, %v", start, err)
+	}
+	reg, err := sf.t.BeginPasskeyRegistration(ctx, start.Session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := webauthntest.New(t, "app.example", appOrigin)
+	if err := sf.t.FinishPasskeyRegistration(ctx, reg.Pending, device.Create(reg.Options)); err != nil {
+		t.Fatal(err)
+	}
+	client := OAuthClient{
+		ID: "app", Secret: "example-client-secret-for-testing",
+		RedirectURIs: []string{"https://client.example/callback"}, Scopes: []string{"openid"},
+	}
+	if err := sf.t.Clients().Set(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	challenge := sha256.Sum256([]byte("a verifier used in a deterministic test only"))
+	login, err := sf.t.Authorize(ctx, "", url.Values{
+		"client_id": {client.ID}, "redirect_uri": {client.RedirectURIs[0]},
+		"response_type": {"code"}, "scope": {"openid"}, "acr_values": {"urn:authent:acr:mfa"},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginURL, err := url.Parse(login.URL)
+	if err != nil || loginURL.Path != "/login" || loginURL.Query().Get("interaction") == "" {
+		t.Fatalf("login redirect = %q, %v", login.URL, err)
+	}
+	interaction := loginURL.Query().Get("interaction")
+	mfa, err := sf.social(t, sf.t, "idp", alice, SocialStart{Interaction: interaction})
+	if err != nil || mfa.Next != StepSecondFactor {
+		t.Fatalf("social MFA: %+v, %v", mfa, err)
+	}
+	opts, err := sf.t.PasskeyOptions(ctx, PasskeyOptionsRequest{Pending: mfa.Pending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := sf.t.Continue(ctx, mfa.Pending, PasskeyAssertion{Pending: opts.Pending, Response: device.Get(opts.Options)})
+	returnTo := "/authorize?interaction=" + interaction
+	if err != nil || result.Next != StepDone || result.ReturnTo != returnTo {
+		t.Fatalf("Continue = %+v, %v, want a session and return URL %q", result, err, returnTo)
+	}
+	s, err := sf.t.Session(ctx, result.Session.Token)
+	if err != nil || !slices.Equal(s.AMR, []string{"fed", "hwk"}) {
+		t.Fatalf("session = %+v, %v, want both factors", s, err)
+	}
+	consent, err := sf.t.ResumeAuthorization(ctx, interaction, result.Session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	consentURL, err := url.Parse(consent.URL)
+	if err != nil || consentURL.Path != "/consent" || consentURL.Query().Get("interaction") == "" {
+		t.Fatalf("consent redirect = %q, %v", consent.URL, err)
+	}
+}
+
 func TestSocialLink(t *testing.T) {
 	sf := newSocialFixture(t, false, nil)
-	alice, aliceSession := sf.signUp(t, "alice@example.com")
-	bob, bobSession := sf.signUp(t, "bob@example.com")
+	alice, aliceSession := sf.createPasswordSession(t, "alice@example.com")
+	bob, bobSession := sf.createPasswordSession(t, "bob@example.com")
 	link := func(token string, a socialtest.Account) (*Result, error) {
 		return sf.social(t, sf.t, "idp", a, SocialStart{SessionToken: token, ReturnTo: "/settings"})
 	}

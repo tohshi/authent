@@ -121,10 +121,12 @@ func TestSocialBrowserFlow(t *testing.T) {
 
 func TestSocialLinkAndPostCallback(t *testing.T) {
 	idp := socialtest.NewOIDC(t)
-	h := authhttp.New(newSocialAuth(t, idp, false), authhttp.Options{})
+	a := newSocialAuth(t, idp, false)
+	provisionPassword(t, a.Default(), "alice@example.com")
+	h := authhttp.New(a, authhttp.Options{})
 	c := &client{t: t, h: h}
 	c.do("POST", "/social/idp/start", `{"link":true}`).want(t, http.StatusUnauthorized, authent.CodeUnauthenticated)
-	c.do("POST", "/sign-up", signUpBody("alice@example.com")).want(t, http.StatusOK, "")
+	c.do("POST", "/sign-in", signUpBody("alice@example.com")).want(t, http.StatusOK, "")
 	subject := c.do("GET", "/session", "").body["subject"]
 
 	res := c.do("POST", "/social/idp/start", `{"link":true,"return_to":"/settings"}`)
@@ -159,9 +161,7 @@ func TestSocialLinkAndPostCallback(t *testing.T) {
 func TestSocialResponse(t *testing.T) {
 	idp := socialtest.NewOIDC(t)
 	a := newSocialAuth(t, idp, false)
-	if _, err := a.Default().SignUp(context.Background(), authent.SignUp{Email: "alice@example.com", Password: pw}); err != nil {
-		t.Fatal(err)
-	}
+	provisionPassword(t, a.Default(), "alice@example.com")
 	var got error
 	h := authhttp.New(a, authhttp.Options{SocialResponse: func(w http.ResponseWriter, r *http.Request, res *authent.Result, err error) {
 		got = err

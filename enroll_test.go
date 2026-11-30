@@ -52,7 +52,7 @@ func TestEnrollmentNeedsRecentAuthentication(t *testing.T) {
 		passkeyConfig(c)
 		c.TOTP = &TOTPPolicy{}
 	})
-	_, s := f.signUp(t, "alice@example.com")
+	_, s := f.createPasswordSession(t, "alice@example.com")
 	f.clock.advance(reauthWindow + time.Second)
 	_, err := f.t.BeginPasskeyRegistration(ctx, s.Token)
 	wantReject(t, err, ErrForbidden, CodeReauthenticationRequired)
@@ -95,7 +95,7 @@ func TestEnrollmentNeedsRecentAuthentication(t *testing.T) {
 
 func TestFinishPasskeyRegistrationConflicts(t *testing.T) {
 	f := newFixture(t, passkeyConfig)
-	_, s := f.signUp(t, "alice@example.com")
+	_, s := f.createPasswordSession(t, "alice@example.com")
 	// Two tabs start a first registration, each with a new user handle.
 	first, err := f.t.BeginPasskeyRegistration(ctx, s.Token)
 	if err != nil {
@@ -121,7 +121,7 @@ func TestFinishPasskeyRegistrationConflicts(t *testing.T) {
 	}
 	err = f.t.FinishPasskeyRegistration(ctx, again.Pending, a.Create(again.Options))
 	wantReject(t, err, ErrConflict, CodeFactorAlreadyEnrolled)
-	_, bob := f.signUp(t, "bob@example.com")
+	_, bob := f.createPasswordSession(t, "bob@example.com")
 	reg, err := f.t.BeginPasskeyRegistration(ctx, bob.Token)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestPasskeyStepUpOfSessionEndedMeanwhile(t *testing.T) {
 		passkeyConfig(c)
 		c.Store = st
 	})
-	_, s := f.signUp(t, "alice@example.com")
+	_, s := f.createPasswordSession(t, "alice@example.com")
 	a := registerPasskey(t, f, s.Token)
 	s = signInWithPasskey(t, f, a)
 	opts, err := f.t.PasskeyOptions(ctx, PasskeyOptionsRequest{SessionToken: s.Token})

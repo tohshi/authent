@@ -28,6 +28,8 @@ var (
 	// ErrExists is returned when an identity with the same email already
 	// exists in the tenant, or a tenant with the same ID or domain.
 	ErrExists = errors.New("authent: already exists")
+	// ErrNoDisabledFlag is returned when the store cannot record suspension.
+	ErrNoDisabledFlag = errors.New("authent: no user disabled flag")
 )
 
 // Tenant is a stored tenant. The default tenant is configured in code
@@ -114,6 +116,9 @@ type Store interface {
 	CreateIdentity(ctx context.Context, tenant string, n NewIdentity, passwordHash string, h Hooks) (Identity, error)
 	// Identity returns the identity with the given ID.
 	Identity(ctx context.Context, tenant, id string) (Identity, error)
+	// SetIdentityDisabled changes the identity's disabled flag. If the
+	// store has no disabled flag, it returns ErrNoDisabledFlag.
+	SetIdentityDisabled(ctx context.Context, tenant, id string, disabled bool) error
 	// DeleteIdentity deletes an identity, its credentials, and its live
 	// relationships atomically. It returns ErrNotFound if there is no such
 	// identity in the tenant.

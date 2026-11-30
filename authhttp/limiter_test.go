@@ -40,7 +40,7 @@ func TestLimiterRejectsBeforeSignUp(t *testing.T) {
 	l.allowed = true
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req.Clone(context.Background()))
-	if w.Code != http.StatusOK {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "method_disabled") || l.calls != 2 {
 		t.Fatalf("allowed request status=%d body=%s", w.Code, w.Body.String())
 	}
 }

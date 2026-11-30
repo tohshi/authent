@@ -16,6 +16,94 @@ type Users struct {
 // Users returns the user management of the tenant.
 func (t *Tenant) Users() *Users { return &Users{t} }
 
+// CreatePassword provisions an unverified password account and returns its
+// ID. It requires Config.Password, enforces the password policy, and runs the
+// user creation hooks. It does not issue a session or send a verification
+// email. With a Mailer, use RequestEmailVerification to verify the address.
+// Call this from trusted application code only. An address in use returns
+// CodeAccountExists. Use Tenant.SignUp for self-service registration.
+func (u *Users) CreatePassword(ctx context.Context, in SignUp) (string, error) {
+	t := u.t
+	o := t.observe(OpCreatePasswordUser)
+	if err := t.usable(); err != nil {
+		return "", o.done(ctx, "", err)
+	}
+	id, err := t.createPasswordUser(ctx, in)
+	if errors.Is(err, core.ErrExists) {
+		err = reject(ErrConflict, CodeAccountExists)
+	}
+	return id.ID, o.done(ctx, id.ID, err)
+}
+
+// SetDisabled suspends or enables a user. Suspension blocks sign-in and
+// use of existing sessions. To end those sessions, call RevokeSessions.
+// With sqlstore, the users mapping must have a Disabled flag.
+func (u *Users) SetDisabled(ctx context.Context, id string, disabled bool) error {
+	o := u.t.observe(OpSetUserDisabled)
+	err := u.t.a.core.SetIdentityDisabled(ctx, u.t.id, id, disabled)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		err = reject(ErrNotFound, CodeUserNotFound)
+	case errors.Is(err, core.ErrNoDisabledFlag):
+		err = reject(ErrInvalidInput, CodeMethodDisabled)
+	case err != nil:
+		err = fmt.Errorf("authent: setting user disabled flag: %w", err)
+	}
+	return o.done(ctx, id, err)
+}
+
+// ListSessions returns the user's unexpired sessions, oldest first.
+// Each Session.ID identifies a session without exposing its token.
+func (u *Users) ListSessions(ctx context.Context, id string) ([]Session, error) {
+	o := u.t.observe(OpListUserSessions)
+	subject, err := u.sessionSubject(ctx, id)
+	if err != nil {
+		return nil, o.done(ctx, "", err)
+	}
+	sessions, err := u.t.sessions.List(ctx, subject)
+	if err != nil {
+		return nil, o.done(ctx, "", err)
+	}
+	out := make([]Session, 0, len(sessions))
+	for _, s := range sessions {
+		out = append(out, u.t.describeSession(s))
+	}
+	return out, o.done(ctx, subject, nil)
+}
+
+// RevokeSession ends the user's session with the supplied Session.ID.
+// If the user exists, an unknown or foreign session ID has no effect.
+func (u *Users) RevokeSession(ctx context.Context, id, sessionID string) error {
+	o := u.t.observe(OpRevokeUserSession)
+	subject, err := u.sessionSubject(ctx, id)
+	if err == nil {
+		err = u.t.sessions.Revoke(ctx, subject, sessionID)
+	}
+	return o.done(ctx, subject, err)
+}
+
+// RevokeSessions ends all sessions of the user in this tenant.
+func (u *Users) RevokeSessions(ctx context.Context, id string) error {
+	o := u.t.observe(OpRevokeUserSessions)
+	subject, err := u.sessionSubject(ctx, id)
+	if err == nil {
+		err = u.t.sessions.RevokeAll(ctx, subject)
+	}
+	return o.done(ctx, subject, err)
+}
+
+func (u *Users) sessionSubject(ctx context.Context, id string) (string, error) {
+	user, err := u.t.a.core.Identity(ctx, u.t.id, id)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return "", reject(ErrNotFound, CodeUserNotFound)
+	case err != nil:
+		return "", fmt.Errorf("authent: loading user: %w", err)
+	default:
+		return user.ID, nil
+	}
+}
+
 // ImportPasswordHash sets the password of user id to an existing hash, for
 // bringing users over from another system. It replaces any password the
 // user has.

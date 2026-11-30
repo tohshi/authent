@@ -16,6 +16,20 @@ func (m *testMailer) Send(_ context.Context, mail Mail) error {
 	return nil
 }
 
+func TestSignUpRequiresMailer(t *testing.T) {
+	f := newFixture(t, nil)
+	f.createPasswordSession(t, "existing@example.com")
+	for _, email := range []string{"existing@example.com", "new@example.com"} {
+		res, err := f.t.SignUp(ctx, SignUp{Email: email, Password: pw})
+		wantReject(t, err, ErrInvalidInput, CodeMethodDisabled)
+		if res != nil {
+			t.Errorf("SignUp(%q) issued a result", email)
+		}
+	}
+	_, err := f.t.SignIn(ctx, Password{Email: "new@example.com", Password: pw})
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
+}
+
 func TestResetTokenExpiryAndConcurrentUse(t *testing.T) {
 	m := &testMailer{}
 	f := newFixture(t, func(c *Config) { c.Mailer = m })

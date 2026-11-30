@@ -66,7 +66,7 @@ func TestMCPAuthorization(t *testing.T) {
 	if err := tenant.Clients().Set(ctx, authent.OAuthClient{ID: "static-public", Public: true, RedirectURIs: []string{callback}, Scopes: []string{"files:read"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tenant.SignUp(ctx, authent.SignUp{Email: "reader@example.test", Password: "reader can use a long password"}); err != nil {
+	if _, err := tenant.Users().CreatePassword(ctx, authent.SignUp{Email: "reader@example.test", Password: "reader can use a long password"}); err != nil {
 		t.Fatal(err)
 	}
 	signed, err := tenant.SignIn(ctx, authent.Password{Email: "reader@example.test", Password: "reader can use a long password"})

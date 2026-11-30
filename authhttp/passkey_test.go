@@ -39,7 +39,8 @@ func TestPasskeyRegistrationEndsSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &client{t: t, h: authhttp.New(a, authhttp.Options{})}
-	c.do(http.MethodPost, "/sign-up", signUpBody("a@example.com")).want(t, http.StatusOK, "")
+	provisionPassword(t, a.Default(), "a@example.com")
+	c.do(http.MethodPost, "/sign-in", signUpBody("a@example.com")).want(t, http.StatusOK, "")
 	r := c.do(http.MethodPost, "/passkey/register/begin", "")
 	r.want(t, http.StatusOK, "")
 	raw, err := json.Marshal(r.body["options"])

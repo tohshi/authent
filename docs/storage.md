@@ -97,7 +97,7 @@ of your own, put it in the context:
 ```go
 tx, err := db.BeginTx(ctx, nil)
 ctx = sqlstore.WithTx(ctx, tx)
-res, err := t.SignUp(ctx, authent.SignUp{...})
+id, err := t.Users().CreatePassword(ctx, authent.SignUp{...})
 // ... more writes in tx
 err = tx.Commit()
 ```

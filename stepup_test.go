@@ -7,8 +7,8 @@ import (
 
 func TestPasswordStepUpRotatesSession(t *testing.T) {
 	f := newFixture(t, nil)
-	_, first := f.signUp(t, "alice@example.com")
-	_, _ = f.signUp(t, "bob@example.com")
+	_, first := f.createPasswordSession(t, "alice@example.com")
+	_, _ = f.createPasswordSession(t, "bob@example.com")
 	_, err := f.t.StepUp(ctx, first.Token, Password{Email: "bob@example.com", Password: pw})
 	if !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("other account: %v", err)

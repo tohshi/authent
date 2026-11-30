@@ -48,7 +48,9 @@ parameter.
 - For password or passkey sign-in, add `?interaction=<id>` to the normal
   sign-in request and to `/continue` for MFA. Navigate to the successful
   result's `return_to` URL. For social login, pass `interaction` to
-  `/social/{provider}/start` and let the callback redirect the browser.
+  `/social/{provider}/start`. The callback redirects the browser after
+  successful sign-in. If it returns `second_factor`, finish it with
+  `/continue` and navigate to that result's `return_to`.
 - For consent, read the client and requested scopes with
   `GET /authorize/consent?interaction=<id>`. Submit
   `{"interaction":"…","approve":true}` or `"approve":false` to

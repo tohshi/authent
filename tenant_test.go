@@ -26,17 +26,20 @@ func (f *fixture) createTenant(t *testing.T, id string, s TenantSettings) *Tenan
 	return tn
 }
 
-func signUpIn(t *testing.T, tn *Tenant, email string) (string, *IssuedSession) {
+func provisionPasswordSession(t *testing.T, tn *Tenant, email string) (string, *IssuedSession) {
 	t.Helper()
-	res, err := tn.SignUp(ctx, SignUp{Email: email, Password: pw})
+	id, err := tn.Users().CreatePassword(ctx, SignUp{Email: email, Password: pw})
 	if err != nil {
-		t.Fatalf("SignUp(%s, %s): %v", tn.ID(), email, err)
+		t.Fatalf("CreatePassword(%s, %s): %v", tn.ID(), email, err)
 	}
-	s, err := tn.Session(ctx, res.Session.Token)
+	res, err := tn.SignIn(ctx, Password{Email: email, Password: pw})
 	if err != nil {
-		t.Fatalf("Session(%s) after SignUp: %v", tn.ID(), err)
+		t.Fatalf("SignIn(%s, %s): %v", tn.ID(), email, err)
 	}
-	return s.Subject, res.Session
+	if res.Next != StepDone || res.Session == nil || res.Session.Token == "" {
+		t.Fatalf("SignIn(%s, %s) = %+v", tn.ID(), email, res)
+	}
+	return id, res.Session
 }
 
 func TestCreateAndLoadTenant(t *testing.T) {
@@ -85,7 +88,7 @@ func TestCreateAndLoadTenant(t *testing.T) {
 	}
 
 	// A tenant's sessions follow its own policy.
-	_, s := signUpIn(t, created, "alice@example.com")
+	_, s := provisionPasswordSession(t, created, "alice@example.com")
 	f.clock.advance(45 * time.Minute)
 	if _, err := created.Session(ctx, s.Token); err != nil {
 		t.Errorf("session after 45 idle minutes with a one-hour idle timeout: %v", err)
@@ -395,7 +398,7 @@ func TestPasskeysPerTenant(t *testing.T) {
 		t.Errorf("RPID = %q", got)
 	}
 
-	_, s := signUpIn(t, a, "alice@example.com")
+	_, s := provisionPasswordSession(t, a, "alice@example.com")
 	reg, err := a.BeginPasskeyRegistration(ctx, s.Token)
 	if err != nil {
 		t.Fatal(err)
@@ -442,8 +445,8 @@ func TestTOTPPerTenant(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.TOTP = &TOTPPolicy{} })
 	a := f.createTenant(t, "tenant-a", TenantSettings{Name: "Acme"})
 	b := f.createTenant(t, "tenant-b", TenantSettings{})
-	aliceA, sA := signUpIn(t, a, "alice@example.com")
-	aliceB, sB := signUpIn(t, b, "alice@example.com")
+	aliceA, sA := provisionPasswordSession(t, a, "alice@example.com")
+	aliceB, sB := provisionPasswordSession(t, b, "alice@example.com")
 
 	enrollA, err := a.BeginTOTP(ctx, sA.Token)
 	if err != nil {

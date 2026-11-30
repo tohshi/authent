@@ -42,10 +42,10 @@ failure.
 
 | Request | Body | Response |
 |---|---|---|
-| `POST /sign-up` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}` |
-| `POST /sign-in` | `{"email", "password"}` | 200, as for sign-up |
+| `POST /sign-up` | `{"email", "password"}` | 200 `{"next": "verify_email"}` for new and existing addresses, or 400 `method_disabled` without a Mailer |
+| `POST /sign-in` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}` or `second_factor` with the pending ID and factors |
 | `POST /step-up` | `{"email", "password"}` with current session | 200, rotated session; old token expires |
-| `POST /continue` | `{"pending", "totp"}` or `{"pending", "recovery_code"}` | 200, new session after second factor |
+| `POST /continue` | `{"pending", "totp"}`, `{"pending", "recovery_code"}`, or `{"pending", "passkey_pending", "passkey_response"}` | 200, new session after second factor, with `return_to` when the social flow had a return URL |
 | `POST /totp/begin` | Recently authenticated session | 200, pending enrollment ID, otpauth URI, secret; 403 `reauthentication_required` otherwise |
 | `POST /totp/confirm` | `{"pending", "code"}` | 200, ten recovery codes shown once; existing sessions revoked |
 | `POST /password-reset/request` | `{"email"}` | 204 for both known and unknown addresses |

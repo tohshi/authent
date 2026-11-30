@@ -92,20 +92,9 @@ func newFixture(t *testing.T, edit func(*Config)) *fixture {
 	return f
 }
 
-func (f *fixture) signUp(t *testing.T, email string) (string, *IssuedSession) {
+func (f *fixture) createPasswordSession(t *testing.T, email string) (string, *IssuedSession) {
 	t.Helper()
-	res, err := f.t.SignUp(ctx, SignUp{Email: email, Password: pw})
-	if err != nil {
-		t.Fatalf("SignUp(%s): %v", email, err)
-	}
-	if res.Next != StepDone || res.Session == nil || res.Session.Token == "" {
-		t.Fatalf("SignUp(%s) = %+v", email, res)
-	}
-	s, err := f.t.Session(ctx, res.Session.Token)
-	if err != nil {
-		t.Fatalf("Session after SignUp: %v", err)
-	}
-	return s.Subject, res.Session
+	return provisionPasswordSession(t, f.t, email)
 }
 
 func wantReject(t *testing.T, err error, kind error, code Code) {
@@ -135,9 +124,9 @@ func TestNewRejectsBadConfig(t *testing.T) {
 	}
 }
 
-func TestSignUpAndSignIn(t *testing.T) {
+func TestCreatePasswordAndSignIn(t *testing.T) {
 	f := newFixture(t, nil)
-	sub, issued := f.signUp(t, "Alice@Example.COM")
+	sub, issued := f.createPasswordSession(t, "Alice@Example.COM")
 	if want := f.clock.now().Add(defaultAbsoluteTimeout); !issued.ExpiresAt.Equal(want) {
 		t.Errorf("ExpiresAt = %v, want %v", issued.ExpiresAt, want)
 	}
@@ -170,13 +159,13 @@ func equalSession(a, b Session) bool {
 		slices.Equal(a.AMR, b.AMR) && a.CreatedAt.Equal(b.CreatedAt) && a.ExpiresAt.Equal(b.ExpiresAt)
 }
 
-func TestSignUpRejections(t *testing.T) {
+func TestCreatePasswordRejections(t *testing.T) {
 	breachErr := errors.New("breach API down")
 	f := newFixture(t, func(c *Config) {
 		c.Password.Blocklist = []string{"password password"}
 		c.Password.Breaches = breaches{"pwned pwned pwned": true, "error error error": false}
 	})
-	f.signUp(t, "alice@example.com")
+	f.createPasswordSession(t, "alice@example.com")
 	for _, tc := range []struct {
 		in   SignUp
 		kind error
@@ -191,18 +180,18 @@ func TestSignUpRejections(t *testing.T) {
 		{SignUp{Email: "bob@example.com", Password: "pwned pwned pwned"}, ErrInvalidInput, CodePasswordBreached},
 		{SignUp{Email: "bob@example.com", Password: "bad \xff utf-8 password"}, ErrInvalidInput, CodeInvalidPassword},
 	} {
-		res, err := f.t.SignUp(ctx, tc.in)
-		if res != nil {
-			t.Errorf("SignUp(%+v) = %+v", tc.in, res)
+		id, err := f.t.Users().CreatePassword(ctx, tc.in)
+		if id != "" {
+			t.Errorf("CreatePassword returned ID %q on rejection", id)
 		}
 		wantReject(t, err, tc.kind, tc.code)
 	}
 
 	// A failed breach check is a server error, not a rejection.
 	f = newFixture(t, func(c *Config) { c.Password.Breaches = failingBreaches{breachErr} })
-	_, err := f.t.SignUp(ctx, SignUp{Email: "bob@example.com", Password: pw})
+	_, err := f.t.Users().CreatePassword(ctx, SignUp{Email: "bob@example.com", Password: pw})
 	if !errors.Is(err, breachErr) || CodeOf(err) != "" || errors.Is(err, ErrInvalidInput) {
-		t.Errorf("SignUp with failing breach check: err = %v", err)
+		t.Errorf("CreatePassword with failing breach check: err = %v", err)
 	}
 }
 
@@ -216,7 +205,7 @@ func (f failingBreaches) Breached(context.Context, string) (bool, error) { retur
 
 func TestSignInRejections(t *testing.T) {
 	f := newFixture(t, nil)
-	sub, issued := f.signUp(t, "alice@example.com")
+	sub, issued := f.createPasswordSession(t, "alice@example.com")
 	f.obs.take()
 	for _, tc := range []struct {
 		c    Password
@@ -243,17 +232,21 @@ func TestSignInRejections(t *testing.T) {
 	wantReject(t, err, ErrInvalidInput, CodeInvalidRequest)
 
 	// A disabled user can neither sign in nor use a session.
-	f.store.setDisabled(DefaultTenantID, sub, true)
+	if err := f.t.Users().SetDisabled(ctx, sub, true); err != nil {
+		t.Fatal(err)
+	}
 	_, err = f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw})
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
 	_, err = f.t.Session(ctx, issued.Token)
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidSession)
-	if ev := f.obs.take(); len(ev) != 3 || ev[1].Code != CodeAccountDisabled || ev[2].Code != CodeAccountDisabled {
+	if ev := f.obs.take(); len(ev) != 4 || ev[1].Op != OpSetUserDisabled || ev[2].Code != CodeAccountDisabled || ev[3].Code != CodeAccountDisabled {
 		t.Errorf("events for a disabled user = %+v", ev)
 	}
 	// Disabling is not signing out: the session works again once the
 	// user is enabled.
-	f.store.setDisabled(DefaultTenantID, sub, false)
+	if err := f.t.Users().SetDisabled(ctx, sub, false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.t.Session(ctx, issued.Token); err != nil {
 		t.Errorf("Session after enabling the user: %v", err)
 	}
@@ -273,7 +266,7 @@ func TestSessions(t *testing.T) {
 	f := newFixture(t, func(c *Config) {
 		c.Tenant = &TenantSettings{Session: SessionPolicy{IdleTimeout: time.Hour, AbsoluteTimeout: 3 * time.Hour}}
 	})
-	_, issued := f.signUp(t, "alice@example.com")
+	_, issued := f.createPasswordSession(t, "alice@example.com")
 	if want := f.clock.now().Add(3 * time.Hour); !issued.ExpiresAt.Equal(want) {
 		t.Errorf("ExpiresAt = %v, want %v", issued.ExpiresAt, want)
 	}
@@ -328,7 +321,7 @@ func TestSessions(t *testing.T) {
 
 func TestSessionsAreBoundToTheirTenant(t *testing.T) {
 	f := newFixture(t, nil)
-	_, issued := f.signUp(t, "alice@example.com")
+	_, issued := f.createPasswordSession(t, "alice@example.com")
 	other, err := f.a.newTenant("other", TenantSettings{})
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +340,7 @@ func TestSessionsAreBoundToTheirTenant(t *testing.T) {
 
 func TestSessionOfDeletedUser(t *testing.T) {
 	f := newFixture(t, nil)
-	sub, issued := f.signUp(t, "alice@example.com")
+	sub, issued := f.createPasswordSession(t, "alice@example.com")
 	f.store.mu.Lock()
 	delete(f.store.identities, tenantKey{DefaultTenantID, sub})
 	f.store.mu.Unlock()
@@ -361,7 +354,7 @@ func TestSessionOfDeletedUser(t *testing.T) {
 
 func TestImportPasswordHash(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.Password.Pepper = &Pepper{ID: "p1", Key: make([]byte, 32)} })
-	sub, _ := f.signUp(t, "alice@example.com")
+	sub, _ := f.createPasswordSession(t, "alice@example.com")
 	users := f.t.Users()
 
 	legacy, err := bcrypt.GenerateFromPassword([]byte("imported password"), bcrypt.MinCost)
@@ -415,7 +408,7 @@ func TestRetiredPepperIsReplaced(t *testing.T) {
 	k1, k2 := make([]byte, 32), make([]byte, 32)
 	k2[0] = 1
 	old := newAuth(&PasswordPolicy{Pepper: &Pepper{ID: "k1", Key: k1}})
-	if _, err := old.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
+	if _, err := old.Users().CreatePassword(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
 		t.Fatal(err)
 	}
 	cur := newAuth(&PasswordPolicy{Pepper: &Pepper{ID: "k2", Key: k2}, RetiredPeppers: []Pepper{{ID: "k1", Key: k1}}})
@@ -457,7 +450,7 @@ func TestHooks(t *testing.T) {
 			},
 		}
 	})
-	sub, _ := f.signUp(t, "Alice@example.com")
+	sub, _ := f.createPasswordSession(t, "Alice@example.com")
 	if sub != "user-alice@example.com" {
 		t.Errorf("subject = %q, want the ID InsertUser returned", sub)
 	}
@@ -466,9 +459,9 @@ func TestHooks(t *testing.T) {
 		t.Errorf("hook calls = %q, want %q", calls, want)
 	}
 	for _, email := range []string{"fail-insert@example.com", "fail-created@example.com", "empty@example.com"} {
-		_, err := f.t.SignUp(ctx, SignUp{Email: email, Password: pw})
+		_, err := f.t.Users().CreatePassword(ctx, SignUp{Email: email, Password: pw})
 		if err == nil || CodeOf(err) != "" {
-			t.Errorf("SignUp(%s): err = %v, want a hook failure", email, err)
+			t.Errorf("CreatePassword(%s): err = %v, want a hook failure", email, err)
 		}
 		// Nothing was created, so the email is still free.
 		if _, _, err := f.store.PasswordByEmail(ctx, DefaultTenantID, email); !errors.Is(err, core.ErrNotFound) {
@@ -479,15 +472,15 @@ func TestHooks(t *testing.T) {
 
 func TestObserver(t *testing.T) {
 	f := newFixture(t, nil)
-	sub, issued := f.signUp(t, "alice@example.com")
-	_, _ = f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw})
+	sub, issued := f.createPasswordSession(t, "alice@example.com")
+	_, _ = f.t.Users().CreatePassword(ctx, SignUp{Email: "alice@example.com", Password: pw})
 	_ = f.t.SignOut(ctx, issued.Token)
 	_, _ = f.t.Session(ctx, issued.Token)
 	got := f.obs.take()
 	want := []Event{
-		{Tenant: DefaultTenantID, Op: OpSignUp, Outcome: OutcomeSuccess, Subject: sub},
-		{Tenant: DefaultTenantID, Op: OpSession, Outcome: OutcomeSuccess, Subject: sub},
-		{Tenant: DefaultTenantID, Op: OpSignUp, Outcome: OutcomeRejected, Code: CodeAccountExists},
+		{Tenant: DefaultTenantID, Op: OpCreatePasswordUser, Outcome: OutcomeSuccess, Subject: sub},
+		{Tenant: DefaultTenantID, Op: OpSignIn, Outcome: OutcomeSuccess, Subject: sub},
+		{Tenant: DefaultTenantID, Op: OpCreatePasswordUser, Outcome: OutcomeRejected, Code: CodeAccountExists},
 		{Tenant: DefaultTenantID, Op: OpSignOut, Outcome: OutcomeSuccess},
 		{Tenant: DefaultTenantID, Op: OpSession, Outcome: OutcomeRejected, Code: CodeInvalidSession},
 	}
@@ -507,7 +500,7 @@ func TestObserver(t *testing.T) {
 	f = newFixture(t, func(c *Config) {
 		c.Observer = ObserverFunc(func(context.Context, Event) { panic("observer bug") })
 	})
-	f.signUp(t, "alice@example.com")
+	f.createPasswordSession(t, "alice@example.com")
 }
 
 // failingStore fails every operation, as a database outage would.
@@ -531,8 +524,11 @@ func (failingStore) SetPassword(context.Context, string, string, string) error {
 
 func TestStoreFailuresAreNotRejections(t *testing.T) {
 	healthy := newFixture(t, nil)
-	_, issued := healthy.signUp(t, "alice@example.com")
-	f := newFixture(t, func(c *Config) { c.Store = failingStore{healthy.store} })
+	_, issued := healthy.createPasswordSession(t, "alice@example.com")
+	f := newFixture(t, func(c *Config) {
+		c.Store = failingStore{healthy.store}
+		c.Mailer = &testMailer{}
+	})
 	_, errUp := f.t.SignUp(ctx, SignUp{Email: "bob@example.com", Password: pw})
 	_, errIn := f.t.SignIn(ctx, Password{Email: "alice@example.com", Password: pw})
 	_, errSession := f.t.Session(ctx, issued.Token)

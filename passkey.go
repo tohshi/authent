@@ -267,19 +267,21 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 		return &Result{Next: StepDone, Session: &IssuedSession{Token: newToken, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, id.ID, nil
 	}
 	principals := []authn.Principal{{Subject: id.ID, Method: authn.MethodWebAuthn, AuthTime: t.a.now()}}
+	var returnTo string
 	if expectedMFA != "" {
-		mfa, err := t.takePending(ctx, expectedMFA, "mfa")
+		subject, mfa, err := t.takeMFA(ctx, expectedMFA)
 		if err != nil {
 			return nil, "", err
 		}
-		if mfa.Subject != id.ID {
+		if subject != id.ID {
 			return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 		}
-		principals = append([]authn.Principal{{Subject: id.ID, Method: firstFactor(mfa), AuthTime: t.a.now()}}, principals...)
+		principals = append([]authn.Principal{{Subject: id.ID, Method: mfa.Method, AuthTime: t.a.now()}}, principals...)
+		returnTo = mfa.ReturnTo
 	}
 	token, s, err := t.sessions.CreateFactors(ctx, principals...)
 	if err != nil {
 		return nil, "", fmt.Errorf("authent: creating passkey session: %w", err)
 	}
-	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, id.ID, nil
+	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}, ReturnTo: returnTo}, id.ID, nil
 }

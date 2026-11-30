@@ -161,15 +161,17 @@ func (m *MemoryStore) ReplacePassword(_ context.Context, tenant, id, old, hash s
 	return true, nil
 }
 
-// setDisabled marks a user as disabled, for tests.
-func (m *MemoryStore) setDisabled(tenant, id string, disabled bool) {
+func (m *MemoryStore) SetIdentityDisabled(_ context.Context, tenant, id string, disabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
-	if i, ok := m.identities[k]; ok {
-		i.Disabled = disabled
-		m.identities[k] = i
+	i, ok := m.identities[k]
+	if !ok {
+		return core.ErrNotFound
 	}
+	i.Disabled = disabled
+	m.identities[k] = i
+	return nil
 }
 
 // Ephemeral returns the sessions kept in m.

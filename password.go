@@ -8,7 +8,6 @@ import (
 	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/password"
-	"github.com/tohshi/authent/store"
 )
 
 // SignUp is a request to create an account.
@@ -40,9 +39,10 @@ func (RecoveryCode) credential() {}
 
 func (Password) credential() {}
 
-// SignUp creates an account with an email address and password and signs
-// the user in. The password must satisfy the PasswordPolicy. An email that
-// already has an account in the tenant fails with CodeAccountExists.
+// SignUp starts self-service registration with an email address and password.
+// It requires Config.Mailer and a password that satisfies the PasswordPolicy.
+// New and existing addresses both return StepVerifyEmail without a session.
+// To provision accounts from trusted application code, use Users.CreatePassword.
 func (t *Tenant) SignUp(ctx context.Context, in SignUp) (*Result, error) {
 	o := t.observe(OpSignUp)
 	res, subject, err := t.signUp(ctx, in)
@@ -50,50 +50,54 @@ func (t *Tenant) SignUp(ctx context.Context, in SignUp) (*Result, error) {
 }
 
 func (t *Tenant) signUp(ctx context.Context, in SignUp) (*Result, string, error) {
-	a := t.a
 	if err := t.usable(); err != nil {
 		return nil, "", err
 	}
-	if a.hasher == nil {
+	if t.a.mailer == nil {
 		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	id, err := t.createPasswordUser(ctx, in)
+	switch {
+	case errors.Is(err, core.ErrExists):
+		return &Result{Next: StepVerifyEmail}, "", nil
+	case err != nil:
+		return nil, "", err
+	}
+	if err := t.sendFlowToken(ctx, id.ID, id.Email, "verify"); err != nil {
+		return nil, "", err
+	}
+	return &Result{Next: StepVerifyEmail}, id.ID, nil
+}
+
+func (t *Tenant) createPasswordUser(ctx context.Context, in SignUp) (core.Identity, error) {
+	a := t.a
+	if a.hasher == nil {
+		return core.Identity{}, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	email, err := NormalizeEmail(in.Email)
 	if err != nil {
-		return nil, "", err
+		return core.Identity{}, err
 	}
 	if len(in.Password) > a.maxBytes {
 		// Sign-in rejects longer input, whatever its normal form.
-		return nil, "", reject(ErrInvalidInput, CodePasswordTooLong)
+		return core.Identity{}, reject(ErrInvalidInput, CodePasswordTooLong)
 	}
 	hash, err := a.policy.Hash(ctx, a.hasher, in.Password)
 	if err != nil {
-		return nil, "", policyError(err)
+		return core.Identity{}, policyError(err)
 	}
 	id, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: email}, hash, a.coreHooks())
 	switch {
 	case errors.Is(err, core.ErrExists):
-		if a.mailer != nil {
-			return &Result{Next: StepVerifyEmail}, "", nil
-		}
-		return nil, "", reject(ErrConflict, CodeAccountExists)
+		return core.Identity{}, core.ErrExists
 	case err != nil:
-		return nil, "", fmt.Errorf("authent: creating user: %w", err)
+		return core.Identity{}, fmt.Errorf("authent: creating user: %w", err)
 	}
 	// A reused ID must not inherit sessions of a deleted user.
 	if err := a.ephemeral.DeleteSessions(ctx, t.id, id.ID); err != nil {
-		return nil, "", fmt.Errorf("authent: clearing sessions of new user: %w", err)
+		return core.Identity{}, fmt.Errorf("authent: clearing sessions of new user: %w", err)
 	}
-	if a.mailer != nil {
-		if err := t.sendFlowToken(ctx, id.ID, id.Email, "verify"); err != nil {
-			return nil, "", err
-		}
-		return &Result{Next: StepVerifyEmail}, id.ID, nil
-	}
-	res, err := t.issue(ctx, id.ID, authn.MethodPassword)
-	if err != nil {
-		return nil, "", err
-	}
-	return res, id.ID, nil
+	return id, nil
 }
 
 // policyError turns a rejection by the password policy into an *Error.
@@ -194,7 +198,7 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, strin
 	if err != nil {
 		return nil, "", code, err
 	}
-	mfa, err := t.secondFactorResult(ctx, subject, authn.MethodPassword)
+	mfa, err := t.secondFactorResult(ctx, subject, mfaState{Method: authn.MethodPassword})
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -207,7 +211,7 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password) (*Result, strin
 
 // secondFactorResult returns StepSecondFactor if subject has a second
 // factor, after passing first, or nil.
-func (t *Tenant) secondFactorResult(ctx context.Context, subject string, first authn.Method) (*Result, error) {
+func (t *Tenant) secondFactorResult(ctx context.Context, subject string, state mfaState) (*Result, error) {
 	var factors []FactorKind
 	_, lookupErr := t.a.core.TOTP(ctx, t.id, subject)
 	switch {
@@ -231,22 +235,13 @@ func (t *Tenant) secondFactorResult(ctx context.Context, subject string, first a
 		factors = append(factors, FactorPasskey)
 	}
 	if len(factors) > 0 {
-		pending, err := t.newPending(ctx, "mfa", subject, []byte(first))
+		pending, err := t.newMFAPending(ctx, subject, state)
 		if err != nil {
 			return nil, err
 		}
 		return &Result{Next: StepSecondFactor, Pending: pending, Factors: factors}, nil
 	}
 	return nil, nil
-}
-
-// firstFactor returns the method that a user passed before the "mfa"
-// pending flow p.
-func firstFactor(p store.Pending) authn.Method {
-	if authn.Method(p.Data) == authn.MethodSocial {
-		return authn.MethodSocial
-	}
-	return authn.MethodPassword
 }
 
 // authenticatePassword checks a password without issuing a session. It is

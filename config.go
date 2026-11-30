@@ -22,8 +22,7 @@ type Config struct {
 	// Ephemeral, if set, keeps sessions and other short-lived data instead
 	// of Store.
 	Ephemeral store.Store
-	// Password enables sign-up and sign-in with a password. Nil disables
-	// passwords.
+	// Password enables passwords. Self-service sign-up also needs Mailer.
 	Password *PasswordPolicy
 	// Secrets encrypts the secrets that authent stores, such as TOTP
 	// keys. It is required with TOTP. Use AESGCM.
@@ -31,6 +30,7 @@ type Config struct {
 	// TOTP enables authenticator-app codes and recovery codes.
 	TOTP *TOTPPolicy
 	// Mailer sends single-use password reset and verification tokens.
+	// It is required for self-service sign-up.
 	Mailer Mailer
 	// Passkey enables passkeys, in tenants that have origins.
 	Passkey *PasskeyPolicy
