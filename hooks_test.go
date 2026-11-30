@@ -144,3 +144,54 @@ func TestObserverIncludesBoundedClientInfo(t *testing.T) {
 		t.Fatalf("events = %+v", events)
 	}
 }
+
+func TestCustomClaimsForOAuthServiceGrants(t *testing.T) {
+	f := serviceFixture(t)
+	var req ClaimsRequest
+	var injectActor bool
+	f.a.hooks.Claims = func(_ context.Context, in ClaimsRequest) (map[string]any, error) {
+		req = in
+		if injectActor {
+			return map[string]any{"act": map[string]any{"sub": "unexpected"}}, nil
+		}
+		return map[string]any{"app_subject": in.Subject}, nil
+	}
+	client := OAuthTokenRequest{
+		GrantType: GrantClientCredentials, Resource: filesResource,
+		Client: OAuthClientAuth{ID: "worker", Secret: workerSecret},
+	}
+	out, err := f.t.Token(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !req.SubjectIsClient || req.Subject != "worker" || req.Target != ClaimsAccessToken ||
+		jwtPart(t, out.AccessToken, 1)["app_subject"] != "worker" {
+		t.Errorf("client claims request = %+v", req)
+	}
+
+	alice, issued := f.createPasswordSession(t, "alice@example.com")
+	user := filesToken(t, f.t, issued.Token)
+	exchange := OAuthTokenRequest{
+		GrantType: GrantTokenExchange, Resource: mailResource, SubjectToken: user.AccessToken,
+		SubjectTokenType: tokenTypeAccess, Client: OAuthClientAuth{ID: "files-server", Secret: serverSecret},
+	}
+	out, err = f.t.Token(ctx, exchange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := jwtPart(t, out.AccessToken, 1)
+	if actor, ok := claims["act"].(map[string]any); !ok || actor["sub"] != "files-server" || claims["app_subject"] != alice {
+		t.Errorf("exchanged claims = %v", claims)
+	}
+	if req.SubjectIsClient || req.Subject != alice || req.ClientID != "files-server" ||
+		req.Audience != mailResource || !slices.Equal(req.Scopes, []string{"files:read"}) {
+		t.Errorf("exchange claims request = %+v", req)
+	}
+
+	injectActor = true
+	for _, in := range []OAuthTokenRequest{client, exchange} {
+		if out, err := f.t.Token(ctx, in); out != nil || err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("%s issued a token with a custom actor: %v", in.GrantType, err)
+		}
+	}
+}
