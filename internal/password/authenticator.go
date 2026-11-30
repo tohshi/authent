@@ -71,7 +71,7 @@ func WithObserver(o authn.Observer) AuthenticatorOption {
 func NewAuthenticator(store CredentialStore, hasher *Hasher, opts ...AuthenticatorOption) (*Authenticator, error) {
 	// Unknown users are verified against this hash so that the response
 	// time does not reveal whether a username exists.
-	dummy, err := hasher.Hash("authent-dummy-password")
+	dummy, err := hasher.Hash(context.Background(), "authent-dummy-password")
 	if err != nil {
 		return nil, err
 	}
@@ -104,16 +104,18 @@ func (a *Authenticator) authenticate(ctx context.Context, username, password str
 	cred, err := a.store.LookupCredential(ctx, username)
 	switch {
 	case errors.Is(err, ErrUserNotFound):
-		_ = a.hasher.Verify(password, a.dummyHash)
+		_ = a.hasher.Verify(ctx, password, a.dummyHash)
 		return authn.Principal{}, errUnknownUser
 	case err != nil:
 		return authn.Principal{}, fmt.Errorf("password: looking up credential: %w", err)
 	}
 
-	stored, err := a.hasher.verify(password, cred.Hash)
+	stored, err := a.hasher.verify(ctx, password, cred.Hash)
 	switch {
 	case errors.Is(err, ErrMismatch):
 		return authn.Principal{}, ErrInvalidCredentials
+	case ctx.Err() != nil:
+		return authn.Principal{}, err
 	case err != nil:
 		return authn.Principal{}, fmt.Errorf("password: stored hash for %q: %w", cred.Subject, err)
 	}
@@ -133,7 +135,7 @@ func (a *Authenticator) rehashIfNeeded(ctx context.Context, subject string, stor
 	if !ok || stored.current(a.hasher) {
 		return nil
 	}
-	hash, err := a.hasher.hash(password, stored.normalized())
+	hash, err := a.hasher.hash(ctx, password, stored.normalized())
 	if err != nil {
 		return err
 	}

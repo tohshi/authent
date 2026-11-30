@@ -36,14 +36,14 @@ func TestVerifyLegacyVectors(t *testing.T) {
 	for _, v := range loadLegacyVectors(t) {
 		scheme, _, _ := strings.Cut(strings.TrimPrefix(v.Hash, "$"), "$")
 		schemes[scheme] = true
-		if err := h.Verify(v.Password, v.Hash); err != nil {
+		if err := h.Verify(t.Context(), v.Password, v.Hash); err != nil {
 			t.Errorf("%s: Verify(%q, %q) = %v", v.Source, v.Password, v.Hash, err)
 		}
-		if err := h.Verify(v.Password+"x", v.Hash); !errors.Is(err, ErrMismatch) {
+		if err := h.Verify(t.Context(), v.Password+"x", v.Hash); !errors.Is(err, ErrMismatch) {
 			t.Errorf("%s: wrong password: %v", v.Source, err)
 		}
 		if nfc := norm.NFC.String(v.Password); nfc != v.Password {
-			if err := h.Verify(nfc, v.Hash); !errors.Is(err, ErrMismatch) {
+			if err := h.Verify(t.Context(), nfc, v.Hash); !errors.Is(err, ErrMismatch) {
 				t.Errorf("%s: legacy hash matched the NFC form: %v", v.Source, err)
 			}
 		}
@@ -108,11 +108,45 @@ func TestVerifyLegacyRejectsMalformed(t *testing.T) {
 		"PBKDF2 SHA-1 (not supported)":  "pbkdf2_sha1$1000$salt0Django0$" + b64Key,
 		"PBKDF2 missing key":            "pbkdf2_sha256$1000$salt0Django0",
 	} {
-		if err := h.Verify("password", encoded); !errors.Is(err, ErrMalformedHash) {
+		if err := h.Verify(t.Context(), "password", encoded); !errors.Is(err, ErrMalformedHash) {
 			t.Errorf("%s: Verify(%q) = %v, want ErrMalformedHash", name, encoded, err)
 		}
 		if _, err := h.NeedsRehash(encoded); !errors.Is(err, ErrMalformedHash) {
 			t.Errorf("%s: NeedsRehash(%q) = %v, want ErrMalformedHash", name, encoded, err)
+		}
+	}
+}
+
+// TestLegacyCostBounds checks the bounds without hashing: NeedsRehash
+// only parses.
+func TestLegacyCostBounds(t *testing.T) {
+	const (
+		bcryptBody = "Prdz0770Nsm/lnTairfMbOWYXKWxntmriGMhQ1QtqW0EPWeiSrJre"
+		hexKey     = "1eb96390101198058fabc823c2828ec6bb16f20367ace5825029b0df37add0f9eddd1289e16f1150b09f87e13ebf8efc4b34054a1d160535f3dd08a5363d1444"
+		b64Key     = "Lb+TCkRNEJYd+JofL7BseXb3wBrVS2/o9XKL1RHIUf8="
+	)
+	h := newTestHasher(t)
+	for encoded, ok := range map[string]bool{
+		"$2b$12$" + bcryptBody: true,
+		"$2b$14$" + bcryptBody: true,
+		"$2b$15$" + bcryptBody: false,
+		// Werkzeug's default, then N·r·p at and above the bound.
+		"scrypt:32768:8:1$salt0Werkzeug0$" + hexKey:    true,
+		"scrypt:131072:8:4$salt0Werkzeug0$" + hexKey:   true,
+		"scrypt:131072:8:5$salt0Werkzeug0$" + hexKey:   false,
+		"scrypt:1024:8:512$salt0Werkzeug0$" + hexKey:   true,
+		"scrypt:1024:8:513$salt0Werkzeug0$" + hexKey:   false,
+		"scrypt:524288:8:1$salt0Werkzeug0$" + hexKey:   false, // 512 MiB
+		"pbkdf2_sha256$1000000$salt0Django0$" + b64Key: true,
+		"pbkdf2_sha256$2000000$salt0Django0$" + b64Key: true,
+		"pbkdf2_sha256$2000001$salt0Django0$" + b64Key: false,
+	} {
+		_, err := h.NeedsRehash(encoded)
+		if ok && err != nil {
+			t.Errorf("%s rejected: %v", encoded, err)
+		}
+		if !ok && !errors.Is(err, ErrMalformedHash) {
+			t.Errorf("%s: NeedsRehash = %v, want ErrMalformedHash", encoded, err)
 		}
 	}
 }
@@ -138,11 +172,11 @@ func TestAuthenticateUpgradesLegacyHash(t *testing.T) {
 		if needs, err := h.NeedsRehash(upgraded); err != nil || needs || !strings.HasPrefix(upgraded, "$argon2id$") {
 			t.Fatalf("%s: upgraded hash %q is not current", v.Source, upgraded)
 		}
-		if err := h.Verify(v.Password, upgraded); err != nil {
+		if err := h.Verify(t.Context(), v.Password, upgraded); err != nil {
 			t.Fatalf("%s: upgraded hash does not verify: %v", v.Source, err)
 		}
 		if nfc := norm.NFC.String(v.Password); nfc != v.Password {
-			if err := h.Verify(nfc, upgraded); !errors.Is(err, ErrMismatch) {
+			if err := h.Verify(t.Context(), nfc, upgraded); !errors.Is(err, ErrMismatch) {
 				t.Fatalf("%s: upgraded hash started normalizing: %v", v.Source, err)
 			}
 		}

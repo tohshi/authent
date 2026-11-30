@@ -116,6 +116,11 @@ func (u *Users) sessionSubject(ctx context.Context, id string) (string, error) {
 // current Argon2id hash is only used to verify the password: the next
 // successful sign-in replaces it.
 //
+// The cost limits admit the defaults of common systems: Argon2id with at
+// most 1 GiB, 32 passes and 4 GiB of memory times passes; bcrypt cost 14;
+// scrypt with N·r·p up to 2^22 and 256 MiB of memory; PBKDF2 with
+// 2,000,000 iterations.
+//
 // The user must exist; otherwise it fails with CodeUserNotFound. To import
 // many users in one transaction, pass a context from sqlstore.WithTx.
 func (u *Users) ImportPasswordHash(ctx context.Context, id, hash string) error {

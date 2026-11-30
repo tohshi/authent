@@ -34,8 +34,16 @@ type Config struct {
 	Mailer Mailer
 	// Passkey enables passkeys, in tenants that have origins.
 	Passkey *PasskeyPolicy
-	// HTTPClient sends the requests to social login providers. The
-	// default is a client that times out after 10 seconds.
+	// HTTPClient sends the requests to social login providers:
+	// discovery, token, key set, UserInfo and GitHub API requests. The
+	// issuer of an OpenID Provider is tenant data, which a tenant
+	// administrator may choose, so the default client connects only to
+	// public IP addresses, uses no proxy, follows redirects only within
+	// the origin of a request, and times out after 10 seconds. A client
+	// set here is trusted to make these decisions itself: set one to
+	// reach an identity provider on a private network or through a
+	// proxy, and restrict it if tenant administrators are less trusted
+	// than the operator.
 	HTTPClient *http.Client
 	// ClientMetadataHTTPClient overrides the HTTPS client for Client ID
 	// Metadata Documents. A custom non-http.Transport RoundTripper is

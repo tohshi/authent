@@ -95,7 +95,7 @@ func (p *Policy) Hash(ctx context.Context, hasher *Hasher, password string) (str
 	if err != nil {
 		return "", err
 	}
-	return hasher.hash(normalized, true)
+	return hasher.hash(ctx, normalized, true)
 }
 
 func (p *Policy) check(ctx context.Context, password string) (string, error) {

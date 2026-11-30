@@ -35,29 +35,29 @@ const pepperedReferenceHash = "$argon2id$v=19$m=64,t=1,p=1,keyid=k1,norm=nfc$c29
 func TestVerifyPepperedReferenceVector(t *testing.T) {
 	h := newPepperedHasher(t, WithPepper("k1", pepper1))
 	for _, pw := range []string{"café", "café"} {
-		if err := h.Verify(pw, pepperedReferenceHash); err != nil {
+		if err := h.Verify(t.Context(), pw, pepperedReferenceHash); err != nil {
 			t.Fatalf("Verify(%q) = %v", pw, err)
 		}
 	}
 	wrongKey := newPepperedHasher(t, WithPepper("k1", pepper2))
-	if err := wrongKey.Verify("café", pepperedReferenceHash); !errors.Is(err, ErrMismatch) {
+	if err := wrongKey.Verify(t.Context(), "café", pepperedReferenceHash); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("Verify with another key under the same ID = %v, want ErrMismatch", err)
 	}
 }
 
 func TestPepperHashAndVerify(t *testing.T) {
 	h := newPepperedHasher(t, WithPepper("k1", pepper1))
-	encoded, err := h.Hash("s3cret")
+	encoded, err := h.Hash(t.Context(), "s3cret")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(encoded, "$argon2id$v=19$m=64,t=1,p=1,keyid=k1$") {
 		t.Fatalf("unexpected encoding: %s", encoded)
 	}
-	if err := h.Verify("s3cret", encoded); err != nil {
+	if err := h.Verify(t.Context(), "s3cret", encoded); err != nil {
 		t.Fatalf("Verify(correct) = %v", err)
 	}
-	if err := h.Verify("wrong", encoded); !errors.Is(err, ErrMismatch) {
+	if err := h.Verify(t.Context(), "wrong", encoded); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("Verify(wrong) = %v, want ErrMismatch", err)
 	}
 	if needs, err := h.NeedsRehash(encoded); err != nil || needs {
@@ -68,7 +68,7 @@ func TestPepperHashAndVerify(t *testing.T) {
 		newTestHasher(t),
 		newPepperedHasher(t, WithPepper("k2", pepper2)),
 	} {
-		if err := other.Verify("s3cret", encoded); !errors.Is(err, ErrUnknownPepper) {
+		if err := other.Verify(t.Context(), "s3cret", encoded); !errors.Is(err, ErrUnknownPepper) {
 			t.Fatalf("Verify with unknown key ID = %v, want ErrUnknownPepper", err)
 		}
 		if _, err := other.NeedsRehash(encoded); !errors.Is(err, ErrUnknownPepper) {
@@ -79,11 +79,11 @@ func TestPepperHashAndVerify(t *testing.T) {
 
 func TestPepperRotation(t *testing.T) {
 	old := newPepperedHasher(t, WithPepper("k1", pepper1))
-	oldHash, _ := old.Hash("s3cret")
-	plainHash, _ := newTestHasher(t).Hash("s3cret")
+	oldHash, _ := old.Hash(t.Context(), "s3cret")
+	plainHash, _ := newTestHasher(t).Hash(t.Context(), "s3cret")
 
 	rotated := newPepperedHasher(t, WithPepper("k2", pepper2), WithRetiredPepper("k1", pepper1))
-	newHash, _ := rotated.Hash("s3cret")
+	newHash, _ := rotated.Hash(t.Context(), "s3cret")
 	for _, tc := range []struct {
 		name, encoded string
 		needsRehash   bool
@@ -92,7 +92,7 @@ func TestPepperRotation(t *testing.T) {
 		{"no pepper", plainHash, true},
 		{"current pepper", newHash, false},
 	} {
-		if err := rotated.Verify("s3cret", tc.encoded); err != nil {
+		if err := rotated.Verify(t.Context(), "s3cret", tc.encoded); err != nil {
 			t.Errorf("%s: Verify = %v", tc.name, err)
 		}
 		if needs, err := rotated.NeedsRehash(tc.encoded); err != nil || needs != tc.needsRehash {
@@ -132,16 +132,16 @@ func TestAuthenticateRotatesPepper(t *testing.T) {
 	if _, err := a.Authenticate(context.Background(), "bob", bcryptHash.Password); err != nil {
 		t.Fatal(err)
 	}
-	if got := store.updated["u-1"]; !strings.Contains(got, ",keyid=k2,norm=nfc$") || h.Verify("café", got) != nil {
+	if got := store.updated["u-1"]; !strings.Contains(got, ",keyid=k2,norm=nfc$") || h.Verify(t.Context(), "café", got) != nil {
 		t.Fatalf("rotated hash %q does not use k2 with NFC", got)
 	}
-	if got := store.updated["u-2"]; !strings.Contains(got, ",keyid=k2$") || h.Verify(bcryptHash.Password, got) != nil {
+	if got := store.updated["u-2"]; !strings.Contains(got, ",keyid=k2$") || h.Verify(t.Context(), bcryptHash.Password, got) != nil {
 		t.Fatalf("upgraded legacy hash %q does not use k2", got)
 	}
 }
 
 func TestAuthenticateUnknownPepperFailsClosed(t *testing.T) {
-	encoded, _ := newPepperedHasher(t, WithPepper("k1", pepper1)).Hash("s3cret")
+	encoded, _ := newPepperedHasher(t, WithPepper("k1", pepper1)).Hash(t.Context(), "s3cret")
 	store := &fakeStore{creds: map[string]Credential{"alice": {Subject: "u-1", Hash: encoded}}}
 	a, _ := NewAuthenticator(store, newTestHasher(t))
 	_, err := a.Authenticate(context.Background(), "alice", "s3cret")
@@ -178,9 +178,9 @@ func TestNewHasherRejectsInvalidPepper(t *testing.T) {
 func TestPepperKeyIsCopied(t *testing.T) {
 	key := append([]byte(nil), pepper1...)
 	h := newPepperedHasher(t, WithPepper("k1", key))
-	encoded, _ := h.Hash("s3cret")
+	encoded, _ := h.Hash(t.Context(), "s3cret")
 	key[0] ^= 1
-	if err := h.Verify("s3cret", encoded); err != nil {
+	if err := h.Verify(t.Context(), "s3cret", encoded); err != nil {
 		t.Fatalf("caller's later write to the key changed the pepper: %v", err)
 	}
 }
@@ -197,7 +197,7 @@ func TestVerifyRejectsMalformedKeyID(t *testing.T) {
 		"m=64,t=1,p=1,keyid=" + strings.Repeat("k", 17),
 	} {
 		encoded := "$argon2id$v=19$" + costs + tail
-		if err := h.Verify("café", encoded); !errors.Is(err, ErrMalformedHash) {
+		if err := h.Verify(t.Context(), "café", encoded); !errors.Is(err, ErrMalformedHash) {
 			t.Errorf("Verify(%q) = %v, want ErrMalformedHash", encoded, err)
 		}
 	}

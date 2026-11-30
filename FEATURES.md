@@ -12,8 +12,8 @@ This list describes the API on `main`.
 | Password sign-in | `Tenant.SignIn` verifies a dummy hash for unknown users. Disabled users get the same error as an incorrect password. |
 | Email normalization | WHATWG email syntax with an ASCII local part, A-label domains, lowercase, and a 254-byte limit. `NormalizeEmail` is available for migrations. |
 | Password policy | Defaults to 15–1024 Unicode code points after NFC normalization. Supports an exact-match blocklist and Pwned Passwords range queries. A breach check must succeed for the request to proceed. |
-| Password hashing | Argon2id PHC hashes use bounded parameters. The defaults follow the RFC 9106 second recommendation of 64 MiB, three passes, and four lanes. Optional HMAC-SHA-256 peppers carry a key ID, and hashes using retired peppers are upgraded on sign-in. |
-| Password import | `Users.ImportPasswordHash` accepts Argon2id, bcrypt, Werkzeug scrypt, and Django PBKDF2-SHA256 with bounded costs. Outdated hashes are upgraded on successful password sign-in. |
+| Password hashing | Argon2id PHC hashes use bounded parameters. Hashing waits for one of `GOMAXPROCS` slots, and a request that is abandoned while waiting is not hashed. The defaults follow the RFC 9106 second recommendation of 64 MiB, three passes, and four lanes. Optional HMAC-SHA-256 peppers carry a key ID, and hashes using retired peppers are upgraded on sign-in. |
+| Password import | `Users.ImportPasswordHash` accepts Argon2id, bcrypt, Werkzeug scrypt, and Django PBKDF2-SHA256 with costs bounded near common defaults: Argon2id up to 1 GiB, 32 passes and 4 GiB·passes, bcrypt cost 14, scrypt N·r·p up to 2^22 and 256 MiB, and PBKDF2 2,000,000 iterations. Outdated hashes are upgraded on successful password sign-in. |
 | Trusted provisioning | `Users.CreatePassword` creates a password account and returns its ID. `InsertUser` and `UserCreated` run inside the creation transaction. |
 | Suspension and deletion | `Users.SetDisabled` changes a mapped boolean or timestamp flag. `Users.Delete` removes the user, credentials, and live relationships in one transaction. |
 | Email verification and password reset | Single-use tokens expire after 30 minutes. A sign-up password takes effect only when its verification token is used. Password reset revokes existing sessions. A failing Mailer does not change the response. |
@@ -30,6 +30,7 @@ This list describes the API on `main`.
 | Account linking | Automatic linking requires a trusted provider and verified addresses on both sides, and happens after the user's second factor. Users can also link from a recent session and manage links with `Users.Links` and `Users.Unlink`. |
 | Unverified addresses | With a `Mailer`, sign-in with an address that a trusted provider has not verified yields `link_required` whether the address is new or already in use. Verifying an address by email removes links created before it was verified. |
 | Login continuation | A social login can resume the original request or OpenID Connect interaction after MFA. |
+| Provider requests | Without `Config.HTTPClient`, provider requests reach only public IP addresses, use no proxy, and follow redirects only within one origin, since tenant administrators choose OpenID issuers. A failed discovery is retried after 30 seconds. |
 
 ## Sessions
 

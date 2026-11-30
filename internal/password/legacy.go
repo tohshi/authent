@@ -13,13 +13,17 @@ import (
 	"golang.org/x/crypto/scrypt"
 )
 
-// Bounds applied to legacy hashes. Each is well above the current default
-// of the library that creates the format.
+// Bounds applied to legacy hashes. Each is above the current default of
+// the systems that create the format, so that their hashes import, but
+// low enough that a hash cannot make a sign-in take seconds of CPU:
+// bcrypt defaults to cost 10 to 12; Werkzeug's scrypt to N=2^15, r=8,
+// p=1 (32 MiB, N·r·p = 2^18); Django's PBKDF2 to about a million
+// iterations in its current releases.
 const (
-	maxBcryptCost        = 16
+	maxBcryptCost        = 14
 	maxScryptMemoryBytes = 256 << 20
-	maxScryptWork        = 1 << 24
-	maxPBKDF2Iterations  = 10_000_000
+	maxScryptWork        = 1 << 22
+	maxPBKDF2Iterations  = 2_000_000
 )
 
 // legacy hashes are verified against the raw password bytes, as the systems

@@ -107,7 +107,7 @@ func New(c Config) (*Auth, error) {
 		return nil, errors.New("authent: MFA requires a PendingStore")
 	}
 	if a.httpClient == nil {
-		a.httpClient = &http.Client{Timeout: 10 * time.Second}
+		a.httpClient = newProviderClient()
 	}
 	if a.githubWeb == "" {
 		a.githubWeb, a.githubAPI = "https://github.com", "https://api.github.com"
@@ -190,7 +190,7 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 	}
 	// Unknown users are verified against this hash so that the response
 	// time does not reveal whether an account exists.
-	dummy, err := h.Hash("authent-dummy-password")
+	dummy, err := h.Hash(context.Background(), "authent-dummy-password")
 	if err != nil {
 		return fmt.Errorf("authent: %w", err)
 	}

@@ -57,8 +57,16 @@ type connector interface {
 // metadata is discovered again.
 const connectorTTL = time.Hour
 
+// connectorFailureTTL is how long a failed discovery is remembered, so
+// that a broken or unreachable issuer is not fetched again by every
+// request.
+const connectorFailureTTL = 30 * time.Second
+
+// cachedConnector is a connector, or the error of the last attempt to
+// create one.
 type cachedConnector struct {
 	c       connector
+	err     error
 	expires time.Time
 }
 
@@ -82,11 +90,19 @@ func (a *Auth) connector(ctx context.Context, tenant string, p Provider) (connec
 	c, ok := a.conns.m[key]
 	a.conns.mu.Unlock()
 	if ok && now.Before(c.expires) {
+		if c.err != nil {
+			return nil, fmt.Errorf("authent: provider %q failed recently: %w", p.ID, c.err)
+		}
 		return c.c, nil
 	}
 	conn, err := a.newConnector(ctx, p)
+	entry := cachedConnector{c: conn, expires: now.Add(connectorTTL)}
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			// The request was abandoned; the provider may be fine.
+			return nil, err
+		}
+		entry = cachedConnector{err: err, expires: now.Add(connectorFailureTTL)}
 	}
 	a.conns.mu.Lock()
 	defer a.conns.mu.Unlock()
@@ -95,8 +111,8 @@ func (a *Auth) connector(ctx context.Context, tenant string, p Provider) (connec
 			delete(a.conns.m, k)
 		}
 	}
-	a.conns.m[key] = cachedConnector{c: conn, expires: now.Add(connectorTTL)}
-	return conn, nil
+	a.conns.m[key] = entry
+	return conn, err
 }
 
 func (a *Auth) newConnector(ctx context.Context, p Provider) (connector, error) {
