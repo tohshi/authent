@@ -131,7 +131,9 @@ Applications using a different transport can call `*authent.Tenant` directly.
 
 | Feature | Details |
 |---|---|
-| OpenID Connect provider | Authorization code with S256 PKCE, confidential client authentication, ID tokens, UserInfo, consent, and RP-initiated logout. |
+| OpenID Connect provider | Authorization code with S256 PKCE, confidential client authentication with `client_secret_basic`, `client_secret_post` or `private_key_jwt`, ID tokens, UserInfo, consent, and RP-initiated logout. Clients are registered for their grant types. |
+| Service grants | Client credentials for machine-to-machine tokens whose subject is the client, and RFC 8693 token exchange with which a holder of a user's token acts for the user at another resource, with a narrower scope and an `act` claim. |
+| Access tokens in the application | `Tenant.AuthenticateAccessToken` verifies a token for an audience; `CheckAccessToken` authorizes its user with the organization policies of the authorizing session, or a client as `client:<id>`. |
 | Discovery and key rotation | OpenID Connect discovery, RFC 8414 authorization-server metadata, and tenant JWKS with staged, active, and retired RS256 and ES256 signing keys. ID tokens follow the client's `id_token_signed_response_alg`, RS256 by default. |
 | Access and refresh tokens | RFC 9068 JWT access tokens, introspection, revocation, and rotating refresh tokens. |
 | Connected applications | `Tenant.Grants` lists the clients a user consented to or that hold their tokens; `RevokeGrant` ends their grants and consent. |
@@ -151,8 +153,8 @@ fuzz targets.
 
 ## Out of scope
 
-- SAML, Dynamic Client Registration, device flow, token exchange, CIBA,
-  FAPI, and OAuth implicit or hybrid flows.
+- SAML, Dynamic Client Registration, device flow, CIBA, FAPI, and OAuth
+  implicit or hybrid flows.
 - JWE, JWS JSON serialization, nested JWTs, and Ed448.
 - WebAuthn Android SafetyNet attestation.
 - Apple and Microsoft multi-tenant sign-in, provider token storage, and

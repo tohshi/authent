@@ -130,6 +130,9 @@ const (
 	OpCreateAPIKey       Op = "create_api_key"
 	OpRevokeAPIKey       Op = "revoke_api_key"
 	OpAuthenticateAPIKey Op = "authenticate_api_key"
+	// OpAuthenticateAccessToken verifies an access token of the
+	// tenant's OpenID Provider.
+	OpAuthenticateAccessToken Op = "authenticate_access_token"
 	// OpNotify is a security notification mail. Its Event is an error
 	// when the Mailer fails; the operation that sent it still succeeds.
 	OpNotify Op = "notify"

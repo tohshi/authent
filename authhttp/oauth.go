@@ -259,9 +259,17 @@ func oauthClientAuth(r *http.Request, form url.Values) (authent.OAuthClientAuth,
 		}
 		return authent.OAuthClientAuth{ID: id, Secret: secret}, nil
 	}
-	if form.Has("client_secret") || form.Has("client_assertion") != form.Has("client_assertion_type") ||
+	if form.Has("client_assertion") != form.Has("client_assertion_type") ||
 		form.Has("client_assertion_type") && form.Get("client_assertion_type") != clientAssertionType {
 		return authent.OAuthClientAuth{}, bad
+	}
+	if form.Has("client_secret") {
+		// client_secret_post (RFC 6749 section 2.3.1). A client uses one
+		// method only.
+		if form.Has("client_assertion") || form.Get("client_id") == "" || form.Get("client_secret") == "" {
+			return authent.OAuthClientAuth{}, bad
+		}
+		return authent.OAuthClientAuth{ID: form.Get("client_id"), Secret: form.Get("client_secret")}, nil
 	}
 	return authent.OAuthClientAuth{ID: form.Get("client_id"), Assertion: form.Get("client_assertion")}, nil
 }
@@ -285,6 +293,9 @@ func (h *Handler) oauthToken(w http.ResponseWriter, r *http.Request) {
 		Client: client, GrantType: v.Get("grant_type"), Code: v.Get("code"),
 		RedirectURI: v.Get("redirect_uri"), CodeVerifier: v.Get("code_verifier"),
 		RefreshToken: v.Get("refresh_token"), Scope: v.Get("scope"), Resource: v.Get("resource"),
+		Audience: v.Get("audience"), SubjectToken: v.Get("subject_token"), SubjectTokenType: v.Get("subject_token_type"),
+		ActorToken: v.Get("actor_token"), ActorTokenType: v.Get("actor_token_type"),
+		RequestedTokenType: v.Get("requested_token_type"),
 	})
 	if err != nil {
 		oauthFail(w, err)
