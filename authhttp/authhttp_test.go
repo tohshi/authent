@@ -220,7 +220,8 @@ func TestErrors(t *testing.T) {
 		{"bad JSON", "POST", "/sign-in", `{"email":`, nil, 400, authent.CodeInvalidRequest},
 		{"trailing data", "POST", "/sign-in", signUpBody("alice@example.com") + `{}`, nil, 400, authent.CodeInvalidRequest},
 		{"duplicate member", "POST", "/sign-in", `{"email":"bob@example.com","email":"alice@example.com","password":"x"}`, nil, 400, authent.CodeInvalidRequest},
-		{"large body", "POST", "/sign-in", `{"email":"` + strings.Repeat("a", authhttp.DefaultMaxBodyBytes) + `"}`, nil, 400, authent.CodeInvalidRequest},
+		{"large body", "POST", "/sign-in", `{"email":"` + strings.Repeat("a", authhttp.DefaultMaxBodyBytes) + `"}`, nil, 413, authhttp.CodeRequestTooLarge},
+		{"cross-site authorize", "POST", "/authorize", "", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, 400, ""},
 		{"cross-site", "POST", "/sign-in", signUpBody("alice@example.com"), func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, 403, authent.CodeForbidden},
 		{"foreign origin", "POST", "/sign-up", signUpBody("eve@example.com"), func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, 403, authent.CodeForbidden},
 		{"two cookies", "GET", "/session", "", func(r *http.Request) {

@@ -41,6 +41,8 @@ package authhttp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -51,8 +53,8 @@ import (
 
 // Options configures a Handler. The zero value is safe.
 type Options struct {
-	// Limiter decides whether a request may enter an authentication flow.
-	// It is called before the request body is decoded. Nil permits all requests.
+	// Limiter decides whether a request may go on. Nil permits all
+	// requests.
 	Limiter Limiter
 	// Carrier carries the session token. The default is Cookie{}.
 	Carrier Carrier
@@ -93,11 +95,62 @@ type Handler struct {
 }
 
 // Limiter is a caller supplied rate limit policy. It should use a shared,
-// atomic counter when the application has more than one server process.
-// Returning false rejects the request with a 429 response. An error is a
-// server failure and is never treated as a rejected credential.
+// atomic counter when the application has more than one server process,
+// such as a store.CounterStore. Returning false rejects the request with
+// a 429 response. An error is a server failure and is never treated as a
+// rejected credential.
+//
+// The Handler calls Allow for every request it routes, except CORS
+// preflight requests, before it resolves the tenant, so that requests
+// for unknown tenants are limited too. That Attempt has an empty Tenant
+// and Account; count it by client address. Endpoints that check a
+// credential call Allow again once they have decoded the body, with the
+// Tenant and the Account that the credential is for, so that the Limiter
+// can count guesses per account across client addresses. If the Limiter
+// also implements Reporter, it learns how each such attempt ended.
+//
+// Behind a reverse proxy, the RemoteAddr of every request is the
+// proxy's address. Take the client address from the header that your
+// own proxy sets: for X-Forwarded-For, the entry that your outermost
+// proxy appended, which is the rightmost entry once those of your inner
+// proxies are removed. Never use the leftmost entry, which the client
+// chooses.
 type Limiter interface {
-	Allow(ctx context.Context, r *http.Request) (bool, error)
+	Allow(ctx context.Context, a Attempt) (bool, error)
+}
+
+// Reporter is implemented by a Limiter that wants to learn the outcome
+// of the attempts it allowed with an Account, for example to count only
+// failures, or to reset a counter after a success. Report is called once
+// the flow ends, with its error: nil if it succeeded or needs another
+// step, such as a second factor. A rejection wraps one of the error kinds
+// of authent, such as authent.ErrUnauthenticated; a store failure wraps
+// none.
+type Reporter interface {
+	Report(ctx context.Context, a Attempt, err error)
+}
+
+// Attempt is a request that a Limiter decides on.
+type Attempt struct {
+	// Request is the request.
+	Request *http.Request
+	// Endpoint is the pattern of the route, relative to where the
+	// Handler is mounted, such as "POST /sign-in" or
+	// "GET /social/{provider}/start".
+	Endpoint string
+	// Tenant is the ID of the request's tenant. It is empty in the call
+	// before the tenant is resolved.
+	Tenant string
+	// Account names what the credential of the request is for. It is
+	// empty in the call before the body is decoded. It is "email:"
+	// followed by the normalized address for sign-up, sign-in, and
+	// requests for reset and verification mails. For the other
+	// credential endpoints it is "session:", "pending:" or "token:"
+	// followed by the hex SHA-256 digest of the session token
+	// (/step-up, /passkey/step-up), the pending ID (/continue,
+	// /totp/confirm) or the mailed token (/password-reset/complete,
+	// /email-verification/complete). Secrets never appear in it.
+	Account string
 }
 
 // New returns a Handler for a.
@@ -175,28 +228,95 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-	} else if err := h.checkOrigin(r); err != nil {
-		h.fail(w, r, err)
+	}
+	handler, endpoint := h.mux.Handler(r)
+	if endpoint == "" {
+		// An unknown path or method needs no tenant.
+		handler.ServeHTTP(w, r)
+		return
+	}
+	fail := h.fail
+	if isOAuthPath(r.URL.Path) {
+		fail = func(w http.ResponseWriter, _ *http.Request, err error) { oauthFail(w, err) }
+	}
+	if !isCORSPath(r.URL.Path) && !crossSitePOST[endpoint] {
+		if err := h.checkOrigin(r); err != nil {
+			fail(w, r, err)
+			return
+		}
+	}
+	if err := h.allow(r.Context(), Attempt{Request: r, Endpoint: endpoint}); err != nil {
+		fail(w, r, err)
 		return
 	}
 	r, err := h.resolveTenant(r)
 	if err != nil {
-		h.fail(w, r, err)
+		fail(w, r, err)
 		return
 	}
-	// Browser redirects can also start flows or redeem codes.
-	if h.limiter != nil && (r.Method == http.MethodPost || strings.HasPrefix(r.URL.Path, "/social/") || r.URL.Path == "/authorize" || r.URL.Path == "/end-session") {
-		allowed, err := h.limiter.Allow(r.Context(), r)
-		if err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		if !allowed {
-			h.fail(w, r, &authent.Error{Code: authent.CodeRateLimited, Kind: authent.ErrRateLimited})
-			return
-		}
-	}
 	h.mux.ServeHTTP(w, r)
+}
+
+// crossSitePOST are the endpoints that browsers reach with forms that
+// other sites post. They check the origin themselves if they need to.
+var crossSitePOST = map[string]bool{
+	"POST /authorize":   true,
+	"POST /end-session": true,
+}
+
+// allow asks the Limiter about a and returns the rejection if it
+// refuses.
+func (h *Handler) allow(ctx context.Context, a Attempt) error {
+	if h.limiter == nil {
+		return nil
+	}
+	allowed, err := h.limiter.Allow(ctx, a)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return &authent.Error{Code: authent.CodeRateLimited, Kind: authent.ErrRateLimited}
+	}
+	return nil
+}
+
+// limitAccount asks the Limiter whether r may attempt a credential for
+// account. If not, it answers r and returns false. Otherwise it returns
+// the function to call with the outcome of the attempt.
+func (h *Handler) limitAccount(w http.ResponseWriter, r *http.Request, account string) (func(error), bool) {
+	if h.limiter == nil || account == "" {
+		return func(error) {}, true
+	}
+	a := Attempt{Request: r, Endpoint: r.Pattern, Tenant: h.tenant(r).ID(), Account: account}
+	if err := h.allow(r.Context(), a); err != nil {
+		h.fail(w, r, err)
+		return nil, false
+	}
+	reporter, ok := h.limiter.(Reporter)
+	if !ok {
+		return func(error) {}, true
+	}
+	return func(err error) { reporter.Report(context.WithoutCancel(r.Context()), a, err) }, true
+}
+
+// emailAccount is the Account of an email address, or "" if the address
+// is not valid; the flow then rejects it without checking a credential.
+func emailAccount(email string) string {
+	normal, err := authent.NormalizeEmail(email)
+	if err != nil {
+		return ""
+	}
+	return "email:" + normal
+}
+
+// secretAccount is the Account of a secret of the given kind, or "" if
+// there is none.
+func secretAccount(kind, secret string) string {
+	if secret == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(secret))
+	return kind + ":" + hex.EncodeToString(sum[:])
 }
 
 // prepare checks the origin of r and returns r with its tenant, for
@@ -247,10 +367,19 @@ type credentials struct {
 
 func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	if err := h.codec.Decode(r, v); err != nil {
-		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidRequest, Kind: authent.ErrInvalidInput, Err: err})
+		h.fail(w, r, decodeError(err))
 		return false
 	}
 	return true
+}
+
+// decodeError is the rejection of a body that cannot be decoded.
+func decodeError(err error) error {
+	code := authent.CodeInvalidRequest
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		code = CodeRequestTooLarge
+	}
+	return &authent.Error{Code: code, Kind: authent.ErrInvalidInput, Err: err}
 }
 
 func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +387,12 @@ func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
+	done, ok := h.limitAccount(w, r, emailAccount(in.Email))
+	if !ok {
+		return
+	}
 	res, err := h.tenant(r).SignUp(r.Context(), authent.SignUp{Email: in.Email, Password: in.Password})
+	done(err)
 	h.result(w, r, res, err)
 }
 
@@ -267,7 +401,12 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &in) {
 		return
 	}
+	done, ok := h.limitAccount(w, r, emailAccount(in.Email))
+	if !ok {
+		return
+	}
 	res, err := h.tenant(r).SignIn(r.Context(), authent.Password{Email: in.Email, Password: in.Password})
+	done(err)
 	h.result(w, r, res, err)
 }
 
@@ -302,7 +441,12 @@ func (h *Handler) stepUp(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidRequest, Kind: authent.ErrInvalidInput})
 		return
 	}
+	done, ok := h.limitAccount(w, r, secretAccount("session", token))
+	if !ok {
+		return
+	}
 	res, err := h.tenant(r).StepUp(r.Context(), token, credential)
+	done(err)
 	h.result(w, r, res, err)
 }
 

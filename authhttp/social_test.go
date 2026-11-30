@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/tohshi/authent"
@@ -190,21 +191,22 @@ func TestSocialHeaderCarrier(t *testing.T) {
 	c.do("GET", "/session", "").want(t, http.StatusOK, "")
 }
 
-type countingLimiter struct{ calls int }
+// socialLimiter refuses the social login endpoints only.
+type socialLimiter struct{ endpoints []string }
 
-func (l *countingLimiter) Allow(context.Context, *http.Request) (bool, error) {
-	l.calls++
-	return false, nil
+func (l *socialLimiter) Allow(_ context.Context, a authhttp.Attempt) (bool, error) {
+	l.endpoints = append(l.endpoints, a.Endpoint)
+	return a.Endpoint == "GET /session", nil
 }
 
 func TestSocialLimiter(t *testing.T) {
 	idp := socialtest.NewOIDC(t)
-	l := &countingLimiter{}
+	l := &socialLimiter{}
 	c := &client{t: t, h: authhttp.New(newSocialAuth(t, idp, true), authhttp.Options{Limiter: l})}
 	c.do("GET", "/social/idp/start", "").want(t, http.StatusTooManyRequests, authent.CodeRateLimited)
 	c.do("GET", "/social/idp/callback?state=x&code=y", "").want(t, http.StatusTooManyRequests, authent.CodeRateLimited)
 	c.do("GET", "/session", "").want(t, http.StatusUnauthorized, authent.CodeUnauthenticated)
-	if l.calls != 2 {
-		t.Errorf("limiter calls = %d, want 2", l.calls)
+	if want := []string{"GET /social/{provider}/start", "GET /social/{provider}/callback", "GET /session"}; !slices.Equal(l.endpoints, want) {
+		t.Errorf("limiter endpoints = %q, want %q", l.endpoints, want)
 	}
 }

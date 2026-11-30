@@ -67,7 +67,7 @@ This list describes the API on `main`.
 | Bearer tokens | The `Header` carrier accepts session tokens in the `Authorization` header. |
 | Request protection | `http.CrossOriginProtection` checks state-changing requests when using cookies. The default codec accepts JSON bodies. OAuth endpoints for browser-based clients allow CORS instead. |
 | Customization | Replace the carrier, codec, error mapper, tenant resolver, or social callback response. Default error responses contain a code. |
-| Rate limiting | `authhttp.Options.Limiter` lets the application supply a policy and counters. |
+| Rate limiting | `authhttp.Options.Limiter` lets the application supply a policy and counters. It is asked before the tenant is resolved, and again per account (normalized email, or a digest of the session, pending ID or mailed token) after the body is decoded; `authhttp.Reporter` reports the outcome. |
 | Tenant resolution | Requests resolve by host by default. `authhttp.PathValue` and custom resolvers support other routing schemes. Unknown hosts return `tenant_not_found`. |
 | Social endpoints | `/social/{provider}/start` and `/callback` bind the flow to the browser with a short-lived `__Host-` cookie. |
 

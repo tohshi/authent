@@ -36,7 +36,8 @@ issuer and subject, the issuer or endpoint URL as audience, and a unique
 registration invalidates its grants and consents.
 
 To rotate, stage the next key and allow clients to fetch the updated JWKS,
-then activate it. The previous key remains in JWKS so relying parties can
+then activate it. The JWKS and discovery documents may be cached for five
+minutes, so wait at least that long between the two steps. The previous key remains in JWKS so relying parties can
 verify existing tokens. Remove retired keys after their retention period.
 
 ## Login and consent
@@ -70,7 +71,8 @@ or client assertion replay checks outside the main database.
 ## Endpoints and token lifetime
 
 Discover endpoints at `<issuer>/.well-known/openid-configuration`. OAuth
-token, revocation, and introspection requests are form-encoded. The
+token, revocation, and introspection requests are form-encoded.
+Authorization requests are a GET with a query or a form POST. The
 authorization code requires a matching S256 PKCE verifier and is
 single-use. A code presented again revokes the grant it was exchanged for,
 as RFC 6749 recommends. Access tokens are signed RFC 9068 JWTs with a five-minute
@@ -86,8 +88,12 @@ Use the discovery document's `end_session_endpoint` to end the OP browser
 session. A post-logout redirect requires a signed ID token hint and an
 exactly registered post-logout URI. The hint must be for the signed-in
 user; its `sid` may be older than the session, which changes its ID on
-step-up. The application can also submit a
-same-origin POST to end its browser session.
+step-up. A relying party may also post the logout form from its own
+site; it then needs an ID token hint, and continues as a GET, which
+carries the session cookie. Without a post-logout redirect, the browser
+gets a minimal "signed out" page. The application can also submit a
+same-origin POST, without a hint, to end its browser session; it gets
+204.
 
 - [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
 - [RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)

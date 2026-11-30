@@ -1,0 +1,3 @@
+kind: Added
+body: 'The authorization endpoint accepts form POSTs (OIDC Core 3.1.2.1). A cross-site POST to `/end-session` with an `id_token_hint` continues as a GET, which carries the session cookie, and a logout without a post-logout redirect shows a signed-out page instead of an empty 204. JWKS and discovery documents may be cached for five minutes, so stage a new signing key at least that long before activating it. Bodies over the size limit get 413, with `request_too_large` or the OAuth `invalid_request`.'
+time: 2026-11-30T23:00:00+09:00
