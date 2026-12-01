@@ -143,7 +143,7 @@ func TestTenantPolicyRoundTrip(t *testing.T) {
 		}
 		stored, err := a.CreateTenant(ctx, "policy", authent.TenantSettings{
 			Domain: "policy.example.com",
-			Policy: &authent.TenantPolicy{PasswordSignUp: new(false), PasswordMinLength: 20, PasswordMaxLength: 32},
+			Policy: &authent.TenantPolicy{PasswordSignUp: new(false), PasswordMinLength: 20, PasswordMaxLength: 64},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -163,7 +163,7 @@ func TestTenantPolicyRoundTrip(t *testing.T) {
 		}
 		got := loaded.Settings().Policy
 		if got == nil || got.PasswordSignUp == nil || *got.PasswordSignUp || got.PasswordMinLength != 20 ||
-			got.PasswordMaxLength != 32 || got.AccessTokenTTL != 90*time.Second || got.RefreshEnabled != nil {
+			got.PasswordMaxLength != 64 || got.AccessTokenTTL != 90*time.Second || got.RefreshEnabled != nil {
 			t.Fatalf("reopened policy = %+v", got)
 		}
 		in := authent.SignUp{Email: "alice@example.com", Password: "short passphrase"}
