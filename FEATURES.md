@@ -126,7 +126,8 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | Membership | Roles are stored as relationships, so `Tenant.Check` and `RequirePermission` authorize members unchanged. `SetMember` gives one role and removes the others in one write; `RemoveMember` ends a user's organization access without deleting the user. |
 | Invitations | `Invite` mails a single-use token; `ResendInvitation` replaces it and `RevokeInvitation` ends it. Invitations expire after 7 days by default. `Tenant.AcceptInvitation`, served at `POST /invitations/accept`, adds the member and verifies their address in one transaction. |
 | Domains | `AddDomain` and `VerifyDomain` prove control of an email domain with a DNS TXT record. A domain is verified for at most one organization of a tenant. |
-| Enterprise sign-in | An organization's own OpenID Provider signs its users in with `Tenant.StartSSO`, routed by the domain of an address, and `CompleteSSO`, served at `/sso/start` and `/sso/callback`. It vouches only for addresses in the organization's verified domains. |
+| Enterprise sign-in | An organization's own OpenID Provider or SAML identity provider signs its users in with `Tenant.StartSSO`, routed by the domain of an address, and `CompleteSSO`, served at `/sso/start`, `/sso/callback` and `/sso/saml/acs`. It vouches only for addresses in the organization's verified domains. |
+| SAML | authent is the service provider for SP-initiated sign-in, with the standard library only. Responses or assertions must be signed by a configured certificate with RSA or ECDSA and SHA-256 or longer, with exclusive canonicalization and one reference to the signed element; one unencrypted assertion, `InResponseTo`, audience, recipient, destination and times with three minutes of skew are checked, and assertions are used once. DTDs are rejected and size, depth and element counts are bounded. `ParseSAMLMetadata` imports identity provider metadata and `Organizations.SAMLMetadata` returns the service provider's. [SAML guide](docs/saml.md) |
 | Just-in-time provisioning | With `JoinRole`, users who sign in through the organization's provider, or with a verified address in a verified domain, join the organization. |
 | Organization policy | `RequireProvider` and `RequireMFA` make `Tenant.Check` ignore a member's relationship to the organization unless the session signed in through its provider or passed two factors, and report `sso_required` or `mfa_required`. |
 | SCIM provisioning | `Handler.SCIM` is a SCIM 2.0 service provider for users and groups, authenticated by per-connection bearer tokens that `RotateSCIMToken` replaces. Groups map to organization roles; deactivating or deleting a user ends their membership. Patches accept the forms of Okta and Microsoft Entra ID. |
@@ -160,12 +161,15 @@ fuzz targets.
 |---|---|
 | JWS and JWK | RS, PS, ES, and EdDSA. Includes algorithm allow-lists, key binding, strict parsing, 2048–8192-bit RSA keys, remote key sets, and `x5c` validation. |
 | WebAuthn | Registration and assertions, CBOR and COSE, FIDO Metadata Service, and packed, TPM, Android Key, Apple, and FIDO U2F attestation. |
+| XML Signature | Exclusive XML canonicalization and enveloped signatures for SAML, checked against signxml and libxml2 and fuzzed for signature wrapping and canonical round trips. |
 | TOTP and HOTP | RFC 4226 and RFC 6238 vectors, replay protection, and recovery codes. |
 
 ## Out of scope
 
-- SAML, Dynamic Client Registration Management (RFC 7592), CIBA, FAPI,
-  and OAuth implicit or hybrid flows.
+- Dynamic Client Registration Management (RFC 7592), CIBA, FAPI, and
+  OAuth implicit or hybrid flows.
+- SAML IdP-initiated sign-in, signed authentication requests, encrypted
+  assertions, single logout, and authent as a SAML identity provider.
 - JWE, JWS JSON serialization, nested JWTs, and Ed448.
 - WebAuthn Android SafetyNet attestation.
 - Apple and Microsoft multi-tenant sign-in, and SMS one-time codes.

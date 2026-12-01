@@ -65,6 +65,9 @@ type SocialCallback struct {
 	// SessionToken is the session of the user, for a flow that links an
 	// account. It must be the user who started it.
 	SessionToken string
+	// SAMLResponse is the "SAMLResponse" parameter that the SAML identity
+	// provider of an organization posts, instead of State and Code.
+	SAMLResponse string
 }
 
 // socialState is the stored state of a flow.
@@ -74,6 +77,8 @@ type socialState struct {
 	ReturnTo string      `json:"return_to,omitempty"`
 	// Organization is the organization of a single sign-on.
 	Organization string `json:"org,omitempty"`
+	// SAMLRequest is the ID of the request of a SAML single sign-on.
+	SAMLRequest string `json:"saml_request,omitempty"`
 }
 
 func randomToken() (string, error) {
@@ -108,21 +113,7 @@ const (
 // startFlow starts a flow of kind with provider p, of organization org
 // for single sign-on.
 func (t *Tenant) startFlow(ctx context.Context, kind string, p Provider, org string, in SocialStart) (*Redirect, error) {
-	if t.a.pending == nil {
-		return nil, errors.New("authent: social login requires a PendingStore")
-	}
-	if in.Interaction != "" {
-		if in.ReturnTo != "" || in.SessionToken != "" {
-			return nil, reject(ErrInvalidInput, CodeInvalidRequest)
-		}
-		resume, err := t.authorizationResumeURL(ctx, in.Interaction)
-		if err != nil {
-			return nil, err
-		}
-		u, _ := url.Parse(resume)
-		in.ReturnTo = u.RequestURI()
-	}
-	returnTo, err := t.checkReturnTo(in.ReturnTo)
+	returnTo, err := t.flowReturnTo(ctx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +143,26 @@ func (t *Tenant) startFlow(ctx context.Context, kind string, p Provider, org str
 		return nil, err
 	}
 	return &Redirect{URL: authURL, Pending: pending, ExpiresAt: expires}, nil
+}
+
+// flowReturnTo checks that a flow can start and returns where it ends:
+// in.ReturnTo, or the login of in.Interaction.
+func (t *Tenant) flowReturnTo(ctx context.Context, in SocialStart) (string, error) {
+	if t.a.pending == nil {
+		return "", errors.New("authent: social login requires a PendingStore")
+	}
+	if in.Interaction != "" {
+		if in.ReturnTo != "" || in.SessionToken != "" {
+			return "", reject(ErrInvalidInput, CodeInvalidRequest)
+		}
+		resume, err := t.authorizationResumeURL(ctx, in.Interaction)
+		if err != nil {
+			return "", err
+		}
+		u, _ := url.Parse(resume)
+		in.ReturnTo = u.RequestURI()
+	}
+	return t.checkReturnTo(in.ReturnTo)
 }
 
 // checkReturnTo returns returnTo if it is a path or a URL on one of the
@@ -243,14 +254,24 @@ func (t *Tenant) completeFlow(ctx context.Context, kind string, cb SocialCallbac
 	}
 	var prov Provider
 	var org *core.Organization
+	var samlProv *SAMLProvider
 	if kind == pendingSSO {
 		o, s, err := t.ssoProvider(ctx, st.Organization)
 		if err != nil {
 			return nil, "", "", err
 		}
-		org, prov = &o, *s.Provider
-		// Users.ProviderToken finds tenant providers only.
-		prov.StoreTokens = false
+		org = &o
+		switch {
+		case st.SAMLRequest != "" && s.SAML != nil:
+			samlProv = s.SAML
+		case st.SAMLRequest == "" && s.Provider != nil:
+			prov = *s.Provider
+			// Users.ProviderToken finds tenant providers only.
+			prov.StoreTokens = false
+		default:
+			// The organization changed the kind of its provider.
+			return nil, "", "", reject(ErrUnauthenticated, CodeInvalidPending)
+		}
 	} else {
 		if st.Provider != cb.Provider {
 			return nil, "", "", reject(ErrUnauthenticated, CodeInvalidPending)
@@ -260,25 +281,17 @@ func (t *Tenant) completeFlow(ctx context.Context, kind string, cb SocialCallbac
 			return nil, "", "", reject(ErrNotFound, CodeProviderNotFound)
 		}
 	}
-	if cb.Error != "" {
-		// An error response carries the state too (RFC 6749 §4.1.2.1).
-		if subtle.ConstantTimeCompare([]byte(cb.State), []byte(st.Secrets.State)) != 1 {
+	var acct externalAccount
+	if samlProv != nil {
+		if cb.SAMLResponse == "" {
 			return nil, "", "", reject(ErrUnauthenticated, CodeInvalidPending)
 		}
-		return nil, "", "", reject(ErrUnauthenticated, CodeProviderDenied)
-	}
-	conn, err := t.a.connector(ctx, t.id, prov)
-	if err != nil {
+		if acct, err = t.finishSAML(ctx, org.ID, *samlProv, st.SAMLRequest, cb.SAMLResponse); err != nil {
+			return nil, "", "", err
+		}
+		prov = Provider{ID: ssoProviderID, Issuer: acct.Issuer}
+	} else if acct, err = t.finishOAuth(ctx, prov, st, cb); err != nil {
 		return nil, "", "", err
-	}
-	acct, err := conn.finish(ctx, st.Secrets, cb.State, cb.Code)
-	switch {
-	case errors.Is(err, errStateMismatch):
-		return nil, "", "", reject(ErrUnauthenticated, CodeInvalidPending)
-	case errors.Is(err, errProviderRejected):
-		return nil, "", "", &Error{Code: CodeInvalidCredentials, Kind: ErrUnauthenticated, Err: err}
-	case err != nil:
-		return nil, "", "", fmt.Errorf("authent: provider %q: %w", prov.ID, err)
 	}
 	// A subject longer than OpenID Connect allows cannot be stored.
 	if acct.Subject == "" || len(acct.Subject) > 255 || acct.Issuer != prov.issuer() {
@@ -316,6 +329,35 @@ func (t *Tenant) completeFlow(ctx context.Context, kind string, cb SocialCallbac
 	}
 	res.ReturnTo = st.ReturnTo
 	return res, subject, "", nil
+}
+
+// finishOAuth redeems the code of the callback cb of the flow st with
+// provider prov.
+func (t *Tenant) finishOAuth(ctx context.Context, prov Provider, st socialState, cb SocialCallback) (externalAccount, error) {
+	if cb.SAMLResponse != "" {
+		return externalAccount{}, reject(ErrUnauthenticated, CodeInvalidPending)
+	}
+	if cb.Error != "" {
+		// An error response carries the state too (RFC 6749 §4.1.2.1).
+		if subtle.ConstantTimeCompare([]byte(cb.State), []byte(st.Secrets.State)) != 1 {
+			return externalAccount{}, reject(ErrUnauthenticated, CodeInvalidPending)
+		}
+		return externalAccount{}, reject(ErrUnauthenticated, CodeProviderDenied)
+	}
+	conn, err := t.a.connector(ctx, t.id, prov)
+	if err != nil {
+		return externalAccount{}, err
+	}
+	acct, err := conn.finish(ctx, st.Secrets, cb.State, cb.Code)
+	switch {
+	case errors.Is(err, errStateMismatch):
+		return externalAccount{}, reject(ErrUnauthenticated, CodeInvalidPending)
+	case errors.Is(err, errProviderRejected):
+		return externalAccount{}, &Error{Code: CodeInvalidCredentials, Kind: ErrUnauthenticated, Err: err}
+	case err != nil:
+		return externalAccount{}, fmt.Errorf("authent: provider %q: %w", prov.ID, err)
+	}
+	return acct, nil
 }
 
 // signInSocial signs in the user of an account, linking or creating them

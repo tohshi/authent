@@ -23,8 +23,8 @@ type SSOStart struct {
 	ReturnTo    string
 }
 
-// ssoProvider returns organization org and its settings, which have a
-// provider, or fails with CodeSSONotConfigured.
+// ssoProvider returns organization org and its settings, which have an
+// OpenID or SAML provider, or fails with CodeSSONotConfigured.
 func (t *Tenant) ssoProvider(ctx context.Context, org string) (core.Organization, OrganizationSettings, error) {
 	notConfigured := reject(ErrNotFound, CodeSSONotConfigured)
 	if t.policy.orgs == nil || org == "" {
@@ -41,7 +41,7 @@ func (t *Tenant) ssoProvider(ctx context.Context, org string) (core.Organization
 	if err != nil {
 		return core.Organization{}, OrganizationSettings{}, err
 	}
-	if s.Provider == nil {
+	if s.Provider == nil && s.SAML == nil {
 		return core.Organization{}, OrganizationSettings{}, notConfigured
 	}
 	return o, s, nil
@@ -49,8 +49,9 @@ func (t *Tenant) ssoProvider(ctx context.Context, org string) (core.Organization
 
 // StartSSO starts a sign-in through the provider of an organization,
 // chosen by SSOStart.Organization, or by the domain of SSOStart.Email if
-// an organization has verified it. Send the user to Redirect.URL; the
-// provider sends them back to its RedirectURL, where CompleteSSO ends the
+// an organization has verified it. Send the user to Redirect.URL; an
+// OpenID Provider sends them back to its RedirectURL, and a SAML identity
+// provider posts its response to the ACSURL, where CompleteSSO ends the
 // flow, as for StartSocial.
 //
 // It fails with CodeSSONotConfigured if there is no such organization or
@@ -78,11 +79,17 @@ func (t *Tenant) StartSSO(ctx context.Context, in SSOStart) (*Redirect, error) {
 	if err != nil {
 		return nil, err
 	}
-	return t.startFlow(ctx, pendingSSO, *s.Provider, o.ID, SocialStart{Interaction: in.Interaction, ReturnTo: in.ReturnTo})
+	start := SocialStart{Interaction: in.Interaction, ReturnTo: in.ReturnTo}
+	if s.SAML != nil {
+		return t.startSAML(ctx, o.ID, *s.SAML, start)
+	}
+	return t.startFlow(ctx, pendingSSO, *s.Provider, o.ID, start)
 }
 
 // CompleteSSO ends a flow of StartSSO with the callback of the
-// organization's provider. cb.Provider and cb.SessionToken are ignored.
+// organization's provider: State and Code, or the SAMLResponse that a
+// SAML identity provider posts. cb.Provider and cb.SessionToken are
+// ignored.
 //
 // It signs users in as CompleteSocial does, with one difference: the
 // provider vouches for an address only if its domain is a verified

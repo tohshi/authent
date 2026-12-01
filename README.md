@@ -69,7 +69,7 @@ MFA, and token lifetimes. [Tenant policy guide](docs/tenants.md#account-and-auth
 - [Migrate users and passwords](docs/migration.md)
 - [Passkeys](docs/passkeys.md) · [TOTP and recovery codes](docs/mfa.md) · [Social login](docs/social-login.md)
 - [HTTP](docs/http.md) · [Tenants](docs/tenants.md) · [Storage](docs/storage.md) · [Observability](docs/observability.md)
-- [ReBAC](docs/rebac.md) · [Organizations](docs/organizations.md) · [OpenID Connect provider](docs/openid-provider.md) · [MCP authorization](docs/mcp.md)
+- [ReBAC](docs/rebac.md) · [Organizations](docs/organizations.md) · [SAML single sign-on](docs/saml.md) · [OpenID Connect provider](docs/openid-provider.md) · [MCP authorization](docs/mcp.md)
 
 See the [feature list](FEATURES.md) for supported flows and deployment options.
 

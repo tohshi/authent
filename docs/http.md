@@ -111,6 +111,8 @@ window is 10 minutes. `POST /step-up` refreshes the factor it verifies.
 | `GET /sso/start` | `?email=` or `?organization=`, `return_to`, `interaction` | 303 to the organization's provider; 404 `sso_not_configured` |
 | `POST /sso/start` | `{"email"}` or `{"organization"}`, `return_to`, `interaction` | 200 `{"url"}`; 404 `sso_not_configured` |
 | `GET`, `POST /sso/callback` | as `/social/{provider}/callback` | as `/social/{provider}/callback` |
+| `POST /sso/saml/acs` | form `SAMLResponse`, posted by a SAML identity provider | as `GET /sso/callback`; 400 `invalid_request` without one `SAMLResponse` |
+| `GET /sso/saml/metadata` | `?organization=` | 200 SAML service provider metadata; 404 `organization_not_found` or `sso_not_configured` |
 | `POST /invitations/accept` | `{"token"}`, with or without a session | 200 `{"organization", "user", "role"}`; 401 `invalid_flow_token`, 403 `invitation_mismatch`, 404 `user_not_found` |
 
 `POST /password/change` and `POST /email/change` are credential
@@ -305,6 +307,12 @@ token and never read the session cookie: `/token`,
 `/device_authorization`, `/register`, `/revoke`, `/introspect`,
 `/userinfo`, `/jwks` and the discovery documents. They send
 `Access-Control-Allow-Origin: *` and answer CORS preflight requests.
+
+A SAML identity provider posts its response to `POST /sso/saml/acs`
+from its own site, so that endpoint skips the check too. The flow it
+ends is bound by the single sign-on cookie, which is `SameSite=None` so
+that the browser sends it with the cross-site POST, and the response
+must answer that flow's request. See [SAML single sign-on](saml.md).
 
 Relying parties may also post forms to `POST /authorize` and
 `POST /end-session` from their own site. An authorization request is

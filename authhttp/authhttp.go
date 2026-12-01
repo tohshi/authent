@@ -256,6 +256,8 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("POST /sso/start", h.ssoStartPOST)
 	h.mux.HandleFunc("GET /sso/callback", h.ssoCallbackGET)
 	h.mux.HandleFunc("POST /sso/callback", h.ssoCallbackPOST)
+	h.mux.HandleFunc("POST /sso/saml/acs", h.ssoSAMLACS)
+	h.mux.HandleFunc("GET /sso/saml/metadata", h.ssoSAMLMetadata)
 	h.registerOpenID()
 	return h
 }
@@ -323,8 +325,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // crossSitePOST are the endpoints that browsers reach with forms that
 // other sites post. They check the origin themselves if they need to.
 var crossSitePOST = map[string]bool{
-	"POST /authorize":   true,
-	"POST /end-session": true,
+	"POST /authorize":    true,
+	"POST /end-session":  true,
+	"POST /sso/saml/acs": true,
 }
 
 // allow asks the Limiter about a and returns the rejection if it
