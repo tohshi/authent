@@ -1,3 +1,0 @@
-kind: Added
-body: 'Organizations can sign their users in through a SAML 2.0 identity provider with `OrganizationSettings.SAML`, routed by `Tenant.StartSSO` and verified by `CompleteSSO` with `SocialCallback.SAMLResponse`. `ParseSAMLMetadata` imports identity provider metadata, `Organizations.SAMLMetadata` returns the service provider metadata, and `authhttp` serves `POST /sso/saml/acs` and `GET /sso/saml/metadata`. The cookie that binds a single sign-on to the browser is now `SameSite=None`.'
-time: 2026-12-01T15:00:01.000000+09:00

@@ -1,3 +1,0 @@
-kind: Added
-body: '`Users.Get`, `Users.List` (paginated, with an email prefix), `Users.Factors`, `Users.RemoveFactors` and `Users.RequirePasswordReset`. `User.Disabled` reports suspension. Sessions record the client IP and user agent of `authent.WithClientInfo`, which `authhttp` sets from each request (`Options.ClientIP` behind a proxy), and `Session.LastUsedAt`.'
-time: 2026-11-30T21:00:01.000000+09:00

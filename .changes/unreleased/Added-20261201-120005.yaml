@@ -1,3 +1,0 @@
-kind: Added
-body: 'Provider tokens: with `Provider.StoreTokens`, the access and refresh tokens that a social login provider issues on sign-in or link are kept sealed with `Config.Secrets`, and `Users.ProviderToken` and `RefreshProviderToken` return them, refreshed when they expire, so that the application or an agent can call the provider''s API for the user. Unlinking the account or deleting the user deletes them.'
-time: 2026-12-01T12:00:05.000000+09:00

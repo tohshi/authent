@@ -1,3 +1,0 @@
-kind: Added
-body: 'OpenID Provider grants for services and agents: `OAuthClient.GrantTypes` registers the grants of a client; confidential clients can use the client credentials grant, whose tokens have the client as subject, and RFC 8693 token exchange, with which the holder of a user''s access token, the client it was issued to or one listed in `OAuthResource.ExchangeClients`, gets a narrower token to another resource with an `act` claim. Clients can authenticate with `client_secret_post`. `Tenant.AuthenticateAccessToken` and `CheckAccessToken` verify and authorize access tokens in the application, with a client as `client:<id>`.'
-time: 2026-12-01T12:00:00.000000+09:00
