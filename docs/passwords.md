@@ -6,13 +6,15 @@ See [Lockout and bot challenges](http.md#lockout-and-bot-challenges)
 for the default password lockout window and the email unlock flow.
 
 `Config.Password` enables password accounts and sign-in; leave it nil
-to disable them. The zero `PasswordPolicy` follows NIST SP 800-63B for a
-password used as a single factor.
+to disable them. An empty `PasswordPolicy` is rejected: the operator must
+configure a nonempty blocklist and/or a breach checker. The operator must
+keep coverage current for common, expected, service-specific, and
+compromised passwords under [NIST SP 800-63B §3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#password-verifiers).
 
 ```go
 authent.Config{
 	Password: &authent.PasswordPolicy{
-		MinLength:      15,                              // the default; at least 8
+		MinLength:      15,                              // the single-factor minimum
 		MaxLength:      1024,                            // the default
 		Blocklist:      []string{"example corp 2026"},   // whole passwords
 		Breaches:       authent.PwnedPasswords(nil),     // Have I Been Pwned range API
@@ -22,8 +24,24 @@ authent.Config{
 }
 ```
 
+For an existing `PasswordPolicy{}` deployment, set
+`AllowLegacyUnscreened: true` temporarily to retain the previous behavior,
+then configure a maintained blocklist or breach checker and remove the flag.
+The migration mode is not NIST-aligned. A minimum of eight is permitted only
+when every password authentication path has mandatory MFA through the
+effective tenant policy (`RequireMFA: true`); tenants using passwords without
+mandatory MFA need at least 15 code points.
+
+`Tenant.AssessPassword(ctx, candidate)` returns `accepted` and a hard
+rejection `reason` without changing state. `POST /password/assess` accepts
+`{"password":"..."}` and returns the same fields; it is rate limited and
+accepts bounded request bodies. Every password-setting flow checks the
+policy again before committing, so the assessment is guidance rather than
+authorization. The response contains no password or derived value.
+
 - New passwords are measured in Unicode code points after NFC
-  normalization. There are no composition rules.
+  normalization. The maximum accepts at least 64 code points. There are no
+  composition rules.
 - A blocklist entry rejects only the whole password, not passwords that
   contain it.
 - `PwnedPasswords` sends only the first five hex digits of the SHA-1 of a

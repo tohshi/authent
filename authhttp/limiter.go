@@ -22,6 +22,7 @@ type rateClass struct {
 }
 
 var rateClasses = map[string]rateClass{
+	"POST /password/assess":             {"password-assess", 20, 0},
 	"POST /sign-in":                     {"password", 40, 20},
 	"POST /sign-up":                     {"sign-up", 20, 5},
 	"POST /email/start":                 {"email-send", 20, 5},

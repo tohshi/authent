@@ -117,6 +117,9 @@ func (a *Auth) resolvePolicy(s TenantSettings) (tenantPolicy, error) {
 	p.verifiedEmail = boolOverride(p.RequireVerifiedEmail, a.mailer != nil)
 	p.refreshEnabled = boolOverride(p.RefreshEnabled, true)
 	p.requireMFA = boolOverride(p.RequireMFA, false)
+	if p.passwordEnabled && !p.requireMFA && a.passwordRules.MinLength < password.DefaultMinLength {
+		return p, errors.New("authent: passwords shorter than 15 characters require mandatory MFA")
+	}
 
 	p.password = a.policy
 	p.newPasswordBytes = 4 * a.passwordRules.MaxLength
@@ -132,8 +135,11 @@ func (a *Auth) resolvePolicy(s TenantSettings) (tenantPolicy, error) {
 		if maxLen == 0 {
 			maxLen = base.MaxLength
 		}
-		if minLen < a.passwordFloor || maxLen < minLen || maxLen > base.MaxLength {
+		if minLen < a.passwordFloor || maxLen < 64 || maxLen < minLen || maxLen > base.MaxLength {
 			return p, fmt.Errorf("authent: invalid tenant password lengths %d to %d", minLen, maxLen)
+		}
+		if p.passwordEnabled && !p.requireMFA && minLen < password.DefaultMinLength {
+			return p, errors.New("authent: passwords shorter than 15 characters require mandatory MFA")
 		}
 		p.newPasswordBytes = 4 * maxLen
 		checker := base.Breaches

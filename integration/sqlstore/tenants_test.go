@@ -22,7 +22,7 @@ func TestTenants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := authent.New(authent.Config{Store: s, Password: &authent.PasswordPolicy{}, Secrets: secrets, TOTP: &authent.TOTPPolicy{}})
+		a, err := authent.New(authent.Config{Store: s, Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}, Secrets: secrets, TOTP: &authent.TOTPPolicy{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +136,7 @@ func (e *env) wantNoSecret(t *testing.T, table string, secret []byte) {
 func TestTenantPolicyRoundTrip(t *testing.T) {
 	forEach(t, func(t *testing.T, b backend) {
 		e := newEnv(t, b)
-		config := authent.Config{Store: e.store(t, sqlstore.Config{}), Password: &authent.PasswordPolicy{}}
+		config := authent.Config{Store: e.store(t, sqlstore.Config{}), Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}}
 		a, err := authent.New(config)
 		if err != nil {
 			t.Fatal(err)

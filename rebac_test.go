@@ -19,7 +19,7 @@ func TestTenantAuthorization(t *testing.T) {
 	}
 	var events []authent.Event
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), ReBAC: schema, Password: &authent.PasswordPolicy{},
+		Store: authent.NewMemoryStore(), ReBAC: schema, Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
 		Observer: authent.ObserverFunc(func(_ context.Context, e authent.Event) { events = append(events, e) }),
 	})
 	if err != nil {

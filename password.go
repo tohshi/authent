@@ -16,6 +16,35 @@ type SignUp struct {
 	Password string
 }
 
+// PasswordAssessment describes whether a prospective password passes the
+// effective tenant policy. It contains no password, hash, or account data.
+type PasswordAssessment struct {
+	Accepted bool `json:"accepted"`
+	Reason   Code `json:"reason,omitempty"`
+}
+
+// AssessPassword checks a prospective password without storing or hashing it.
+// Password-setting flows run the same policy again when they commit a change.
+func (t *Tenant) AssessPassword(ctx context.Context, candidate string) (PasswordAssessment, error) {
+	if err := t.usable(); err != nil {
+		return PasswordAssessment{}, err
+	}
+	if !t.policy.passwordEnabled {
+		return PasswordAssessment{}, reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	if len(candidate) > t.policy.newPasswordBytes {
+		return PasswordAssessment{Reason: CodePasswordTooLong}, nil
+	}
+	if err := t.policy.password.Check(ctx, candidate); err != nil {
+		mapped := policyError(err)
+		if code := CodeOf(mapped); code != "" {
+			return PasswordAssessment{Reason: code}, nil
+		}
+		return PasswordAssessment{}, mapped
+	}
+	return PasswordAssessment{Accepted: true}, nil
+}
+
 // Credential is a closed set of authentication proofs.
 type Credential interface {
 	credential()

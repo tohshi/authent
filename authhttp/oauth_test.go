@@ -31,7 +31,7 @@ func TestOpenIDProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Secrets: secrets, Password: &authent.PasswordPolicy{},
+		Store: authent.NewMemoryStore(), Secrets: secrets, Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
 		Tenant: &authent.TenantSettings{Domain: "auth.example.test", Issuer: issuer, LoginURL: "/login", ConsentURL: "/consent"},
 	})
 	if err != nil {

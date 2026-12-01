@@ -75,7 +75,7 @@ func newFixture(t *testing.T, edit func(*Config)) *fixture {
 	f := &fixture{store: NewMemoryStore(), clock: &clock{t: time.Unix(1_800_000_000, 0)}, obs: &recorder{}}
 	c := Config{
 		Store:    f.store,
-		Password: &PasswordPolicy{},
+		Password: &PasswordPolicy{AllowLegacyUnscreened: true},
 		Secrets:  testSecrets,
 		Observer: f.obs,
 		argon2:   cheap,
@@ -110,10 +110,10 @@ func wantReject(t *testing.T, err error, kind error, code Code) {
 func TestNewRejectsBadConfig(t *testing.T) {
 	for name, c := range map[string]Config{
 		"no store":         {},
-		"short minimum":    {Store: NewMemoryStore(), Password: &PasswordPolicy{MinLength: 7}},
-		"max below min":    {Store: NewMemoryStore(), Password: &PasswordPolicy{MinLength: 20, MaxLength: 10}},
-		"short pepper":     {Store: NewMemoryStore(), Password: &PasswordPolicy{Pepper: &Pepper{ID: "p", Key: []byte("short")}}},
-		"bad pepper ID":    {Store: NewMemoryStore(), Password: &PasswordPolicy{Pepper: &Pepper{ID: "p-1", Key: make([]byte, 32)}}},
+		"short minimum":    {Store: NewMemoryStore(), Password: &PasswordPolicy{AllowLegacyUnscreened: true, MinLength: 7}},
+		"max below min":    {Store: NewMemoryStore(), Password: &PasswordPolicy{AllowLegacyUnscreened: true, MinLength: 20, MaxLength: 10}},
+		"short pepper":     {Store: NewMemoryStore(), Password: &PasswordPolicy{AllowLegacyUnscreened: true, Pepper: &Pepper{ID: "p", Key: []byte("short")}}},
+		"bad pepper ID":    {Store: NewMemoryStore(), Password: &PasswordPolicy{AllowLegacyUnscreened: true, Pepper: &Pepper{ID: "p-1", Key: make([]byte, 32)}}},
 		"negative timeout": {Store: NewMemoryStore(), Tenant: &TenantSettings{Session: SessionPolicy{IdleTimeout: -time.Second}}},
 		"bad provider":     {Store: NewMemoryStore(), Tenant: &TenantSettings{Providers: []Provider{Google("", "s", "https://example.com/cb")}}},
 	} {
@@ -407,11 +407,11 @@ func TestRetiredPepperIsReplaced(t *testing.T) {
 	}
 	k1, k2 := make([]byte, 32), make([]byte, 32)
 	k2[0] = 1
-	old := newAuth(&PasswordPolicy{Pepper: &Pepper{ID: "k1", Key: k1}})
+	old := newAuth(&PasswordPolicy{AllowLegacyUnscreened: true, Pepper: &Pepper{ID: "k1", Key: k1}})
 	if _, err := old.Users().CreatePassword(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
 		t.Fatal(err)
 	}
-	cur := newAuth(&PasswordPolicy{Pepper: &Pepper{ID: "k2", Key: k2}, RetiredPeppers: []Pepper{{ID: "k1", Key: k1}}})
+	cur := newAuth(&PasswordPolicy{AllowLegacyUnscreened: true, Pepper: &Pepper{ID: "k2", Key: k2}, RetiredPeppers: []Pepper{{ID: "k1", Key: k1}}})
 	if _, err := cur.SignIn(ctx, Password{Email: "alice@example.com", Password: pw}); err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestRetiredPepperIsReplaced(t *testing.T) {
 		t.Errorf("hash after sign-in = %s, want it keyed with k2", hash)
 	}
 	// Without the retired pepper the old hash could not have been checked.
-	gone := newAuth(&PasswordPolicy{Pepper: &Pepper{ID: "k3", Key: k2}})
+	gone := newAuth(&PasswordPolicy{AllowLegacyUnscreened: true, Pepper: &Pepper{ID: "k3", Key: k2}})
 	_, err := gone.SignIn(ctx, Password{Email: "alice@example.com", Password: pw})
 	if err == nil || errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("SignIn with an unknown pepper: err = %v, want a server error", err)

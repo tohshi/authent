@@ -91,17 +91,20 @@ type Config struct {
 // be replaced, with Config.Ephemeral.
 type Store = core.Store
 
-// PasswordPolicy configures passwords. The zero value follows NIST SP
-// 800-63B for a password used as a single factor. New passwords are hashed
+// PasswordPolicy configures passwords. A password-enabled deployment must
+// provide a blocklist or breach checker. New passwords are hashed
 // with Argon2id using the second recommended option of RFC 9106 (64 MiB, 3
 // passes, 4 lanes).
 type PasswordPolicy struct {
+	// AllowLegacyUnscreened permits the previous unscreened behavior during
+	// migration. It does not meet the blocklist requirement of SP 800-63B.
+	AllowLegacyUnscreened bool
 	// MinLength is the fewest Unicode code points a new password may
 	// have, after NFC normalization. The default is 15; it may not be less
 	// than 8.
 	MinLength int
 	// MaxLength is the most code points a new password may have. The default
-	// is 1024.
+	// is 1024 and values below 64 are rejected.
 	MaxLength int
 	// VerificationMaxBytes bounds password verification independently of
 	// the rules for new passwords. It defaults to four times the larger

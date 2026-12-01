@@ -20,7 +20,7 @@ func TestRequirePermission(t *testing.T) {
 	}
 	st := &permissionStore{MemoryStore: authent.NewMemoryStore()}
 	a, err := authent.New(authent.Config{
-		Store: st, ReBAC: schema, Password: &authent.PasswordPolicy{},
+		Store: st, ReBAC: schema, Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
 		Tenant: &authent.TenantSettings{Domain: "app.example"},
 	})
 	if err != nil {

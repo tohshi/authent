@@ -18,7 +18,7 @@ func TestRequireAPIKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}, ReBAC: schema,
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}, ReBAC: schema,
 		APIKeys: &authent.APIKeyPolicy{}, Tenant: &authent.TenantSettings{Domain: "app.example"},
 	})
 	if err != nil {

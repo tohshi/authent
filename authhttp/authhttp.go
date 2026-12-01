@@ -208,6 +208,7 @@ func New(a *authent.Auth, o Options) *Handler {
 	}
 	h.mux = http.NewServeMux()
 	h.mux.HandleFunc("POST /sign-up", h.signUp)
+	h.mux.HandleFunc("POST /password/assess", h.assessPassword)
 	h.mux.HandleFunc("POST /sign-in", h.signIn)
 	h.mux.HandleFunc("POST /email/start", h.startEmail)
 	h.mux.HandleFunc("POST /email/sign-in", func(w http.ResponseWriter, r *http.Request) { h.completeEmail(w, r, false) })
@@ -470,6 +471,21 @@ func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 	res, err := h.tenant(r).SignUp(r.Context(), authent.SignUp{Email: in.Email, Password: in.Password})
 	done(err)
 	h.result(w, r, res, err)
+}
+
+func (h *Handler) assessPassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if !h.decode(w, r, &in) {
+		return
+	}
+	assessment, err := h.tenant(r).AssessPassword(r.Context(), in.Password)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.codec.Encode(w, r, http.StatusOK, assessment)
 }
 
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {

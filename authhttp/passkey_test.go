@@ -31,7 +31,7 @@ func TestPasskeyChallengeRoutes(t *testing.T) {
 func TestPasskeyRegistrationEndsSession(t *testing.T) {
 	a, err := authent.New(authent.Config{
 		Store:    authent.NewMemoryStore(),
-		Password: &authent.PasswordPolicy{},
+		Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
 		Passkey:  &authent.PasskeyPolicy{},
 		Tenant:   &authent.TenantSettings{Domain: "app.example", Origins: []string{"https://example.com"}},
 	})

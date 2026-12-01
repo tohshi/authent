@@ -150,7 +150,7 @@ func TestResetPasswordRejectsTooManyBytes(t *testing.T) {
 	m := &testMailer{}
 	f := newFixture(t, func(c *Config) {
 		c.Mailer = m
-		c.Password = &PasswordPolicy{MaxLength: 64}
+		c.Password = &PasswordPolicy{AllowLegacyUnscreened: true, MaxLength: 64}
 	})
 	if _, err := f.t.SignUp(ctx, SignUp{Email: "alice@example.com", Password: pw}); err != nil {
 		t.Fatal(err)

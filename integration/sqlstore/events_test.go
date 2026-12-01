@@ -16,7 +16,7 @@ import (
 func TestAccountEventOutbox(t *testing.T) {
 	forEach(t, func(t *testing.T, b backend) {
 		s := newEnv(t, b).store(t, sqlstore.Config{})
-		a, err := authent.New(authent.Config{Store: s, Password: &authent.PasswordPolicy{}})
+		a, err := authent.New(authent.Config{Store: s, Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +168,7 @@ func TestSeparateSessionStoreEvents(t *testing.T) {
 		s := newEnv(t, b).store(t, sqlstore.Config{})
 		a, err := authent.New(authent.Config{
 			Store: s, Ephemeral: authent.NewMemoryStore().Ephemeral(),
-			Password: &authent.PasswordPolicy{},
+			Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
 			Hooks: authent.Hooks{MigratePassword: func(context.Context, string, authent.Password) (authent.LegacyAccount, error) {
 				return authent.LegacyAccount{Valid: true, EmailVerified: true}, nil
 			}},
@@ -199,7 +199,7 @@ func TestSeparateSQLEphemeralUsesCoreOutbox(t *testing.T) {
 	forEach(t, func(t *testing.T, b backend) {
 		s := newEnv(t, b).store(t, sqlstore.Config{})
 		ephemeral := newEnv(t, b).store(t, sqlstore.Config{})
-		a, err := authent.New(authent.Config{Store: s, Ephemeral: ephemeral, Password: &authent.PasswordPolicy{}})
+		a, err := authent.New(authent.Config{Store: s, Ephemeral: ephemeral, Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}})
 		if err != nil {
 			t.Fatal(err)
 		}

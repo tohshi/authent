@@ -34,7 +34,7 @@ func newAccountClient(t *testing.T, o authhttp.Options) (*client, *authent.Auth,
 	t.Helper()
 	m := &mailbox{}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}, Mailer: m,
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}, Mailer: m,
 		Tenant: &authent.TenantSettings{Domain: "app.example"},
 	})
 	if err != nil {
