@@ -163,7 +163,9 @@ err = orgs.RemoveDomain(ctx, org.ID, "acme.com")
 ## Enterprise sign-in
 
 An organization can have its own OpenID Provider, such as its Okta or
-Microsoft Entra ID tenant. Configure it in the organization's settings:
+Microsoft Entra ID tenant, or a SAML identity provider (see
+[SAML single sign-on](saml.md)). Configure it in the organization's
+settings:
 
 ```go
 err := orgs.UpdateSettings(ctx, org.ID, authent.OrganizationSettings{
@@ -203,8 +205,10 @@ Sessions record which organization's provider signed the user in, in
 `authhttp` serves `GET /sso/start?email=…` (or `organization=`), which
 redirects to the provider, `POST /sso/start` with `{"email"}` or
 `{"organization"}`, which answers `{"url"}`, and `GET` and
-`POST /sso/callback`. They bind the flow to the browser with the same
-cookie as social login.
+`POST /sso/callback`, and `POST /sso/saml/acs` for SAML. They bind the
+flow to the browser with the cookie of social login, which is
+`SameSite=None` for single sign-on, so that a SAML identity provider's
+cross-site POST carries it.
 
 ## Just-in-time provisioning
 

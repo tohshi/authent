@@ -2,9 +2,11 @@ package authent
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // OrganizationSettings are the enterprise sign-in settings and policy of
@@ -19,13 +21,19 @@ type OrganizationSettings struct {
 	// verified domain of the organization. The client secret is stored
 	// encrypted with Config.Secrets.
 	Provider *Provider
+	// SAML is the organization's own SAML identity provider, instead of
+	// Provider, through which its users sign in with Tenant.StartSSO. As
+	// for Provider, an address that it asserts counts as verified only if
+	// its domain is a verified domain of the organization.
+	SAML *SAMLProvider
 	// JoinRole, if set, is the role given to users who are not members
-	// yet when they sign in through Provider, or sign in any way with a
-	// verified address in a verified domain of the organization
+	// yet when they sign in through Provider or SAML, or sign in any way
+	// with a verified address in a verified domain of the organization
 	// (just-in-time provisioning). It is one of OrganizationPolicy.Roles.
 	JoinRole string
 	// RequireProvider makes Tenant.Check deny members access through the
-	// organization unless their session signed in through Provider.
+	// organization unless their session signed in through Provider or
+	// SAML.
 	RequireProvider bool
 	// RequireMFA makes Tenant.Check deny members access through the
 	// organization unless their session passed two factors.
@@ -41,9 +49,20 @@ const purposeOrgClientSecret = "organization_client_secret"
 
 type storedOrgSettings struct {
 	Provider        *storedProvider `json:"provider,omitempty"`
+	SAML            *storedSAML     `json:"saml,omitempty"`
 	JoinRole        string          `json:"join_role,omitempty"`
 	RequireProvider bool            `json:"require_provider,omitempty"`
 	RequireMFA      bool            `json:"require_mfa,omitempty"`
+}
+
+type storedSAML struct {
+	EntityID string `json:"entity_id"`
+	SSOURL   string `json:"sso_url"`
+	// Certificates are DER encoded.
+	Certificates   [][]byte `json:"certificates"`
+	SPEntityID     string   `json:"sp_entity_id"`
+	ACSURL         string   `json:"acs_url"`
+	EmailAttribute string   `json:"email_attribute,omitempty"`
 }
 
 // orgClientSecretAAD binds the secret to the tenant, the organization
@@ -69,11 +88,22 @@ func (s OrganizationSettings) normalize(p *OrganizationPolicy) (OrganizationSett
 		}
 		s.Provider = &prov
 	}
+	if s.SAML != nil {
+		if s.Provider != nil {
+			return s, invalid(fmt.Errorf("both Provider and SAML are set"))
+		}
+		sp := *s.SAML
+		sp.Certificates = slices.Clone(sp.Certificates)
+		if err := checkSAMLProvider(sp); err != nil {
+			return s, invalid(err)
+		}
+		s.SAML = &sp
+	}
 	if s.JoinRole != "" && p.roleRank(s.JoinRole) < 0 {
 		return s, reject(ErrInvalidInput, CodeInvalidRole)
 	}
-	if s.RequireProvider && s.Provider == nil {
-		return s, invalid(fmt.Errorf("RequireProvider without a Provider"))
+	if s.RequireProvider && s.Provider == nil && s.SAML == nil {
+		return s, invalid(fmt.Errorf("RequireProvider without a Provider or SAML"))
 	}
 	return s, nil
 }
@@ -96,6 +126,15 @@ func (a *Auth) encodeOrgSettings(tenant, org string, s OrganizationSettings) ([]
 			}
 		}
 		st.Provider = &sp
+	}
+	if p := s.SAML; p != nil {
+		st.SAML = &storedSAML{
+			EntityID: p.EntityID, SSOURL: p.SSOURL, SPEntityID: p.SPEntityID, ACSURL: p.ACSURL,
+			EmailAttribute: p.EmailAttribute,
+		}
+		for _, c := range p.Certificates {
+			st.SAML.Certificates = append(st.SAML.Certificates, c.Raw)
+		}
 	}
 	raw, err := json.Marshal(st)
 	if err != nil {
@@ -126,6 +165,20 @@ func (a *Auth) decodeOrgSettings(tenant, org string, raw []byte) (OrganizationSe
 			p.ClientSecret = string(secret)
 		}
 		s.Provider = &p
+	}
+	if sp := st.SAML; sp != nil {
+		p := SAMLProvider{
+			EntityID: sp.EntityID, SSOURL: sp.SSOURL, SPEntityID: sp.SPEntityID, ACSURL: sp.ACSURL,
+			EmailAttribute: sp.EmailAttribute,
+		}
+		for _, der := range sp.Certificates {
+			c, err := x509.ParseCertificate(der)
+			if err != nil {
+				return OrganizationSettings{}, fmt.Errorf("authent: SAML certificate of organization %q: %w", org, err)
+			}
+			p.Certificates = append(p.Certificates, c)
+		}
+		s.SAML = &p
 	}
 	return s, nil
 }
@@ -166,6 +219,10 @@ func (o *Organizations) updateSettings(ctx context.Context, id string, s Organiz
 	c, err := o.load(ctx, id)
 	if err != nil {
 		return err
+	}
+	if s.SAML != nil && !strings.HasSuffix(s.SAML.SPEntityID, c.ID) {
+		return &Error{Code: CodeInvalidOrganizationSettings, Kind: ErrInvalidInput,
+			Err: fmt.Errorf("the service provider entity ID %q does not end with the organization ID", s.SAML.SPEntityID)}
 	}
 	if c.Settings, err = o.t.a.encodeOrgSettings(o.t.id, c.ID, s); err != nil {
 		return err

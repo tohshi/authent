@@ -2,6 +2,7 @@ package authhttp_test
 
 import (
 	"context"
+	"crypto/x509"
 	"net"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/authhttp"
+	"github.com/tohshi/authent/internal/samltest"
 	"github.com/tohshi/authent/internal/socialtest"
 	"github.com/tohshi/authent/rebac"
 )
@@ -92,4 +94,85 @@ func TestSSOBrowserFlow(t *testing.T) {
 	state, code = idp.Authorize(res.location(t).String(), alice())
 	c.do("GET", "/social/idp/callback?"+url.Values{"state": {state}, "code": {code}}.Encode(), "").
 		want(t, http.StatusUnauthorized, authent.CodeInvalidPending)
+}
+
+func TestSAMLBrowserFlow(t *testing.T) {
+	ctx := t.Context()
+	idp := samltest.New(t)
+	schema, err := rebac.ParseSchema("type user\ntype organization { relation member: [user] }", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns := txtRecords{}
+	a, err := authent.New(authent.Config{
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{},
+		ReBAC: schema, Organizations: &authent.OrganizationPolicy{Roles: []string{"member"}}, Resolver: dns,
+		Tenant: &authent.TenantSettings{Domain: "app.example", Origins: []string{"https://app.example"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgs := a.Default().Organizations()
+	org, err := orgs.Create(ctx, "Acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := orgs.AddDomain(ctx, org.ID, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns[d.RecordName] = d.RecordValue
+	if _, err := orgs.VerifyDomain(ctx, org.ID, "example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := orgs.UpdateSettings(ctx, org.ID, authent.OrganizationSettings{
+		SAML: &authent.SAMLProvider{
+			EntityID: idp.EntityID, SSOURL: idp.SSOURL, Certificates: []*x509.Certificate{idp.Cert},
+			SPEntityID: "https://app.example/saml/" + org.ID, ACSURL: "https://app.example/sso/saml/acs",
+		},
+		JoinRole: "member",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := &client{t: t, h: authhttp.New(a, authhttp.Options{})}
+
+	res := c.do("GET", "/sso/saml/metadata?organization="+org.ID, "")
+	if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "application/samlmetadata+xml" ||
+		!strings.Contains(res.Body.String(), `Location="https://app.example/sso/saml/acs"`) {
+		t.Errorf("metadata = %d %s", res.Code, res.Body)
+	}
+	c.do("GET", "/sso/saml/metadata?organization=unknown", "").want(t, http.StatusNotFound, authent.CodeOrganizationNotFound)
+
+	res = c.do("GET", "/sso/start?email=alice@example.com&return_to=/home", "")
+	authURL := res.location(t)
+	cookies := res.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].SameSite != http.SameSiteNoneMode || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Errorf("flow cookie = %+v, want Secure, HttpOnly and SameSite=None", cookies)
+	}
+	// The identity provider posts the response from its own site.
+	acs := func(form url.Values) response {
+		return c.do("POST", "/sso/saml/acs", form.Encode(), func(r *http.Request) {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Origin", "https://idp.example.net")
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+		})
+	}
+	response := idp.Respond(t, authURL.String(), samltest.Account{NameID: "00u1", Attributes: map[string][]string{"email": {"alice@example.com"}}})
+	res = acs(url.Values{"SAMLResponse": {response}, "RelayState": {"ignored"}})
+	if got := res.location(t).String(); got != "/home" {
+		t.Errorf("redirect to %s, want /home", got)
+	}
+	res = c.do("GET", "/session", "")
+	res.want(t, http.StatusOK, "")
+	if sso, _ := res.body["sso"].([]any); len(sso) != 1 || sso[0] != org.ID {
+		t.Errorf("session = %v", res.body)
+	}
+
+	// The flow is bound to the browser that started it.
+	other := &client{t: t, h: c.h}
+	res = other.do("GET", "/sso/start?organization="+org.ID, "")
+	response = idp.Respond(t, res.location(t).String(), samltest.Account{NameID: "00u2"})
+	acs(url.Values{"SAMLResponse": {response}}).want(t, http.StatusUnauthorized, authent.CodeInvalidPending)
+	acs(url.Values{}).want(t, http.StatusBadRequest, authent.CodeInvalidRequest)
+	acs(url.Values{"SAMLResponse": {strings.Repeat("A", 1<<20)}}).want(t, http.StatusRequestEntityTooLarge, authhttp.CodeRequestTooLarge)
 }

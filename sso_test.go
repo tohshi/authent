@@ -62,7 +62,7 @@ func newSSOFixture(t *testing.T, mailer Mailer, settings OrganizationSettings, e
 	if _, err := f.orgs.VerifyDomain(ctx, f.org.ID, "example.com"); err != nil {
 		t.Fatal(err)
 	}
-	if settings.Provider == nil {
+	if settings.Provider == nil && settings.SAML == nil {
 		p := idpProvider(sf.idp, false)
 		p.RedirectURL = appOrigin + "/auth/sso/callback"
 		settings.Provider = &p
