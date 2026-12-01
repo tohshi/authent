@@ -1,3 +1,0 @@
-kind: Added
-body: Add sign-up and sign-in decisions, custom OAuth claims, lazy password migration, and a SQL account event outbox with request details. Apply the new account_events table from Store.Schema before deploying.
-time: 2026-12-01T06:43:13.118691+09:00

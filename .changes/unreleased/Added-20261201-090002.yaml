@@ -1,3 +1,0 @@
-kind: Added
-body: 'SCIM 2.0 provisioning for organizations: `Organizations.CreateSCIMConnection` returns a bearer token for an organization''s directory, `RotateSCIMToken` replaces it, and `authhttp.Handler.SCIM` serves `/Users`, `/Groups`, `/ServiceProviderConfig`, `/ResourceTypes` and `/Schemas`, accepting the patch forms of Okta and Microsoft Entra ID. `SCIMSettings.GroupRoles` maps groups to organization roles; deactivating or deleting a provisioned user ends their membership and keeps the user. `Tenant.Directory` exposes the same operations to other transports. `sqlstore` adds the `scim_connections` and `scim_resources` tables.'
-time: 2026-12-01T09:00:02.000000+09:00

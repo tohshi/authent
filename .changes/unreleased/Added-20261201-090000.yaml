@@ -1,3 +1,0 @@
-kind: Added
-body: 'Organizations within a tenant: `Config.Organizations` names the roles, which are relations of the `organization` type of the ReBAC schema, so `Tenant.Check` and `RequirePermission` authorize members unchanged. `Tenant.Organizations` creates, lists, renames and deletes organizations, sets and removes members, and invites addresses by mail; `Tenant.AcceptInvitation`, served at `POST /invitations/accept`, adds the member and verifies their address. Deleting an organization or a user removes the relationships that refer to it. `sqlstore` adds the `organizations` and `invitations` tables.'
-time: 2026-12-01T09:00:00.000000+09:00

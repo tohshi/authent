@@ -1,3 +1,0 @@
-kind: Changed
-body: '`Tenant.FinishPasskeyRegistration` takes the name of the passkey, which may be empty, and `POST /passkey/register/finish` accepts `"name"`. Recovery codes can no longer be stored without a TOTP key. Consents are stored with their client, so that `Tenant.Grants` can list them; consents given before this version are not listed and are removed by any `RevokeGrant` of the user.'
-time: 2026-11-30T21:00:02.000000+09:00
