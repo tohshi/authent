@@ -32,7 +32,7 @@ func TestRelationshipsWithTx(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := authent.New(authent.Config{Store: s, Password: &authent.PasswordPolicy{}, ReBAC: schema})
+		a, err := authent.New(authent.Config{Store: s, Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, ReBAC: schema})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestUserCreatedRelationshipRollback(t *testing.T) {
 		hookErr := errors.New("creation rejected")
 		var a *authent.Auth
 		a, err = authent.New(authent.Config{
-			Store: s, Password: &authent.PasswordPolicy{}, ReBAC: schema,
+			Store: s, Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, ReBAC: schema,
 			Hooks: authent.Hooks{UserCreated: func(ctx context.Context, _ authent.DBTX, u authent.User) error {
 				tuple := rebac.Tuple{Object: rebac.Obj("doc", "welcome"), Relation: "viewer", Subject: rebac.Sub("user", u.ID)}
 				if _, err := a.Default().Relationships().Write(ctx, []rebac.Tuple{tuple}, nil); err != nil {

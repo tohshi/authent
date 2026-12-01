@@ -28,7 +28,7 @@ func (v *challengeVerifier) Verify(_ context.Context, ch authhttp.Challenge) (bo
 func TestChallengeBeforePublicAuthentication(t *testing.T) {
 	m := &capturingMailer{}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Mailer: m, Password: &authent.PasswordPolicy{}, Passkey: &authent.PasskeyPolicy{},
+		Store: authent.NewMemoryStore(), Mailer: m, Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, Passkey: &authent.PasskeyPolicy{},
 		Tenant: &authent.TenantSettings{Domain: "app.example", Origins: []string{"https://app.example"}, Passwordless: true, RequireChallenge: true},
 	})
 	if err != nil {
@@ -64,7 +64,7 @@ func TestChallengeBeforePublicAuthentication(t *testing.T) {
 func TestAccountUnlockRequiresPOST(t *testing.T) {
 	m := &capturingMailer{}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Mailer: m, Password: &authent.PasswordPolicy{},
+		Store: authent.NewMemoryStore(), Mailer: m, Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 		Tenant: &authent.TenantSettings{Domain: "app.example"},
 	})
 	if err != nil {
@@ -97,7 +97,7 @@ func TestRememberDeviceCookie(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}, Secrets: secret,
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, Secrets: secret,
 		TOTP: &authent.TOTPPolicy{}, RememberDeviceKey: make([]byte, 32),
 		Tenant: &authent.TenantSettings{Domain: "app.example", RememberDevice: true},
 	})

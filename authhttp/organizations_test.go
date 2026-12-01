@@ -17,7 +17,7 @@ func TestAcceptInvitationEndpoint(t *testing.T) {
 	}
 	m := &mailbox{}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}, Mailer: m, ReBAC: schema,
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, Mailer: m, ReBAC: schema,
 		Organizations: &authent.OrganizationPolicy{Roles: []string{"admin", "member"}},
 		Tenant:        &authent.TenantSettings{Domain: "app.example"},
 	})

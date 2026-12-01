@@ -317,7 +317,7 @@ const pw = "correct horse battery staple"
 
 func newAuth(t *testing.T, s *sqlstore.Store, hooks authent.Hooks) *authent.Tenant {
 	t.Helper()
-	a, err := authent.New(authent.Config{Store: s, Password: &authent.PasswordPolicy{}, Hooks: hooks})
+	a, err := authent.New(authent.Config{Store: s, Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, Hooks: hooks})
 	if err != nil {
 		t.Fatal(err)
 	}

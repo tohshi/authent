@@ -162,7 +162,7 @@ func TestDefaultResolverIsHost(t *testing.T) {
 	c.do("GET", "/session", "", host("unknown.example.com")).want(t, 404, authent.CodeTenantNotFound)
 
 	// A default tenant without a domain serves no host.
-	noDomain, err := authent.New(authent.Config{Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}})
+	noDomain, err := authent.New(authent.Config{Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

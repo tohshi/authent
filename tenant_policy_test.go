@@ -35,7 +35,7 @@ func TestTenantPasswordRulesAndIssuedSignUp(t *testing.T) {
 	}
 	s := a.Settings()
 	s.Policy = &TenantPolicy{
-		PasswordSignUp: new(false), PasswordMinLength: 12, PasswordMaxLength: 20,
+		PasswordSignUp: new(false), PasswordMinLength: 15, PasswordMaxLength: 64,
 		PasswordBlocklist: []string{"tenant blocked pwd"}, RequireBreachCheck: new(true),
 		EmailVerificationTTL: time.Second, PasswordResetTTL: time.Minute, EmailChangeTTL: 2 * time.Minute,
 	}

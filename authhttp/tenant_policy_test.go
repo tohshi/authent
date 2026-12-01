@@ -18,7 +18,7 @@ func TestTenantAuthenticationPoliciesByHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}, TOTP: &authent.TOTPPolicy{}, Secrets: secrets,
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, TOTP: &authent.TOTPPolicy{}, Secrets: secrets,
 		Mailer: m, Tenant: &authent.TenantSettings{Domain: "app.example"},
 	})
 	if err != nil {

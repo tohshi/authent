@@ -9,7 +9,7 @@
 //	...
 //	a, err := authent.New(authent.Config{
 //		Store:    st,
-//		Password: &authent.PasswordPolicy{},
+//		Password: &authent.PasswordPolicy{Breaches: authent.PwnedPasswords(nil)},
 //	})
 //	...
 //	res, err := a.Default().SignIn(ctx, authent.Password{Email: email, Password: pw})
@@ -195,6 +195,9 @@ func New(c Config) (*Auth, error) {
 }
 
 func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
+	if len(p.Blocklist) == 0 && p.Breaches == nil {
+		return errors.New("authent: password policy requires a blocklist or breach checker")
+	}
 	minLen, maxLen := p.MinLength, p.MaxLength
 	if minLen == 0 {
 		minLen = password.DefaultMinLength
@@ -202,7 +205,7 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 	if maxLen == 0 {
 		maxLen = password.DefaultMaxLength
 	}
-	if minLen < 8 || maxLen < minLen || maxLen > math.MaxInt/4 {
+	if minLen < 8 || maxLen < 64 || maxLen < minLen || maxLen > math.MaxInt/4 {
 		return fmt.Errorf("authent: invalid password lengths %d to %d", minLen, maxLen)
 	}
 	verifyBytes := p.VerificationMaxBytes

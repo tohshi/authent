@@ -20,7 +20,7 @@ func newSocialAuth(t *testing.T, idp *socialtest.Server, trust bool) *authent.Au
 	t.Helper()
 	a, err := authent.New(authent.Config{
 		Store:      authent.NewMemoryStore(),
-		Password:   &authent.PasswordPolicy{},
+		Password:   &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 		HTTPClient: idp.Client(),
 		Tenant: &authent.TenantSettings{
 			Domain:  "app.example",

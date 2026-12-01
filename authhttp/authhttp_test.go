@@ -32,7 +32,7 @@ func newAuth(t *testing.T, st authent.Store) *authent.Auth {
 	if st == nil {
 		st = authent.NewMemoryStore()
 	}
-	a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{}, Tenant: &authent.TenantSettings{Domain: "app.example"}})
+	a, err := authent.New(authent.Config{Store: st, Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, Tenant: &authent.TenantSettings{Domain: "app.example"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestHeaderFlow(t *testing.T) {
 
 func TestErrors(t *testing.T) {
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{}, Mailer: &capturingMailer{},
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, Mailer: &capturingMailer{},
 		Tenant: &authent.TenantSettings{Domain: "app.example"},
 	})
 	if err != nil {

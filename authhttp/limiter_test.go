@@ -192,7 +192,7 @@ func TestLimiterRejectionOnOAuthEndpoints(t *testing.T) {
 func TestDefaultLimiterUsesIPAndNormalizedAccountAcrossHandlers(t *testing.T) {
 	m := &capturingMailer{}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Mailer: m, Password: &authent.PasswordPolicy{},
+		Store: authent.NewMemoryStore(), Mailer: m, Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 		Tenant: &authent.TenantSettings{Domain: "app.example"},
 	})
 	if err != nil {

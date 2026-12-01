@@ -43,6 +43,7 @@ failure.
 | Request | Body | Response |
 |---|---|---|
 | `POST /sign-up` | `{"email", "password"}` | 200 `{"next": "verify_email"}` for new and existing addresses, or 400 `method_disabled` without a Mailer |
+| `POST /password/assess` | `{"password"}` | 200 `{"accepted", "reason"?}`; bounded and rate limited, with no account lookup or credential in the response |
 | `POST /sign-in` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}` or `second_factor` with the pending ID and factors |
 | `POST /email/start` | `{"email", "purpose", "delivery"}` | 200 `{"pending", "expires_at"}`, see [passwordless sign-in and sign-up](passwordless.md) |
 | `POST /email/sign-in` | `{"pending", "proof"}` | 200, new session or `second_factor` |
