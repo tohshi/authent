@@ -117,7 +117,7 @@ func TestNativeTransaction(t *testing.T) {
 	t.Cleanup(func() { _, _ = p.Exec(context.Background(), "DROP TABLE "+prefix+"profiles") })
 	var calls int
 	a, err := authent.New(authent.Config{
-		Store: st, Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
+		Store: st, Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 		Hooks: authent.Hooks{
 			UserCreatedWithConnection: func(ctx context.Context, conn authent.SQLConnection, user authent.User) error {
 				tx, ok := adapter.TxFrom(ctx)

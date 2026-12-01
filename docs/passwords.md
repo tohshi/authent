@@ -24,10 +24,9 @@ authent.Config{
 }
 ```
 
-For an existing `PasswordPolicy{}` deployment, set
-`AllowLegacyUnscreened: true` temporarily to retain the previous behavior,
-then configure a maintained blocklist or breach checker and remove the flag.
-The migration mode is not NIST-aligned. A minimum of eight is permitted only
+Existing `PasswordPolicy{}` deployments must configure a maintained blocklist
+or breach checker before upgrading; an empty policy fails at startup. This
+change includes no data backfill. A minimum of eight is permitted only
 when every password authentication path has mandatory MFA through the
 effective tenant policy (`RequireMFA: true`); tenants using passwords without
 mandatory MFA need at least 15 code points.

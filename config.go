@@ -96,9 +96,6 @@ type Store = core.Store
 // with Argon2id using the second recommended option of RFC 9106 (64 MiB, 3
 // passes, 4 lanes).
 type PasswordPolicy struct {
-	// AllowLegacyUnscreened permits the previous unscreened behavior during
-	// migration. It does not meet the blocklist requirement of SP 800-63B.
-	AllowLegacyUnscreened bool
 	// MinLength is the fewest Unicode code points a new password may
 	// have, after NFC normalization. The default is 15; it may not be less
 	// than 8.

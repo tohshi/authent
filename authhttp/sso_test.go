@@ -38,7 +38,7 @@ func TestSSOBrowserFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}, HTTPClient: idp.Client(), Secrets: secrets,
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, HTTPClient: idp.Client(), Secrets: secrets,
 		ReBAC: schema, Organizations: &authent.OrganizationPolicy{Roles: []string{"member"}}, Resolver: dns,
 		Tenant: &authent.TenantSettings{Domain: "app.example", Origins: []string{"https://app.example"}},
 	})
@@ -105,7 +105,7 @@ func TestSAMLBrowserFlow(t *testing.T) {
 	}
 	dns := txtRecords{}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 		ReBAC: schema, Organizations: &authent.OrganizationPolicy{Roles: []string{"member"}}, Resolver: dns,
 		Tenant: &authent.TenantSettings{Domain: "app.example", Origins: []string{"https://app.example"}},
 	})

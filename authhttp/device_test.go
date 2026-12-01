@@ -20,7 +20,7 @@ func TestDeviceAuthorizationGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Secrets: secrets, Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
+		Store: authent.NewMemoryStore(), Secrets: secrets, Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 		Tenant: &authent.TenantSettings{
 			Domain: "auth.example.test", Issuer: issuer, LoginURL: "/login", ConsentURL: "/consent", DeviceURL: "/device",
 		},

@@ -195,8 +195,8 @@ func New(c Config) (*Auth, error) {
 }
 
 func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
-	if len(p.Blocklist) == 0 && p.Breaches == nil && !p.AllowLegacyUnscreened {
-		return errors.New("authent: password policy requires a blocklist or breach checker (or explicit AllowLegacyUnscreened migration mode)")
+	if len(p.Blocklist) == 0 && p.Breaches == nil {
+		return errors.New("authent: password policy requires a blocklist or breach checker")
 	}
 	minLen, maxLen := p.MinLength, p.MaxLength
 	if minLen == 0 {
@@ -244,7 +244,7 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 		return fmt.Errorf("authent: %w", err)
 	}
 	a.hasher, a.policy, a.dummyHash = h, policy, dummy
-	a.passwordRules = PasswordPolicy{MinLength: minLen, MaxLength: maxLen, Breaches: p.Breaches, Blocklist: slices.Clone(p.Blocklist), AllowLegacyUnscreened: p.AllowLegacyUnscreened}
+	a.passwordRules = PasswordPolicy{MinLength: minLen, MaxLength: maxLen, Breaches: p.Breaches, Blocklist: slices.Clone(p.Blocklist)}
 	a.passwordFloor = max(8, p.MinLength)
 	a.verificationBytes = verifyBytes
 	return nil

@@ -284,7 +284,7 @@ func TestSocialPreHijack(t *testing.T) {
 			sf.signIn(t, "idp", attacker)
 
 			m := &testMailer{}
-			c := Config{Store: sf.store, Password: &PasswordPolicy{AllowLegacyUnscreened: true}, Mailer: m, HTTPClient: sf.idp.Client(), argon2: cheap, now: sf.clock.now, Tenant: &TenantSettings{Providers: []Provider{idpProvider(sf.idp, false)}}}
+			c := Config{Store: sf.store, Password: &PasswordPolicy{Blocklist: []string{"test only blocked password"}}, Mailer: m, HTTPClient: sf.idp.Client(), argon2: cheap, now: sf.clock.now, Tenant: &TenantSettings{Providers: []Provider{idpProvider(sf.idp, false)}}}
 			a, err := New(c)
 			if err != nil {
 				t.Fatal(err)

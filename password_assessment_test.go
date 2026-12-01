@@ -4,7 +4,6 @@ import "testing"
 
 func TestPasswordAssessmentMatchesSignUpPolicy(t *testing.T) {
 	f := newFixture(t, func(c *Config) {
-		c.Password.AllowLegacyUnscreened = false
 		c.Password.Blocklist = []string{"café blocklisted"}
 		c.Password.Breaches = breaches{"breached password": true}
 		c.Mailer = &testMailer{}

@@ -12,7 +12,7 @@ import (
 func Example() {
 	a, err := authent.New(authent.Config{
 		Store:    authent.NewMemoryStore(),
-		Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
+		Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 		// Requests are for the tenant whose domain is their host.
 		Tenant: &authent.TenantSettings{Domain: "localhost"},
 	})
@@ -35,7 +35,7 @@ func Example() {
 func ExampleHost() {
 	a, err := authent.New(authent.Config{
 		Store:    authent.NewMemoryStore(),
-		Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
+		Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 	})
 	if err != nil {
 		log.Fatal(err)

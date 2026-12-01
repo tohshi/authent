@@ -13,7 +13,7 @@ import (
 func Example() {
 	a, err := authent.New(authent.Config{
 		Store:    authent.NewMemoryStore(),
-		Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
+		Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -61,7 +61,7 @@ func ExampleNormalizeEmail() {
 func ExampleAuth_CreateTenant() {
 	a, err := authent.New(authent.Config{
 		Store:    authent.NewMemoryStore(),
-		Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true},
+		Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}},
 	})
 	if err != nil {
 		log.Fatal(err)

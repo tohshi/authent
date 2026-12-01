@@ -17,7 +17,7 @@ func (m *capturingMailer) Send(_ context.Context, mail authent.Mail) error {
 }
 func TestEmailRecoveryRoutes(t *testing.T) {
 	m := &capturingMailer{}
-	a, err := authent.New(authent.Config{Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}, Mailer: m, Tenant: &authent.TenantSettings{Domain: "app.example"}})
+	a, err := authent.New(authent.Config{Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, Mailer: m, Tenant: &authent.TenantSettings{Domain: "app.example"}})
 	if err != nil {
 		t.Fatal(err)
 	}

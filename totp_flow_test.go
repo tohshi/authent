@@ -36,7 +36,7 @@ func TestTOTPContinueAndRecovery(t *testing.T) {
 	if len(codes) != 10 {
 		t.Fatalf("recovery codes = %d", len(codes))
 	}
-	withoutMFA, err := New(Config{Store: f.store, Password: &PasswordPolicy{AllowLegacyUnscreened: true}, argon2: cheap})
+	withoutMFA, err := New(Config{Store: f.store, Password: &PasswordPolicy{Blocklist: []string{"test only blocked password"}}, argon2: cheap})
 	if err != nil {
 		t.Fatal(err)
 	}

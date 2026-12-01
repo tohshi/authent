@@ -57,7 +57,7 @@ func TestSCIMEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}, ReBAC: schema,
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, ReBAC: schema,
 		Organizations: &authent.OrganizationPolicy{Roles: []string{"admin", "member"}},
 		Tenant:        &authent.TenantSettings{Domain: "app.example"},
 	})

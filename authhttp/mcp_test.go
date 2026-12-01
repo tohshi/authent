@@ -46,7 +46,7 @@ func TestMCPAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, err := authent.New(authent.Config{
-		Password: &authent.PasswordPolicy{AllowLegacyUnscreened: true}, Store: authent.NewMemoryStore(), Secrets: secrets, ClientMetadataHTTPClient: metadata,
+		Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, Store: authent.NewMemoryStore(), Secrets: secrets, ClientMetadataHTTPClient: metadata,
 		Tenant: &authent.TenantSettings{
 			Issuer: issuer, Domain: "auth.example.test", ConsentURL: "/consent", ClientMetadataDocuments: true,
 			OAuthResources: []authent.OAuthResource{{URI: aud, Scopes: []string{"files:read"}}},
