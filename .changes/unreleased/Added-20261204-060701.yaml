@@ -1,3 +1,0 @@
-kind: Added
-body: Look up, list, and partially update tenant OAuth client registrations without exposing client secrets.
-time: 2026-12-04T06:07:01.306638+09:00
