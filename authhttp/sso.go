@@ -2,7 +2,10 @@ package authhttp
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"errors"
+	"html/template"
 	"mime"
 	"net/http"
 	"net/url"
@@ -31,14 +34,86 @@ func (h *Handler) bindSSO(w http.ResponseWriter, r *http.Request) func(*authent.
 	}
 }
 
-// ssoStartGET sends the browser to the provider of the organization of
-// the "email" or "organization" query parameter.
+const ssoConfirmationCookieName = "__Host-authent_sso_confirm"
+
+var ssoConfirmationPage = template.Must(template.New("sso confirmation").Parse(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Single sign-on</title>
+<h1>Continue to single sign-on</h1>
+{{if .OrganizationName}}<p>Organization: {{.OrganizationName}}</p>{{else if .Email}}<p>Account: {{.Email}}</p>{{end}}
+<form method="post">
+<input type="hidden" name="confirmation" value="{{.Confirmation}}">
+<input type="hidden" name="organization" value="{{.Organization}}">
+<input type="hidden" name="email" value="{{.Email}}">
+<input type="hidden" name="return_to" value="{{.ReturnTo}}">
+<input type="hidden" name="interaction" value="{{.Interaction}}">
+<button type="submit">Continue</button>
+</form>
+</html>
+`))
+
+func ssoConfirmationCookie(r *http.Request, value string, maxAge int) *http.Cookie {
+	name := ssoConfirmationCookieName
+	if t, ok := TenantFrom(r.Context()); ok {
+		name += "." + t.ID()
+	}
+	return &http.Cookie{
+		Name: name, Value: value, Path: "/", MaxAge: maxAge,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	}
+}
+
+func ssoStartValues(v url.Values) authent.SSOStart {
+	return authent.SSOStart{
+		Email: v.Get("email"), Organization: v.Get("organization"),
+		ReturnTo: v.Get("return_to"), Interaction: v.Get("interaction"),
+	}
+}
+
+// ssoStartGET presents a confirmation before starting a browser SSO flow.
 func (h *Handler) ssoStartGET(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	redirect, err := h.bindSSO(w, r)(h.tenant(r).StartSSO(r.Context(), authent.SSOStart{
-		Email: q.Get("email"), Organization: q.Get("organization"),
-		ReturnTo: q.Get("return_to"), Interaction: q.Get("interaction"),
-	}))
+	if len(r.URL.RawQuery) > 8192 {
+		h.fail(w, r, &authent.Error{Code: CodeRequestTooLarge, Kind: authent.ErrInvalidInput})
+		return
+	}
+	start := ssoStartValues(r.URL.Query())
+	confirmation := rand.Text()
+	organizationName := ""
+	if start.Organization != "" {
+		if org, err := h.tenant(r).Organizations().Get(r.Context(), start.Organization); err == nil {
+			organizationName = org.Name
+		}
+	}
+	http.SetCookie(w, ssoConfirmationCookie(r, confirmation, 300))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = ssoConfirmationPage.Execute(w, struct {
+		authent.SSOStart
+		Confirmation, OrganizationName string
+	}{start, confirmation, organizationName})
+}
+
+func (h *Handler) ssoConfirm(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, DefaultMaxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		h.fail(w, r, decodeError(err))
+		return
+	}
+	clear := ssoConfirmationCookie(r, "", -1)
+	cookie, err := r.Cookie(clear.Name)
+	confirmation := r.PostForm.Get("confirmation")
+	if err != nil || confirmation == "" || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(confirmation)) != 1 {
+		h.fail(w, r, &authent.Error{Kind: authent.ErrForbidden, Code: authent.CodeForbidden})
+		return
+	}
+	http.SetCookie(w, clear)
+	start := ssoStartValues(r.PostForm)
+	redirect, err := h.bindSSO(w, r)(h.tenant(r).StartSSO(r.Context(), start))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -50,6 +125,10 @@ func (h *Handler) ssoStartGET(w http.ResponseWriter, r *http.Request) {
 // ssoStartPOST returns the URL of the provider, so that a sign-in page
 // can try single sign-on for an address and fall back to a password.
 func (h *Handler) ssoStartPOST(w http.ResponseWriter, r *http.Request) {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && mt == "application/x-www-form-urlencoded" {
+		h.ssoConfirm(w, r)
+		return
+	}
 	var in struct {
 		Email        string `json:"email"`
 		Organization string `json:"organization"`

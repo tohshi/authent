@@ -79,9 +79,15 @@ func newProviderTokens(tok *oauth2.Token, id *jwt.Claims) *providerTokens {
 	}
 }
 
-// errNoRefresh is a refresh of tokens without a refresh token, or one
-// that the provider rejected.
-var errNoRefresh = errors.New("authent: the provider tokens cannot be refreshed")
+var errNoRefresh = errors.New("authent: no usable provider refresh token")
+
+var errRefreshRejected = errors.New("authent: provider rejected the refresh grant")
+
+func refreshGrantRejected(err error) bool {
+	re, ok := errors.AsType[*oauth2.RetrieveError](err)
+	return ok && re.ErrorCode == "invalid_grant" && re.Response != nil &&
+		(re.Response.StatusCode == http.StatusBadRequest || re.Response.StatusCode == http.StatusUnauthorized)
+}
 
 // connector talks to a provider.
 type connector interface {
@@ -90,7 +96,7 @@ type connector interface {
 	// finish redeems the code of the callback of the request f.
 	finish(ctx context.Context, f flowSecrets, state, code string) (externalAccount, error)
 	// refresh returns new tokens for t with its refresh token. A
-	// provider that rejects it fails with errNoRefresh.
+	// provider that rejects the grant fails with errRefreshRejected.
 	refresh(ctx context.Context, t providerTokens) (providerTokens, error)
 }
 
@@ -242,8 +248,8 @@ func (o *oidcConnector) refresh(ctx context.Context, t providerTokens) (provider
 		return providerTokens{}, errNoRefresh
 	}
 	res, err := o.c.Refresh(ctx, &oidc.Result{IDToken: t.IDToken, Token: &oauth2.Token{RefreshToken: t.RefreshToken}})
-	if errors.Is(err, oidc.ErrRefreshRejected) {
-		return providerTokens{}, fmt.Errorf("%w: %w", errNoRefresh, err)
+	if refreshGrantRejected(err) {
+		return providerTokens{}, fmt.Errorf("%w: %w", errRefreshRejected, err)
 	}
 	if err != nil {
 		return providerTokens{}, err
@@ -337,8 +343,8 @@ func (g *githubConnector) refresh(ctx context.Context, t providerTokens) (provid
 	}
 	tok, err := g.oauth.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, g.client), &oauth2.Token{RefreshToken: t.RefreshToken}).Token()
 	if err != nil {
-		if re, ok := errors.AsType[*oauth2.RetrieveError](err); ok && re.ErrorCode != "" {
-			return providerTokens{}, fmt.Errorf("%w: %w", errNoRefresh, err)
+		if refreshGrantRejected(err) {
+			return providerTokens{}, fmt.Errorf("%w: %w", errRefreshRejected, err)
 		}
 		return providerTokens{}, fmt.Errorf("authent: GitHub token refresh: %w", err)
 	}

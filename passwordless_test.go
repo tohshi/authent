@@ -1,6 +1,7 @@
 package authent
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -237,4 +238,48 @@ func enrollRecovery(t *testing.T, tenant *Tenant, session string, now time.Time)
 		t.Fatal(err)
 	}
 	return codes
+}
+
+func TestDisablingEmailSignInInvalidatesEmailSession(t *testing.T) {
+	for name, policy := range map[string]*TenantPolicy{"default": nil, "explicit": {}} {
+		t.Run(name, func(t *testing.T) {
+			m := &testMailer{}
+			f := passwordlessFixture(t, m)
+			tn, err := f.a.CreateTenant(ctx, "customer", TenantSettings{Passwordless: true, Policy: policy})
+			if err != nil {
+				t.Fatal(err)
+			}
+			proof := startEmailProof(t, tn, m, "alice@example.com", EmailSignUp, EmailCode)
+			res, err := tn.SignUpEmail(ctx, proof)
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated, err := tn.UpdateSettings(ctx, TenantSettings{Policy: policy})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = updated.Session(ctx, res.Session.Token)
+			wantReject(t, err, ErrUnauthenticated, CodeInvalidSession)
+		})
+	}
+}
+
+func TestPasswordlessSignUpRunsSignInDecision(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) {
+		c.Mailer = m
+		c.Tenant = &TenantSettings{Passwordless: true}
+		c.Hooks.BeforeSignIn = func(_ context.Context, attempt SignInAttempt) bool {
+			if attempt.Subject == "" || attempt.Method != "email" {
+				t.Fatalf("sign-in decision = %+v", attempt)
+			}
+			return false
+		}
+	})
+	proof := startEmailProof(t, f.t, m, "alice@example.com", EmailSignUp, EmailCode)
+	res, err := f.t.SignUpEmail(ctx, proof)
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
+	if res != nil {
+		t.Fatal("denied sign-in returned a result")
+	}
 }

@@ -203,7 +203,8 @@ Sessions record which organization's provider signed the user in, in
 `Session.SSO`.
 
 `authhttp` serves `GET /sso/start?email=…` (or `organization=`), which
-redirects to the provider, `POST /sso/start` with `{"email"}` or
+asks the user to confirm before redirecting to the provider. It also
+serves JSON `POST /sso/start` with `{"email"}` or
 `{"organization"}`, which answers `{"url"}`, and `GET` and
 `POST /sso/callback`, and `POST /sso/saml/acs` for SAML. They bind the
 flow to the browser with the cookie of social login, which is

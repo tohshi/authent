@@ -223,3 +223,63 @@ func TestSeparateSQLEphemeralUsesCoreOutbox(t *testing.T) {
 		}
 	})
 }
+
+func TestDeviceConsentEvent(t *testing.T) {
+	forEach(t, func(t *testing.T, b backend) {
+		s := newEnv(t, b).store(t, sqlstore.Config{})
+		id, err := s.CreateIdentity(ctx, "tenant", core.NewIdentity{Email: "alice@example.com"}, "", core.Hooks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := core.OAuthRecord{Kind: "device", Key: "device-key", Data: []byte("{}")}
+		if err := s.WriteOAuth(ctx, "tenant", row); err != nil {
+			t.Fatal(err)
+		}
+		row.Version = 1
+		approve := core.WithDeviceConsent(ctx, id.ID)
+		if err := s.WriteOAuth(approve, "tenant", row); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteOAuth(approve, "tenant", row); !errors.Is(err, core.ErrOAuthChanged) {
+			t.Fatalf("duplicate approval write: %v", err)
+		}
+		events, err := s.AccountEvents(ctx, "tenant", 10)
+		if err != nil || len(events) != 2 || events[1].Type != authent.AccountOAuthConsented || events[1].Subject != id.ID {
+			t.Fatalf("events = %+v, %v", events, err)
+		}
+	})
+}
+
+func TestLogoutJobSharesUserDeletionTransaction(t *testing.T) {
+	forEach(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b)
+		s := e.store(t, sqlstore.Config{})
+		id, err := s.CreateIdentity(ctx, "tenant", core.NewIdentity{Email: "alice@example.com"}, "", core.Hooks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		job := core.OAuthRecord{Kind: "logout_job", Key: "job", Data: []byte("{}")}
+		for _, commit := range []bool{false, true} {
+			tx, err := e.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			txCtx := core.WithOAuthOnDelete(sqlstore.WithTx(ctx, tx), job)
+			if err := s.DeleteIdentity(txCtx, "tenant", id.ID); err != nil {
+				t.Fatal(err)
+			}
+			if commit {
+				if err := tx.Commit(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := s.OAuthBySubject(ctx, "tenant", job.Kind, "")
+			if err != nil || (len(rows) == 1) != commit {
+				t.Fatalf("outbox after commit=%t: %v, %v", commit, rows, err)
+			}
+		}
+	})
+}

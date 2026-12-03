@@ -175,7 +175,7 @@ type Attempt struct {
 	// /passkey/step-up, /password/change, /email/change), the pending ID
 	// (/continue, /totp/confirm) or the mailed token
 	// (/password-reset/complete, /email-verification/complete,
-	// /email/change/confirm). Secrets never appear in it.
+	// /email/change/confirm, /invitations/accept). Secrets never appear in it.
 	Account string
 }
 

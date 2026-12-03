@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/tohshi/authent/internal/core"
 )
@@ -74,11 +75,23 @@ func (m *MemoryStore) RemoveLink(_ context.Context, tenant, id, issuer, subject 
 		return core.ErrNotFound
 	}
 	delete(m.links, k)
+	prefix := core.ProviderTokenLinkKey(id, issuer, subject)
+	for key, row := range m.oauth {
+		if key.tenant == tenant && key.kind == core.ProviderTokenKind && row.Subject == id &&
+			(key.key == prefix || strings.HasPrefix(key.key, prefix+".")) {
+			delete(m.oauth, key)
+		}
+	}
 	return nil
 }
 
 // removeLinks deletes every link of an identity; m.mu must be held.
 func (m *MemoryStore) removeLinks(tenant, id string) {
+	for k, row := range m.oauth {
+		if k.tenant == tenant && k.kind == core.ProviderTokenKind && row.Subject == id {
+			delete(m.oauth, k)
+		}
+	}
 	for k, r := range m.links {
 		if k.tenant == tenant && r.id == id {
 			delete(m.links, k)

@@ -38,7 +38,7 @@ func (t *Tenant) clientCredentials(ctx context.Context, c registeredClient, in O
 		oauthCode: oauthCode{Request: serviceRequest(c, target, scopes), Issuer: t.settings.Issuer},
 		Client:    true, CreatedAt: t.a.now(),
 	}
-	return t.issueServiceGrant(ctx, c, g, in.jkt)
+	return t.issueServiceGrant(ctx, c, g, in.jkt, time.Time{})
 }
 
 // exchangeToken exchanges an access token of a user for one to another
@@ -98,7 +98,7 @@ func (t *Tenant) exchangeToken(ctx context.Context, c registeredClient, in OAuth
 	if jkt := tokenJKT(claims); jkt != "" && in.jkt != jkt {
 		return nil, oauthError(CodeInvalidDPoPProof)
 	}
-	out, err := t.issueServiceGrant(ctx, c, exchanged, in.jkt)
+	out, err := t.issueServiceGrant(ctx, c, exchanged, in.jkt, row.ExpiresAt)
 	if err != nil {
 		return nil, err
 	}
@@ -115,12 +115,15 @@ func serviceRequest(c registeredClient, target OAuthResource, scopes []string) a
 
 // issueServiceGrant stores g, which lasts as long as its access token,
 // and signs its token. It has no refresh token: the client asks again.
-func (t *Tenant) issueServiceGrant(ctx context.Context, c registeredClient, g oauthGrant, jkt string) (*OAuthTokens, error) {
+func (t *Tenant) issueServiceGrant(ctx context.Context, c registeredClient, g oauthGrant, jkt string, parentExpires time.Time) (*OAuthTokens, error) {
 	id, err := randomToken()
 	if err != nil {
 		return nil, err
 	}
 	expires := g.CreatedAt.Add(t.policy.AccessTokenTTL)
+	if !parentExpires.IsZero() && parentExpires.Before(expires) {
+		expires = parentExpires
+	}
 	out, err := t.signOAuthTokens(ctx, c, id, g, nil, false, jkt, g.CreatedAt, expires)
 	if err != nil {
 		return nil, err

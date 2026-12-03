@@ -45,18 +45,18 @@ type storedProviderToken struct {
 // sealed and ready to store, as a sign-in that waits for a second factor
 // carries them.
 type sealedTokens struct {
-	Provider string `json:"provider"`
-	Issuer   string `json:"iss"`
-	Subject  string `json:"sub"`
-	Sealed   []byte `json:"sealed"`
+	Provider      string `json:"provider"`
+	Issuer        string `json:"iss"`
+	Subject       string `json:"sub"`
+	Sealed        []byte `json:"sealed"`
+	ProviderBound bool   `json:"provider_bound,omitempty"`
 }
 
-func providerTokenKey(user, issuer, subject string) string {
-	return pendingHash("provider-token\x00" + user + "\x00" + issuer + "\x00" + subject)
-}
-
-func providerTokenAAD(tenant, user, issuer, subject string) []byte {
-	return secretAAD("provider_token", tenant, user, issuer, subject)
+func providerTokenAAD(tenant, user, provider, issuer, subject string) []byte {
+	if provider == "" {
+		return secretAAD("provider_token", tenant, user, issuer, subject)
+	}
+	return secretAAD("provider_token", tenant, user, provider, issuer, subject)
 }
 
 // sealProviderTokens seals the tokens of acct for user, if provider p
@@ -74,11 +74,11 @@ func (t *Tenant) sealProviderTokens(user string, p Provider, acct externalAccoun
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := t.a.secrets.Seal(raw, providerTokenAAD(t.id, user, acct.Issuer, acct.Subject))
+	sealed, err := t.a.secrets.Seal(raw, providerTokenAAD(t.id, user, p.ID, acct.Issuer, acct.Subject))
 	if err != nil {
 		return nil, fmt.Errorf("authent: sealing provider tokens: %w", err)
 	}
-	return &sealedTokens{Provider: p.ID, Issuer: acct.Issuer, Subject: acct.Subject, Sealed: sealed}, nil
+	return &sealedTokens{Provider: p.ID, Issuer: acct.Issuer, Subject: acct.Subject, Sealed: sealed, ProviderBound: true}, nil
 }
 
 // saveProviderTokens stores sealed tokens of user, replacing those of
@@ -87,15 +87,29 @@ func (t *Tenant) saveProviderTokens(ctx context.Context, user string, s *sealedT
 	if s == nil {
 		return nil
 	}
-	key := providerTokenKey(user, s.Issuer, s.Subject)
+	link := core.Link{Issuer: s.Issuer, Subject: s.Subject}
+	key := core.ProviderTokenKey(user, s.Provider, s.Issuer, s.Subject)
+	st := storedProviderToken{Provider: s.Provider, Sealed: s.Sealed}
+	if !s.ProviderBound {
+		var err error
+		st.Sealed, err = t.bindLegacyTokens(user, s.Provider, link, st.Sealed)
+		if err != nil {
+			return err
+		}
+	}
 	for range 3 {
-		row, err := t.a.core.OAuth(ctx, t.id, "provider_token", key)
+		row, err := t.a.core.OAuth(ctx, t.id, core.ProviderTokenKind, key)
 		if errors.Is(err, core.ErrNotFound) {
-			row = core.OAuthRecord{Kind: "provider_token", Key: key, Subject: user}
+			row = core.OAuthRecord{Kind: core.ProviderTokenKind, Key: key, Subject: user}
 		} else if err != nil {
 			return err
 		}
-		err = oauthWrite(ctx, t, row, storedProviderToken{Provider: s.Provider, Sealed: s.Sealed})
+		legacy, _, err := t.legacyProviderToken(ctx, user, s.Provider, link)
+		if err != nil {
+			return err
+		}
+		change := core.ProviderTokenChange{Link: &link, Expected: row.Data, Legacy: legacy}
+		err = oauthWrite(core.WithProviderTokenChange(ctx, change), t, row, st)
 		if !errors.Is(err, core.ErrOAuthChanged) {
 			if err != nil {
 				return fmt.Errorf("authent: storing provider tokens: %w", err)
@@ -106,17 +120,31 @@ func (t *Tenant) saveProviderTokens(ctx context.Context, user string, s *sealedT
 	return reject(ErrConflict, CodeOAuthChanged)
 }
 
-// deleteProviderTokens deletes the tokens of the account subject at
-// issuer of user, if there are any.
-func (t *Tenant) deleteProviderTokens(ctx context.Context, user, issuer, subject string) error {
-	row, err := t.a.core.OAuth(ctx, t.id, "provider_token", providerTokenKey(user, issuer, subject))
+func (t *Tenant) legacyProviderToken(ctx context.Context, user, provider string, l core.Link) (*core.OAuthRecord, storedProviderToken, error) {
+	var st storedProviderToken
+	key := core.ProviderTokenLinkKey(user, l.Issuer, l.Subject)
+	row, err := t.a.core.OAuth(ctx, t.id, core.ProviderTokenKind, key)
 	if errors.Is(err, core.ErrNotFound) {
-		return nil
+		return nil, st, nil
 	}
 	if err != nil {
-		return err
+		return nil, st, err
 	}
-	return t.deleteGrant(ctx, row)
+	if err := json.Unmarshal(row.Data, &st); err != nil {
+		return nil, st, fmt.Errorf("authent: reading legacy provider tokens: %w", err)
+	}
+	if row.Subject != user || st.Provider != provider {
+		return nil, st, nil
+	}
+	return &row, st, nil
+}
+
+func (t *Tenant) bindLegacyTokens(user, provider string, l core.Link, sealed []byte) ([]byte, error) {
+	raw, err := t.a.secrets.Open(sealed, providerTokenAAD(t.id, user, "", l.Issuer, l.Subject))
+	if err != nil {
+		return nil, fmt.Errorf("authent: opening legacy provider tokens: %w", err)
+	}
+	return t.a.secrets.Seal(raw, providerTokenAAD(t.id, user, provider, l.Issuer, l.Subject))
 }
 
 // ProviderToken returns the access token of user id at the social login
@@ -164,6 +192,19 @@ func (t *Tenant) providerToken(ctx context.Context, user, provider string, force
 	case id.Disabled:
 		return nil, notFound
 	}
+	for range 3 {
+		tok, err := t.linkedProviderToken(ctx, p, user, force)
+		if !errors.Is(err, core.ErrOAuthChanged) {
+			return tok, err
+		}
+		// Another operation wrote a newer snapshot. Read it before
+		// attempting to refresh again.
+		force = false
+	}
+	return nil, reject(ErrConflict, CodeOAuthChanged)
+}
+
+func (t *Tenant) linkedProviderToken(ctx context.Context, p Provider, user string, force bool) (*ProviderToken, error) {
 	links, err := t.a.core.Links(ctx, t.id, user)
 	if err != nil {
 		return nil, fmt.Errorf("authent: listing links: %w", err)
@@ -175,16 +216,39 @@ func (t *Tenant) providerToken(ctx context.Context, user, provider string, force
 		if l.Issuer != issuer {
 			continue
 		}
-		row, err := t.a.core.OAuth(ctx, t.id, "provider_token", providerTokenKey(user, l.Issuer, l.Subject))
+		key := core.ProviderTokenKey(user, p.ID, l.Issuer, l.Subject)
+		row, err := t.a.core.OAuth(ctx, t.id, core.ProviderTokenKind, key)
 		if errors.Is(err, core.ErrNotFound) {
-			continue
+			legacy, st, legacyErr := t.legacyProviderToken(ctx, user, p.ID, l)
+			if legacyErr != nil {
+				return nil, legacyErr
+			}
+			if legacy == nil {
+				continue
+			}
+			st.Sealed, err = t.bindLegacyTokens(user, p.ID, l, st.Sealed)
+			if err != nil {
+				return nil, err
+			}
+			migrated := core.OAuthRecord{Kind: core.ProviderTokenKind, Key: key, Subject: user}
+			change := core.ProviderTokenChange{Link: &l, Legacy: legacy}
+			if err := oauthWrite(core.WithProviderTokenChange(ctx, change), t, migrated, st); err != nil {
+				if errors.Is(err, core.ErrNotFound) {
+					break
+				}
+				return nil, err
+			}
+			row, err = t.a.core.OAuth(ctx, t.id, core.ProviderTokenKind, key)
+		}
+		if errors.Is(err, core.ErrNotFound) {
+			return nil, core.ErrOAuthChanged
 		}
 		if err != nil {
 			return nil, err
 		}
 		return t.useProviderToken(ctx, p, user, l, row, force)
 	}
-	return nil, notFound
+	return nil, reject(ErrNotFound, CodeProviderTokenNotFound)
 }
 
 func (t *Tenant) useProviderToken(ctx context.Context, p Provider, user string, l core.Link, row core.OAuthRecord, force bool) (*ProviderToken, error) {
@@ -192,7 +256,10 @@ func (t *Tenant) useProviderToken(ctx context.Context, p Provider, user string, 
 	if err := json.Unmarshal(row.Data, &st); err != nil {
 		return nil, fmt.Errorf("authent: reading provider tokens: %w", err)
 	}
-	aad := providerTokenAAD(t.id, user, l.Issuer, l.Subject)
+	if st.Provider != p.ID || row.Subject != user {
+		return nil, reject(ErrNotFound, CodeProviderTokenNotFound)
+	}
+	aad := providerTokenAAD(t.id, user, p.ID, l.Issuer, l.Subject)
 	raw, err := t.a.secrets.Open(st.Sealed, aad)
 	if err != nil {
 		return nil, fmt.Errorf("authent: opening provider tokens: %w", err)
@@ -211,10 +278,12 @@ func (t *Tenant) useProviderToken(ctx context.Context, p Provider, user string, 
 		return nil, err
 	}
 	next, err := conn.refresh(ctx, tokens)
-	if errors.Is(err, errNoRefresh) {
-		if tokens.RefreshToken != "" {
-			// The provider rejected it; it will not accept it later.
-			if err := t.deleteGrant(ctx, row); err != nil {
+	if errors.Is(err, errRefreshRejected) || errors.Is(err, errNoRefresh) {
+		if errors.Is(err, errRefreshRejected) {
+			// A later refresh or re-link must keep its own record.
+			change := core.ProviderTokenChange{Expected: row.Data}
+			row.Data = nil
+			if err := t.a.core.WriteOAuth(core.WithProviderTokenChange(ctx, change), t.id, row); err != nil {
 				return nil, err
 			}
 		}
@@ -241,14 +310,10 @@ func (t *Tenant) useProviderToken(ctx context.Context, p Provider, user string, 
 	if err != nil {
 		return nil, fmt.Errorf("authent: sealing provider tokens: %w", err)
 	}
-	if err := oauthWrite(ctx, t, row, storedProviderToken{Provider: p.ID, Sealed: sealed}); err != nil {
-		if errors.Is(err, core.ErrOAuthChanged) && !force {
-			// A concurrent refresh or sign-in stored other tokens; use
-			// them.
-			return t.providerToken(ctx, user, p.ID, false)
-		}
-		if errors.Is(err, core.ErrOAuthChanged) || errors.Is(err, core.ErrNotFound) {
-			return nil, reject(ErrConflict, CodeOAuthChanged)
+	change := core.ProviderTokenChange{Link: &l, Expected: row.Data}
+	if err := oauthWrite(core.WithProviderTokenChange(ctx, change), t, row, storedProviderToken{Provider: p.ID, Sealed: sealed}); err != nil {
+		if errors.Is(err, core.ErrNotFound) {
+			return nil, reject(ErrNotFound, CodeProviderTokenNotFound)
 		}
 		return nil, err
 	}

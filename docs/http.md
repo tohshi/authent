@@ -52,7 +52,7 @@ failure.
 | `POST /passkey/sign-up/finish` | `{"pending", "response", "name"}` | 200, new verified account, passkey and session. The name may be empty |
 | `POST /account-unlock/request` | `{"email"}` | 204 for every valid address |
 | `POST /account-unlock/complete` | `{"token"}` | 204, clears the lock window |
-| `POST /step-up` | `{"email", "password"}` with current session | 200, rotated session; old token expires |
+| `POST /step-up` | `{"password"}` with current session | 200, rotated session; old token expires |
 | `POST /continue` | `{"pending", "totp"}`, `{"pending", "recovery_code"}`, or `{"pending", "passkey_pending", "passkey_response"}` | 200, new session after second factor, with `return_to` when the social flow had a return URL |
 | `POST /mfa/enrollment/begin` | `{"token", "factor"}` from the MFA enrollment mail, with `totp` or `passkey` | 200, enrollment options without a session |
 | `POST /totp/begin` | Recently authenticated session | 200, pending enrollment ID, otpauth URI, secret; 403 `reauthentication_required` otherwise |
@@ -109,7 +109,7 @@ window is 10 minutes. `POST /step-up` refreshes the factor it verifies.
 | `GET /grants` | | 200 `{"grants": [{"client_id", "client_name", "scopes", "resources", "created_at"}]}` |
 | `POST /grants/revoke` | `{"client_id"}` | 204 |
 | `POST /account/delete` | recent | 204; the session cookie is cleared |
-| `GET /sso/start` | `?email=` or `?organization=`, `return_to`, `interaction` | 303 to the organization's provider; 404 `sso_not_configured` |
+| `GET /sso/start` | `?email=` or `?organization=`, `return_to`, `interaction` | 200 HTML confirmation page |
 | `POST /sso/start` | `{"email"}` or `{"organization"}`, `return_to`, `interaction` | 200 `{"url"}`; 404 `sso_not_configured` |
 | `GET`, `POST /sso/callback` | as `/social/{provider}/callback` | as `/social/{provider}/callback` |
 | `POST /sso/saml/acs` | form `SAMLResponse`, posted by a SAML identity provider | as `GET /sso/callback`; 400 `invalid_request` without one `SAMLResponse` |
@@ -119,7 +119,8 @@ window is 10 minutes. `POST /step-up` refreshes the factor it verifies.
 `POST /password/change` and `POST /email/change` are credential
 endpoints for the `Limiter`, with the `session:` account, and so is
 `POST /email/change/confirm` and `POST /invitations/accept`, with
-`token:`.
+`token:`. The built-in limiter applies both IP and credential limits to
+these endpoints.
 
 ## Options
 

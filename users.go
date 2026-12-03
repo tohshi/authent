@@ -106,7 +106,7 @@ func (u *Users) SetDisabled(ctx context.Context, id string, disabled bool) error
 	var targets []logoutTarget
 	if disabled {
 		var err error
-		if targets, err = u.t.logoutTargets(ctx, id, nil); err != nil {
+		if targets, err = u.t.userLogoutTargets(ctx, id); err != nil {
 			return o.done(ctx, id, err)
 		}
 	}
@@ -251,11 +251,11 @@ func (u *Users) importPasswordHash(ctx context.Context, id, hash string) error {
 func (u *Users) Delete(ctx context.Context, id string) error {
 	o := u.t.observe(OpDeleteUser)
 	// The grants that name the relying parties go with the user.
-	targets, err := u.t.logoutTargets(ctx, id, nil)
+	writeCtx, targets, err := u.t.prepareUserDeletion(ctx, id)
 	if err != nil {
 		return o.done(ctx, id, err)
 	}
-	err = u.t.a.core.DeleteIdentity(ctx, u.t.id, id)
+	err = u.t.a.core.DeleteIdentity(writeCtx, u.t.id, id)
 	if err == nil {
 		u.t.sendLogouts(ctx, id, targets)
 	}

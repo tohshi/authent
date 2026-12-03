@@ -398,7 +398,7 @@ func (s *Store) AcceptInvitation(ctx context.Context, tenant string, inv core.In
 			if _, err := tx.ExecContext(ctx, q, tenant, arg, "verify"); err != nil {
 				return fmt.Errorf("sqlstore: deleting verification tokens: %w", err)
 			}
-			if err := s.removeLinks(ctx, tx, tenant, arg); err != nil {
+			if err := s.removeLinks(ctx, tx, tenant, id.ID, arg); err != nil {
 				return err
 			}
 		}

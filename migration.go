@@ -31,7 +31,7 @@ func (t *Tenant) verifyLegacyPassword(ctx context.Context, in Password) LegacyAc
 
 func (t *Tenant) migratePassword(ctx context.Context, in Password, code Code, rejected error) (string, Code, error) {
 	account := t.verifyLegacyPassword(ctx, in)
-	if !account.Valid {
+	if !account.Valid || !t.allowSignUp(ctx, in.Email, account.EmailVerified) {
 		return "", code, rejected
 	}
 	if err := t.checkPasswordCompromise(ctx, "", "", in.Password); err != nil {

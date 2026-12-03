@@ -53,11 +53,11 @@ Configure the identity provider to
 
 - sign the assertion, the response, or both, with RSA or ECDSA and SHA-256
   or longer (SHA-1 is refused);
-- send the user's address in an `email`, `mail`, or
-  `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`
-  attribute, or set `SAMLProvider.EmailAttribute` to the name it uses. A
-  NameID in the `emailAddress` format serves when there is no such
-  attribute;
+- send the user's address in an `email`, `mail`,
+  `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`, or
+  `urn:oid:0.9.2342.19200300.100.1.3` attribute. With the defaults, a
+  NameID in the `emailAddress` format is a fallback. Setting
+  `SAMLProvider.EmailAttribute` requires that specific attribute;
 - send a persistent NameID if it can. The NameID identifies the account,
   so it should not change; a transient NameID is refused.
 
@@ -80,7 +80,8 @@ The identity provider posts its response to the ACS URL, and
 response cannot be used in another browser or for another request.
 Responses that no request asked for, which identity providers send for
 sign-ins started from their dashboard, are rejected: link the dashboard
-tile to `/sso/start?organization=<id>` instead.
+tile to `/sso/start?organization=<id>`. The browser shows a confirmation
+page and starts the flow only when the user submits it.
 
 The result is that of [social login](social-login.md) through an
 organization's provider:
@@ -103,7 +104,8 @@ fails verification.
 
 ## What is verified
 
-- **Parsing.** Responses up to 512 KiB, nested at most 32 deep, with at
+- **Parsing.** Decoded responses up to 512 KiB, including base64 wrapped
+  at 76 columns with CRLF, nested at most 32 deep, with at
   most 10,000 elements and 256 namespace declarations. Document type
   declarations, and so every entity but the predefined ones, are
   rejected, as are processing instructions, undeclared prefixes, and
@@ -122,9 +124,10 @@ fails verification.
   extensions or advice, are rejected, which defeats signature wrapping.
 - **Text.** Comments are not part of a value, so a comment in a NameID
   cannot truncate it: the value is read whole, as it was signed.
-- **Exchange.** The response's `InResponseTo`, `Destination` and
-  `Issuer`, and in the assertion the issuer, a bearer subject
-  confirmation for the request, the ACS URL and an unexpired time,
+- **Exchange.** The response's `InResponseTo` must match the request.
+  `Destination` and `Issuer` must match when present. A signed response
+  must include `Destination`. The assertion requires its issuer and a bearer
+  subject confirmation for the request, the ACS URL and an unexpired time,
   `NotBefore` and `NotOnOrAfter`, an audience restriction that names
   `SPEntityID`, and the session's `SessionNotOnOrAfter`. Times allow
   three minutes of clock skew. Unknown conditions are rejected.

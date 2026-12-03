@@ -600,3 +600,21 @@ func mustRead(f *testing.F, name string) string {
 	}
 	return string(raw)
 }
+
+func TestResponseAllowsWrappedBase64AtSizeLimit(t *testing.T) {
+	const prefix, suffix = "<!--", "--><example/>"
+	raw := prefix + strings.Repeat("x", MaxDocumentSize-len(prefix)-len(suffix)) + suffix
+	encoded := base64.StdEncoding.EncodeToString([]byte(raw))
+	var wrapped strings.Builder
+	for len(encoded) > 76 {
+		wrapped.WriteString(encoded[:76])
+		wrapped.WriteString("\r\n")
+		encoded = encoded[76:]
+	}
+	wrapped.WriteString(encoded)
+	r := testResponse()
+	_, err := r.Verify(wrapped.String())
+	if err == nil || !strings.Contains(err.Error(), "the document is not a Response") {
+		t.Fatalf("wrapped response did not reach XML validation: %v", err)
+	}
+}

@@ -155,6 +155,11 @@ func (s *Store) RemoveLink(ctx context.Context, tenant, id, issuer, subject stri
 		if err := s.deleteLink(ctx, tx, tenant, issuer, subject); err != nil {
 			return err
 		}
+		key := core.ProviderTokenLinkKey(id, issuer, subject)
+		q := s.rebind("DELETE FROM " + s.table("oauth") + " WHERE tenant_id = ? AND kind = ? AND subject = ? AND (record_key = ? OR record_key LIKE ?)")
+		if _, err := tx.ExecContext(ctx, q, tenant, core.ProviderTokenKind, id, key, key+".%"); err != nil {
+			return fmt.Errorf("sqlstore: removing linked provider tokens: %w", err)
+		}
 		return s.writeAccountEvent(ctx, tx, tenant, id, core.AccountFactorsChanged, "")
 	})
 }
@@ -169,10 +174,14 @@ func (s *Store) deleteLink(ctx context.Context, tx Connection, tenant, issuer, s
 }
 
 // removeLinks deletes every link of the user with the ID argument arg.
-func (s *Store) removeLinks(ctx context.Context, tx Connection, tenant string, arg any) error {
+func (s *Store) removeLinks(ctx context.Context, tx Connection, tenant, id string, arg any) error {
 	q := s.rebind("DELETE FROM " + s.table("links") + " WHERE tenant_id = ? AND user_id = ?")
 	if _, err := tx.ExecContext(ctx, q, tenant, arg); err != nil {
 		return fmt.Errorf("sqlstore: removing links: %w", err)
+	}
+	q = s.rebind("DELETE FROM " + s.table("oauth") + " WHERE tenant_id = ? AND kind = ? AND subject = ?")
+	if _, err := tx.ExecContext(ctx, q, tenant, core.ProviderTokenKind, id); err != nil {
+		return fmt.Errorf("sqlstore: removing provider tokens: %w", err)
 	}
 	return nil
 }
