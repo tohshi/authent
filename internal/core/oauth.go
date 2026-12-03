@@ -27,6 +27,21 @@ type OAuthStore interface {
 	OAuthBySubject(ctx context.Context, tenant, kind, subject string) ([]OAuthRecord, error)
 }
 
+type oauthExpectedDataKey struct{}
+
+// WithOAuthExpectedData also compares the record payload on a write, so a
+// deletion and reinsertion with the same version cannot pass the comparison.
+func WithOAuthExpectedData(ctx context.Context, data []byte) context.Context {
+	return context.WithValue(ctx, oauthExpectedDataKey{}, data)
+}
+
+func OAuthExpectedData(ctx context.Context) []byte {
+	if data, ok := ctx.Value(oauthExpectedDataKey{}).([]byte); ok {
+		return data
+	}
+	return ProviderTokenChangeFrom(ctx).Expected
+}
+
 type oauthOnDeleteKey struct{}
 
 // WithOAuthOnDelete saves a subjectless outbox record in the transaction

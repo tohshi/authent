@@ -96,6 +96,7 @@ const (
 	AdminUpdateSCIMGroup            AdminAuditAction = "scim.group.update"
 	AdminDeleteSCIMGroup            AdminAuditAction = "scim.group.delete"
 	AdminCreateOAuthClient          AdminAuditAction = "oauth.client.create"
+	AdminUpdateOAuthClient          AdminAuditAction = "oauth.client.update"
 	AdminReplaceOAuthClient         AdminAuditAction = "oauth.client.replace"
 	AdminDeleteOAuthClient          AdminAuditAction = "oauth.client.delete"
 	AdminIssueRegistrationToken     AdminAuditAction = "oauth.registration_token.issue"

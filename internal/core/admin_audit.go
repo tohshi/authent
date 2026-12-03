@@ -9,6 +9,7 @@ type AdminOperation struct {
 	ResourceID, Action, RelatedID, MembershipUser string
 	Roles                                         []string
 	PolicyFields                                  []string
+	GrantsAndConsentInvalidated                   bool
 }
 
 type adminOperationKey struct{}

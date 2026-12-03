@@ -163,10 +163,18 @@ func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
 }
 
 func validClient(c OAuthClient) bool {
+	return validClientSecret(c.Secret) && validClientWithSecret(c, c.Secret != "")
+}
+
+func validClientSecret(secret string) bool {
+	return secret == "" || len(secret) >= 32 && visibleOAuth(secret, 1024)
+}
+
+func validClientWithSecret(c OAuthClient, hasSecret bool) bool {
 	if !visibleOAuth(c.ID, 128) || strings.Contains(c.ID, "://") || !validIDTokenAlg(c.IDTokenSigningAlg) || !validGrantTypes(c) || len(c.RedirectURIs) > 32 || len(c.PostLogoutRedirectURIs) > 32 || len(c.Scopes) > 64 {
 		return false
 	}
-	if c.Public && (c.Secret != "" || len(c.JWKS) != 0) || !c.Public && (c.Secret == "") == (len(c.JWKS) == 0) || c.Secret != "" && (len(c.Secret) < 32 || !visibleOAuth(c.Secret, 1024)) {
+	if c.Public && (hasSecret || len(c.JWKS) != 0) || !c.Public && hasSecret == (len(c.JWKS) != 0) {
 		return false
 	}
 	if len(c.JWKS) != 0 {
@@ -346,12 +354,24 @@ func writeOAuthRegistration(ctx context.Context, t *Tenant, row core.OAuthRecord
 		// Set can replace any existing record, including a legacy registration.
 		_ = json.Unmarshal(row.Data, &previous)
 	}
+	return writeOAuthClientChange(ctx, t, row, action, previous, next)
+}
+
+func writeOAuthClientChange(ctx context.Context, t *Tenant, row core.OAuthRecord, action AdminAuditAction, previous, next registeredClient) error {
+	op := core.AdminOperationFrom(adminWrite(ctx, action, next.ID))
+	op.PolicyFields = changedOAuthClientFields(previous, next)
+	op.GrantsAndConsentInvalidated = action == AdminUpdateOAuthClient && previous.Revision != next.Revision
+	return oauthWrite(core.WithAdminOperation(ctx, op), t, row, next)
+}
+
+func changedOAuthClientFields(previous, next registeredClient) []string {
 	var fields []string
 	for _, field := range []struct {
 		name    string
 		changed bool
 	}{
 		{"Public", previous.Public != next.Public},
+		{"DisplayName", previous.DisplayName != next.DisplayName},
 		{"GrantTypes", !slices.Equal(previous.grantTypes(), next.grantTypes())},
 		{"Scopes", !slices.Equal(previous.Scopes, next.Scopes)},
 		{"RedirectURIs", !slices.Equal(previous.RedirectURIs, next.RedirectURIs)},
@@ -365,7 +385,5 @@ func writeOAuthRegistration(ctx context.Context, t *Tenant, row core.OAuthRecord
 			fields = append(fields, field.name)
 		}
 	}
-	op := core.AdminOperationFrom(adminWrite(ctx, action, next.ID))
-	op.PolicyFields = fields
-	return oauthWrite(core.WithAdminOperation(ctx, op), t, row, next)
+	return fields
 }
