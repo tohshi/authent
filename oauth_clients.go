@@ -174,7 +174,7 @@ func validClient(c OAuthClient) bool {
 			return false
 		}
 	}
-	if c.BackchannelLogoutURI != "" && !validOAuthRedirect(c.BackchannelLogoutURI) {
+	if c.BackchannelLogoutURI != "" && !validLogoutURI(c.BackchannelLogoutURI) {
 		return false
 	}
 	for _, set := range [][]string{c.RedirectURIs, c.PostLogoutRedirectURIs} {

@@ -96,3 +96,8 @@ func rollback(ctx context.Context, tx Transaction) {
 	defer cancel()
 	_ = tx.Rollback(cleanup)
 }
+
+// InTransaction reports whether ctx carries a transaction used by the store.
+func (s *Store) InTransaction(ctx context.Context) bool {
+	return txFrom(ctx) != nil
+}

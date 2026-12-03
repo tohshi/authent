@@ -69,6 +69,17 @@ func ConsentEvent(ctx context.Context) bool {
 	return approved
 }
 
+type deviceConsentKey struct{}
+
+func WithDeviceConsent(ctx context.Context, subject string) context.Context {
+	return context.WithValue(ctx, deviceConsentKey{}, subject)
+}
+
+func DeviceConsent(ctx context.Context) string {
+	subject, _ := ctx.Value(deviceConsentKey{}).(string)
+	return subject
+}
+
 type rehashKey struct{}
 
 func WithPasswordRehash(ctx context.Context) context.Context {

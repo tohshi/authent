@@ -79,6 +79,7 @@ type Auth struct {
 
 	metadataClients      *metadataClients
 	httpClient           *http.Client
+	logoutClient         *http.Client
 	conns                connectors
 	githubWeb, githubAPI string
 
@@ -158,6 +159,7 @@ func New(c Config) (*Auth, error) {
 	if (c.TOTP != nil || c.Passkey != nil) && a.pending == nil {
 		return nil, errors.New("authent: MFA requires a PendingStore")
 	}
+	a.logoutClient = newProviderClient()
 	if a.httpClient == nil {
 		a.httpClient = newProviderClient()
 	}

@@ -38,13 +38,17 @@ func (s *Store) OAuth(ctx context.Context, tenant, kind, key string) (core.OAuth
 
 func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecord) error {
 	kind := oauthAccountEvent(ctx, r)
+	eventSubject := r.Subject
+	if r.Kind == "device" && core.DeviceConsent(ctx) != "" {
+		kind, eventSubject = core.AccountOAuthConsented, core.DeviceConsent(ctx)
+	}
 	if kind == "" && (r.Version != 0 || r.Subject == "" && s.dialect != MySQL) {
 		return s.writeOAuth(ctx, s.conn(ctx), tenant, r)
 	}
 	// Serialize new subject-owned rows against deletion of the identity.
 	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if r.Version == 0 && r.Subject != "" {
-			i, err := s.lockIdentity(ctx, tx, tenant, r.Subject)
+		if r.Version == 0 && r.Subject != "" || r.Kind == "device" && eventSubject != "" {
+			i, err := s.lockIdentity(ctx, tx, tenant, eventSubject)
 			if err != nil {
 				return err
 			}
@@ -56,7 +60,7 @@ func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecor
 			return err
 		}
 		if kind != "" {
-			return s.writeAccountEvent(ctx, tx, tenant, r.Subject, kind, "")
+			return s.writeAccountEvent(ctx, tx, tenant, eventSubject, kind, "")
 		}
 		return nil
 	})

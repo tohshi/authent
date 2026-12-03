@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tohshi/authent/rebac"
 )
@@ -24,7 +25,7 @@ type project {
 	relation reader: [user, client]
 }`
 
-func serviceFixture(t *testing.T) *fixture {
+func serviceFixture(t *testing.T, edit ...func(*Config)) *fixture {
 	t.Helper()
 	schema, err := rebac.ParseSchema(serviceSchema, nil)
 	if err != nil {
@@ -39,6 +40,9 @@ func serviceFixture(t *testing.T) *fixture {
 				{URI: filesResource, Scopes: []string{"files:read", "files:write"}, ExchangeClients: []string{"files-server"}},
 				{URI: mailResource, Scopes: []string{"files:read", "mail:send"}},
 			},
+		}
+		for _, fn := range edit {
+			fn(c)
 		}
 	})
 	activateKey(t, f.t, "RS256")
@@ -388,5 +392,23 @@ func TestUserTokenNeverHasTheSubjectOfItsClient(t *testing.T) {
 	})
 	if CodeOf(err) != CodeInvalidGrant {
 		t.Errorf("token of a user whose ID is the client ID = %v", err)
+	}
+}
+
+func TestExchangeExpiresWithParentGrant(t *testing.T) {
+	f := serviceFixture(t, func(c *Config) {
+		off := false
+		c.Tenant.Policy = &TenantPolicy{RefreshEnabled: &off}
+	})
+	_, session := f.createPasswordSession(t, "alice@example.com")
+	parent := filesToken(t, f.t, session.Token)
+	f.clock.advance(4 * time.Minute)
+	out, err := f.t.Token(ctx, OAuthTokenRequest{
+		Client:    OAuthClientAuth{ID: "files-server", Secret: serverSecret},
+		GrantType: GrantTokenExchange, SubjectToken: parent.AccessToken,
+		SubjectTokenType: tokenTypeAccess, Resource: mailResource,
+	})
+	if err != nil || out.ExpiresIn != 60 {
+		t.Fatalf("exchange = %+v, %v", out, err)
 	}
 }
