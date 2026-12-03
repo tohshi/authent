@@ -2,10 +2,14 @@ package sqlstore_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/internal/samltest"
 	"slices"
 	"strings"
 	"testing"
@@ -23,7 +27,15 @@ func TestManagementAuditDirectory(t *testing.T) {
 		orgs := tn.Organizations()
 		org, err := orgs.Create(request, "Acme")
 		mustAudit(t, err)
-		mustAudit(t, orgs.UpdateSettings(request, org.ID, authent.OrganizationSettings{JoinRole: "member"}))
+		idp, replacement := samltest.New(t), samltest.New(t)
+		provider := &authent.SAMLProvider{
+			EntityID: idp.EntityID, SSOURL: idp.SSOURL, SPEntityID: "https://app.example.com/saml/" + org.ID,
+			ACSURL: "https://app.example.com/sso/acs", Certificates: []*x509.Certificate{idp.Cert},
+		}
+		orgSettings := authent.OrganizationSettings{JoinRole: "member", SAML: provider}
+		mustAudit(t, orgs.UpdateSettings(request, org.ID, orgSettings))
+		provider.Certificates = []*x509.Certificate{replacement.Cert}
+		mustAudit(t, orgs.UpdateSettings(request, org.ID, orgSettings))
 		claim, err := orgs.AddDomain(request, org.ID, "example.com")
 		mustAudit(t, err)
 		*dns = auditDNS(claim.RecordValue)
@@ -77,6 +89,20 @@ func TestManagementAuditDirectory(t *testing.T) {
 
 		events, err := s.AdminAuditEvents(request, tn.ID(), "", 100)
 		mustAudit(t, err)
+		rotations := 0
+		for _, event := range events {
+			if event.Action == authent.AdminUpdateOrganizationSettings && len(event.Details.OldCertificateFingerprints) > 0 {
+				rotations++
+				oldHash, newHash := fmt.Sprintf("%x", sha256.Sum256(idp.Cert.Raw)), fmt.Sprintf("%x", sha256.Sum256(replacement.Cert.Raw))
+				if !slices.Equal(event.Details.OldCertificateFingerprints, []string{oldHash}) ||
+					!slices.Equal(event.Details.NewCertificateFingerprints, []string{newHash}) {
+					t.Fatalf("certificate rotation details = %+v", event.Details)
+				}
+			}
+		}
+		if rotations != 1 {
+			t.Fatalf("certificate rotations = %d", rotations)
+		}
 		accepted := managementEvent(t, events, authent.AdminAcceptInvitation, inv.ID)
 		joined := managementRelated(t, events, accepted, authent.AdminChangeMembership, subject)
 		if joined.Details.NewRole != "admin" || joined.Details.Origin != "invitation" || joined.Details.Revision == 0 {

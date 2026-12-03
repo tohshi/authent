@@ -272,12 +272,7 @@ func (u *Users) Delete(ctx context.Context, id string) error {
 	}
 	err = u.t.a.core.DeleteIdentity(writeCtx, u.t.id, id)
 	if err == nil {
-		if _, separate := u.t.a.sessionStore.(auditedSessions); separate {
-			err = u.t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), id)
-		}
-		if err == nil {
-			err = u.t.sendAdminLogouts(ctx, id, targets)
-		}
+		err = u.t.sendAdminLogouts(ctx, id, targets)
 	}
 	switch {
 	case errors.Is(err, core.ErrNotFound):

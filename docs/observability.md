@@ -138,7 +138,7 @@ Authorize access to the audit history in the application.
 | Organizations | Creation, rename, deletion, policy and SSO settings, SAML certificate rotation, domain claims and verification, and invitation issue, renewal, acceptance and revocation. |
 | Membership | Direct changes, invitation acceptance, SSO auto-join, SCIM synchronization, and removal on user or organization deletion. Details include the previous and resulting role and the ReBAC revision. |
 | SCIM | Connection creation, configuration updates, token rotation and deletion. User and group changes identify the connection and resource, and user deactivation has its own action. Bearer-token calls are attributed to the authenticated connection. |
-| OAuth | Client creation, replacement and deletion, registration-token issuance and use, and signing-key staging, activation, retirement and removal. Client replacement and deletion indicate invalidation of the previous registration's grants and consents. |
+| OAuth | Client creation, replacement and deletion, registration-token issuance and use for tokens with an audit ID, and signing-key staging, activation, retirement and removal. Client replacement and deletion indicate invalidation of the previous registration's grants and consents. |
 | API keys | Issuance and revocation, with the public key ID and owner ID. |
 | Support | Provisioning, suspension and re-enablement, deletion, required password reset, factor removal, MFA enrollment proof issuance, and session revocation. These events carry the `support` origin. |
 
