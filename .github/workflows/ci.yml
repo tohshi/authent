@@ -8,6 +8,11 @@ on:
     # Nightly: picks up new vulnerabilities and fuzzes for longer.
     - cron: "17 3 * * *"
   workflow_call:
+    inputs:
+      full:
+        description: Run all checks for a release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,14 +27,42 @@ env:
   ZIZMOR_VERSION: "1.32.0"
 
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+  scope:
+    name: Select CI checks
+    runs-on: ubuntu-latest
+    outputs:
+      root_tests: ${{ steps.select.outputs.root_tests }}
+      root_lint: ${{ steps.select.outputs.root_lint }}
+      fuzz: ${{ steps.select.outputs.fuzz }}
+      integration: ${{ steps.select.outputs.integration }}
+      consumer: ${{ steps.select.outputs.consumer }}
+      tooling: ${{ steps.select.outputs.tooling }}
+      workflows: ${{ steps.select.outputs.workflows }}
+      dependency: ${{ steps.select.outputs.dependency }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine changed paths
+        id: select
+        env:
+          CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CI_FULL: ${{ inputs.full || github.event_name == 'schedule' }}
+        run: |
+          if [[ "$CI_FULL" == true ]]; then
+            CI_BASE=
+          fi
+          python3 .github/scripts/ci_scope.py "$CI_BASE" >> "$GITHUB_OUTPUT"
+
+  # Static job names report each required check when root tests are skipped.
+  # Missing scope outputs fall back to running the checks.
+  test-linux:
+    needs: scope
+    if: "!cancelled() && needs.scope.outputs.root_tests != 'false'"
+    name: Test (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps: &root-test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -38,7 +71,23 @@ jobs:
           go-version-file: go.mod
       - run: go test -race -shuffle=on ./...
 
+  test-macos:
+    needs: scope
+    if: "!cancelled() && needs.scope.outputs.root_tests != 'false'"
+    name: Test (macos-latest)
+    runs-on: macos-latest
+    steps: *root-test-steps
+
+  test-windows:
+    needs: scope
+    if: "!cancelled() && needs.scope.outputs.root_tests != 'false'"
+    name: Test (windows-latest)
+    runs-on: windows-latest
+    steps: *root-test-steps
+
   test-32bit:
+    needs: scope
+    if: "!cancelled() && needs.scope.outputs.root_tests != 'false'"
     name: Test (linux/386)
     runs-on: ubuntu-latest
     steps:
@@ -54,6 +103,10 @@ jobs:
           GOARCH: "386"
 
   lint:
+    needs: scope
+    if: >-
+      !cancelled() && (needs.scope.outputs.root_lint != 'false' ||
+      needs.scope.outputs.consumer != 'false' || needs.scope.outputs.tooling != 'false')
     name: Lint
     runs-on: ubuntu-latest
     steps:
@@ -65,17 +118,22 @@ jobs:
           go-version-file: go.mod
       # Runs gofmt, go vet, staticcheck and the linters in .golangci.yml.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        if: needs.scope.outputs.root_lint != 'false'
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
-      - name: Release tooling tests
+      - name: CI and release tooling tests
+        if: needs.scope.outputs.tooling != 'false'
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: go mod tidy
+        if: needs.scope.outputs.root_lint != 'false'
         run: |
           go mod tidy
           git diff --exit-code go.mod go.sum
       - name: go mod verify
+        if: needs.scope.outputs.root_lint != 'false'
         run: go mod verify
       - name: Dependency policy (stdlib and golang.org/x only)
+        if: needs.scope.outputs.root_lint != 'false'
         run: |
           disallowed=$(go list -deps -test -f '{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}' ./... | sort -u | grep -v '^golang\.org/x/' || true)
           if [ -n "$disallowed" ]; then
@@ -84,13 +142,17 @@ jobs:
             exit 1
           fi
       - name: Adapter consumer modules
+        if: needs.scope.outputs.consumer != 'false'
         run: |
           bash .github/scripts/check-adapter-consumer.sh redis --local
           bash .github/scripts/check-adapter-consumer.sh pgx --local
       - name: govulncheck
+        if: needs.scope.outputs.root_lint != 'false'
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   workflows:
+    needs: scope
+    if: "!cancelled() && needs.scope.outputs.workflows != 'false'"
     name: Lint workflows
     runs-on: ubuntu-latest
     steps:
@@ -108,6 +170,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   fuzz:
+    needs: scope
+    if: "!cancelled() && needs.scope.outputs.fuzz != 'false'"
     name: Fuzz
     runs-on: ubuntu-latest
     steps:
@@ -129,6 +193,8 @@ jobs:
           if-no-files-found: ignore
 
   integration:
+    needs: scope
+    if: "!cancelled() && needs.scope.outputs.integration != 'false'"
     name: Integration
     runs-on: ubuntu-latest
     services:
@@ -186,3 +252,14 @@ jobs:
               go test -race -shuffle=on -count=1 ./...) || exit 1
             echo "::endgroup::"
           done
+
+  dependency-review:
+    name: Dependency review
+    needs: scope
+    if: "!cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.dependency != 'false'"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
