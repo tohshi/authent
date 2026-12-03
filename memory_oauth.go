@@ -1,6 +1,7 @@
 package authent
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"time"
@@ -21,12 +22,16 @@ func (m *MemoryStore) OAuth(_ context.Context, tenant, kind, key string) (core.O
 	return r, nil
 }
 
-func (m *MemoryStore) WriteOAuth(_ context.Context, tenant string, r core.OAuthRecord) error {
+func (m *MemoryStore) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := oauthRowKey{tenant, r.Kind, r.Key}
 	old, ok := m.oauth[key]
 	if old.Version != r.Version || ok && old.Subject != r.Subject {
+		return core.ErrOAuthChanged
+	}
+	change := core.ProviderTokenChangeFrom(ctx)
+	if change.Expected != nil && !bytes.Equal(change.Expected, old.Data) {
 		return core.ErrOAuthChanged
 	}
 	if r.Data == nil {
@@ -38,6 +43,19 @@ func (m *MemoryStore) WriteOAuth(_ context.Context, tenant string, r core.OAuthR
 		if !ok || id.Disabled {
 			return core.ErrNotFound
 		}
+	}
+	if l := change.Link; l != nil {
+		if record, linked := m.links[linkKey{tenant, l.Issuer, l.Subject}]; !linked || record.id != r.Subject {
+			return core.ErrNotFound
+		}
+	}
+	if legacy := change.Legacy; legacy != nil {
+		legacyKey := oauthRowKey{tenant, legacy.Kind, legacy.Key}
+		current, ok := m.oauth[legacyKey]
+		if !ok || current.Version != legacy.Version || current.Subject != legacy.Subject || !bytes.Equal(current.Data, legacy.Data) {
+			return core.ErrOAuthChanged
+		}
+		delete(m.oauth, legacyKey)
 	}
 	// Amortize maintenance so expired grants do not accumulate in dev.
 	if m.oauthWrites++; m.oauthWrites%128 == 0 {

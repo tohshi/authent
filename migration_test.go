@@ -78,3 +78,22 @@ func TestLazyPasswordMigrationRespectsEmailVerification(t *testing.T) {
 		t.Fatalf("legacy verification was elevated: %+v, %v", id, err)
 	}
 }
+
+func TestLazyPasswordMigrationRunsSignUpDecision(t *testing.T) {
+	f := newFixture(t, func(c *Config) {
+		c.Hooks.MigratePassword = func(context.Context, string, Password) (LegacyAccount, error) {
+			return LegacyAccount{Valid: true, EmailVerified: true}, nil
+		}
+		c.Hooks.BeforeSignUp = func(_ context.Context, user NewUser) bool {
+			if user.Email != "legacy@example.com" || !user.EmailVerified {
+				t.Fatalf("sign-up decision = %+v", user)
+			}
+			return false
+		}
+	})
+	_, err := f.t.SignIn(ctx, Password{Email: "Legacy@example.com", Password: pw})
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
+	if _, err := f.store.IdentityByEmail(ctx, f.t.ID(), "legacy@example.com"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("identity after denied sign-up: %v", err)
+	}
+}

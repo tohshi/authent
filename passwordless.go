@@ -271,6 +271,9 @@ func (t *Tenant) createPasswordless(ctx context.Context, email string, passkey *
 	if err := t.sessions.RevokeAll(ctx, id.ID); err != nil {
 		return nil, "", err
 	}
+	if err := t.beforeSignIn(ctx, id.ID, method); err != nil {
+		return nil, "", err
+	}
 	if t.policy.requireMFA && method == authn.MethodEmail {
 		res, err := t.requireEnrollment(ctx, id.ID, "")
 		return res, id.ID, err

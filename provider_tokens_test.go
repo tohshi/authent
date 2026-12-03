@@ -166,3 +166,26 @@ func TestProviderTokensAreOptional(t *testing.T) {
 		t.Errorf("StoreTokens without Secrets = %v", err)
 	}
 }
+
+func TestProviderTokensKeepProvidersSeparate(t *testing.T) {
+	sf := tokenFixture(t, func(c *Config) {
+		second := c.Tenant.Providers[0]
+		second.ID = "other-idp"
+		c.Tenant.Providers = append(c.Tenant.Providers, second)
+	})
+	acct := account("alice", "alice@example.com", true)
+	alice, _ := sf.signIn(t, "idp", acct)
+	first, err := sf.t.Users().ProviderToken(ctx, alice, "idp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf.signIn(t, "other-idp", acct)
+	second, err := sf.t.Users().ProviderToken(ctx, alice, "other-idp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := sf.t.Users().ProviderToken(ctx, alice, "idp")
+	if err != nil || first.AccessToken == second.AccessToken || again.AccessToken != first.AccessToken {
+		t.Fatalf("provider token ownership changed: %v", err)
+	}
+}

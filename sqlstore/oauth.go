@@ -37,17 +37,18 @@ func (s *Store) OAuth(ctx context.Context, tenant, kind, key string) (core.OAuth
 }
 
 func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecord) error {
+	change := core.ProviderTokenChangeFrom(ctx)
 	kind := oauthAccountEvent(ctx, r)
 	eventSubject := r.Subject
 	if r.Kind == "device" && core.DeviceConsent(ctx) != "" {
 		kind, eventSubject = core.AccountOAuthConsented, core.DeviceConsent(ctx)
 	}
-	if kind == "" && (r.Version != 0 || r.Subject == "" && s.dialect != MySQL) {
+	if kind == "" && change.Link == nil && change.Legacy == nil && (r.Version != 0 || r.Subject == "" && s.dialect != MySQL) {
 		return s.writeOAuth(ctx, s.conn(ctx), tenant, r)
 	}
 	// Serialize new subject-owned rows against deletion of the identity.
 	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if r.Version == 0 && r.Subject != "" || r.Kind == "device" && eventSubject != "" {
+		if r.Version == 0 && r.Subject != "" || change.Link != nil || r.Kind == "device" && eventSubject != "" {
 			i, err := s.lockIdentity(ctx, tx, tenant, eventSubject)
 			if err != nil {
 				return err
@@ -56,8 +57,25 @@ func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecor
 				return core.ErrNotFound
 			}
 		}
+		if link := change.Link; link != nil {
+			user, err := s.lookUpLink(ctx, tx, tenant, link.Issuer, link.Subject, true)
+			if err != nil {
+				return err
+			}
+			if user != r.Subject {
+				return core.ErrNotFound
+			}
+		}
 		if err := s.writeOAuth(ctx, tx, tenant, r); err != nil {
 			return err
+		}
+		if change.Legacy != nil {
+			legacy := *change.Legacy
+			cas := core.WithProviderTokenChange(ctx, core.ProviderTokenChange{Expected: legacy.Data})
+			legacy.Data = nil
+			if err := s.writeOAuth(cas, tx, tenant, legacy); err != nil {
+				return err
+			}
 		}
 		if kind != "" {
 			return s.writeAccountEvent(ctx, tx, tenant, eventSubject, kind, "")
@@ -93,6 +111,11 @@ func oauthAccountEvent(ctx context.Context, r core.OAuthRecord) core.AccountEven
 func (s *Store) writeOAuth(ctx context.Context, tx Connection, tenant string, r core.OAuthRecord) error {
 	table := s.table("oauth")
 	where := " WHERE tenant_id = ? AND kind = ? AND record_key = ? AND subject = ? AND version = ?"
+	args := []any{tenant, r.Kind, r.Key, r.Subject, r.Version}
+	if expected := core.ProviderTokenChangeFrom(ctx).Expected; expected != nil {
+		where += " AND data = ?"
+		args = append(args, expected)
+	}
 	var expires int64
 	if !r.ExpiresAt.IsZero() {
 		expires = r.ExpiresAt.UnixNano()
@@ -101,7 +124,7 @@ func (s *Store) writeOAuth(ctx context.Context, tx Connection, tenant string, r 
 	var err error
 	switch {
 	case r.Data == nil:
-		result, err = tx.ExecContext(ctx, s.rebind("DELETE FROM "+table+where), tenant, r.Kind, r.Key, r.Subject, r.Version)
+		result, err = tx.ExecContext(ctx, s.rebind("DELETE FROM "+table+where), args...)
 	case r.Version == 0:
 		q := "INSERT INTO " + table + " (tenant_id, kind, record_key, subject, version, expires_at, data) VALUES (?,?,?,?,1,?,?)"
 		if s.dialect != MySQL {
@@ -110,7 +133,7 @@ func (s *Store) writeOAuth(ctx context.Context, tx Connection, tenant string, r 
 		result, err = tx.ExecContext(ctx, s.rebind(q), tenant, r.Kind, r.Key, r.Subject, expires, r.Data)
 	default:
 		q := "UPDATE " + table + " SET version = version+1, expires_at = ?, data = ?" + where
-		result, err = tx.ExecContext(ctx, s.rebind(q), expires, r.Data, tenant, r.Kind, r.Key, r.Subject, r.Version)
+		result, err = tx.ExecContext(ctx, s.rebind(q), append([]any{expires, r.Data}, args...)...)
 	}
 	if err != nil {
 		return err
