@@ -52,12 +52,13 @@ func (r scimResponse) want(t *testing.T, status int) scimResponse {
 
 func TestSCIMEndpoints(t *testing.T) {
 	ctx := t.Context()
+	dns := txtRecords{}
 	schema, err := rebac.ParseSchema("type user\ntype organization { relation admin: [user]\nrelation member: [user] }", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a, err := authent.New(authent.Config{
-		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, ReBAC: schema,
+		Store: authent.NewMemoryStore(), Password: &authent.PasswordPolicy{Blocklist: []string{"test only blocked password"}}, ReBAC: schema, Resolver: dns,
 		Organizations: &authent.OrganizationPolicy{Roles: []string{"admin", "member"}},
 		Tenant:        &authent.TenantSettings{Domain: "app.example"},
 	})
@@ -67,6 +68,14 @@ func TestSCIMEndpoints(t *testing.T) {
 	orgs := a.Default().Organizations()
 	org, err := orgs.Create(ctx, "Acme")
 	if err != nil {
+		t.Fatal(err)
+	}
+	domain, err := orgs.AddDomain(ctx, org.ID, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns[domain.RecordName] = domain.RecordValue
+	if _, err := orgs.VerifyDomain(ctx, org.ID, domain.Name); err != nil {
 		t.Fatal(err)
 	}
 	_, token, err := orgs.CreateSCIMConnection(ctx, org.ID, authent.SCIMSettings{DefaultRole: "member", GroupRoles: map[string]string{"Admins": "admin"}})
@@ -109,6 +118,7 @@ func TestSCIMEndpoints(t *testing.T) {
 		t.Errorf("name = %v", r.body["name"])
 	}
 	c.do("POST", "/Users", `{"userName":"alice@example.com"}`).want(t, http.StatusConflict)
+	c.do("POST", "/Users", `{"userName":"unrelated@other.example"}`).want(t, http.StatusForbidden)
 	if r := c.do("GET", `/Users?filter=USERNAME+EQ+"ALICE@example.com"`, "").want(t, http.StatusOK); r.body["totalResults"] != float64(1) {
 		t.Errorf("case-insensitive filter = %v", r.body)
 	}
@@ -151,6 +161,14 @@ func TestSCIMEndpoints(t *testing.T) {
 	}
 	if ms, _ := orgs.Memberships(ctx, alice); len(ms) != 1 || ms[0].Role != "member" {
 		t.Errorf("memberships after leaving the group = %v", ms)
+	}
+	r = c.do("PATCH", "/Groups/"+group, `{"Operations":[{"op":"remove","path":"members[value eq \"`+bob+`\"]"},{"op":"add","path":"members","value":[{"value":"`+bob+`"}]}]}`).want(t, http.StatusOK)
+	if members, _ := r.body["members"].([]any); len(members) != 1 || members[0].(map[string]any)["value"] != bob {
+		t.Errorf("group member after ordered patch = %v", r.body["members"])
+	}
+	r = c.do("PATCH", "/Groups/"+group, `{"Operations":[{"op":"add","path":"members","value":[{"value":"`+alice+`"}]},{"op":"replace","path":"members","value":[{"value":"`+bob+`"}]}]}`).want(t, http.StatusOK)
+	if members, _ := r.body["members"].([]any); len(members) != 1 || members[0].(map[string]any)["value"] != bob {
+		t.Errorf("group member after replacement = %v", r.body["members"])
 	}
 	// Entra removes members with a value, and renames.
 	c.do("PATCH", "/Groups/"+group, `{"Operations":[{"op":"Remove","path":"members","value":[{"value":"`+bob+`"}]},{"op":"Replace","path":"displayName","value":"Administrators"}]}`).

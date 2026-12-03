@@ -49,19 +49,19 @@ type team { relation member: [user] }
 	if err != nil {
 		t.Fatal(err)
 	}
-	indirect, err := rebac.ParseSchema("type user\ntype team { relation member: [user] }\ntype organization { relation member: [team#member] }", nil)
+	indirect, err := rebac.ParseSchema("type user\ntype team { relation member: [user] }\ntype organization { relation member: [user, team#member] }", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]Config{
-		"no ReBAC":        {Organizations: &OrganizationPolicy{Roles: orgRoles}},
-		"no roles":        {ReBAC: schema, Organizations: &OrganizationPolicy{}},
-		"duplicate role":  {ReBAC: schema, Organizations: &OrganizationPolicy{Roles: []string{"member", "member"}}},
-		"computed role":   {ReBAC: schema, Organizations: &OrganizationPolicy{Roles: []string{"manage"}}},
-		"unknown role":    {ReBAC: schema, Organizations: &OrganizationPolicy{Roles: []string{"guest"}}},
-		"no type":         {ReBAC: noOrg, Organizations: &OrganizationPolicy{Roles: []string{"member"}}},
-		"no direct users": {ReBAC: indirect, Organizations: &OrganizationPolicy{Roles: []string{"member"}}},
-		"long TTL":        {ReBAC: schema, Organizations: &OrganizationPolicy{Roles: orgRoles, InvitationTTL: 31 * 24 * time.Hour}},
+		"no ReBAC":               {Organizations: &OrganizationPolicy{Roles: orgRoles}},
+		"no roles":               {ReBAC: schema, Organizations: &OrganizationPolicy{}},
+		"duplicate role":         {ReBAC: schema, Organizations: &OrganizationPolicy{Roles: []string{"member", "member"}}},
+		"computed role":          {ReBAC: schema, Organizations: &OrganizationPolicy{Roles: []string{"manage"}}},
+		"unknown role":           {ReBAC: schema, Organizations: &OrganizationPolicy{Roles: []string{"guest"}}},
+		"no type":                {ReBAC: noOrg, Organizations: &OrganizationPolicy{Roles: []string{"member"}}},
+		"mixed user and userset": {ReBAC: indirect, Organizations: &OrganizationPolicy{Roles: []string{"member"}}},
+		"long TTL":               {ReBAC: schema, Organizations: &OrganizationPolicy{Roles: orgRoles, InvitationTTL: 31 * 24 * time.Hour}},
 	} {
 		c.Store = NewMemoryStore()
 		if _, err := New(c); err == nil {
@@ -371,6 +371,8 @@ func TestInvitations(t *testing.T) {
 	if _, err := orgs.Invite(ctx, acme.ID, Invite{Email: "bob@example.com", Role: "member"}); err != nil {
 		t.Fatal(err)
 	}
+	_, err = orgs.RemoveMember(ctx, acme.ID, bob)
+	wantReject(t, err, ErrNotFound, CodeNotMember)
 	bobMail := lastMail(t, m, MailInvitation)
 	_, err = f.t.AcceptInvitation(ctx, InvitationAcceptance{Token: bobMail.Token, SessionToken: "bad"})
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidSession)

@@ -67,8 +67,8 @@ func checkOrganizations(p *OrganizationPolicy, schema *rebac.Schema) error {
 			return fmt.Errorf("authent: organization role %q is listed twice", role)
 		}
 		t := rebac.Tuple{Object: rebac.Obj(OrganizationType, "o"), Relation: role, Subject: rebac.Sub(core.UserType, "u")}
-		if !schema.Admits(t) {
-			return fmt.Errorf("authent: relation %s#%s of Config.ReBAC does not allow user directly", OrganizationType, role)
+		if !schema.Admits(t) || !schema.DirectObjectsOnly(OrganizationType, role, core.UserType) {
+			return fmt.Errorf("authent: relation %s#%s of Config.ReBAC must admit only concrete users directly", OrganizationType, role)
 		}
 	}
 	return nil
@@ -283,6 +283,10 @@ func (t *Tenant) tuples(ctx context.Context, f engine.Filter) ([]rebac.Tuple, er
 	if err != nil {
 		return nil, fmt.Errorf("authent: reading relationships: %w", err)
 	}
+	return readTuples(ctx, s, rev, f)
+}
+
+func readTuples(ctx context.Context, s engine.TupleStore, rev rebac.Revision, f engine.Filter) ([]rebac.Tuple, error) {
 	var out []rebac.Tuple
 	for tuple, err := range s.Read(ctx, rev, f) {
 		if err != nil {
