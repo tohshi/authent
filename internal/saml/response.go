@@ -59,7 +59,10 @@ var ErrInResponseTo = errors.New("saml: the response is not for this request")
 // and bearer recipient, answer RequestID, and be valid now, within
 // Skew.
 func (r Response) Verify(encoded string) (*Assertion, error) {
-	if len(encoded) > MaxDocumentSize/3*4+8192 {
+	// The HTTP-POST binding may wrap base64 at 76 columns with CRLF.
+	const maxEncoded = (MaxDocumentSize + 2) / 3 * 4
+	const maxWrapped = maxEncoded + 2*((maxEncoded+75)/76)
+	if len(encoded) > maxWrapped {
 		return nil, errors.New("saml: the response is too large")
 	}
 	raw, err := decodeBase64(encoded)

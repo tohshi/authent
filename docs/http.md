@@ -109,7 +109,7 @@ window is 10 minutes. `POST /step-up` refreshes the factor it verifies.
 | `GET /grants` | | 200 `{"grants": [{"client_id", "client_name", "scopes", "resources", "created_at"}]}` |
 | `POST /grants/revoke` | `{"client_id"}` | 204 |
 | `POST /account/delete` | recent | 204; the session cookie is cleared |
-| `GET /sso/start` | `?email=` or `?organization=`, `return_to`, `interaction` | 303 to the organization's provider; 404 `sso_not_configured` |
+| `GET /sso/start` | `?email=` or `?organization=`, `return_to`, `interaction` | 200 HTML confirmation page |
 | `POST /sso/start` | `{"email"}` or `{"organization"}`, `return_to`, `interaction` | 200 `{"url"}`; 404 `sso_not_configured` |
 | `GET`, `POST /sso/callback` | as `/social/{provider}/callback` | as `/social/{provider}/callback` |
 | `POST /sso/saml/acs` | form `SAMLResponse`, posted by a SAML identity provider | as `GET /sso/callback`; 400 `invalid_request` without one `SAMLResponse` |
