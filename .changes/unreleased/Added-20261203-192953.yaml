@@ -1,0 +1,3 @@
+kind: Added
+body: Record durable SQL admin audit events for tenant settings updates and administrator-initiated MFA removal.
+time: 2026-12-03T19:29:53.72214+09:00

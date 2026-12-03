@@ -356,10 +356,14 @@ func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx Connec
 			return fmt.Errorf("sqlstore: creating savepoint: %w", err)
 		}
 		if err := fn(ctx, tx); err != nil {
-			if _, rbErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+name); rbErr != nil {
+			// The operation context can be canceled while the caller's
+			// transaction remains open and can still be committed.
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, rbErr := tx.ExecContext(cleanup, "ROLLBACK TO SAVEPOINT "+name); rbErr != nil {
 				return errors.Join(err, fmt.Errorf("sqlstore: rolling back to savepoint: %w", rbErr))
 			}
-			_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT "+name)
+			_, _ = tx.ExecContext(cleanup, "RELEASE SAVEPOINT "+name)
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT "+name); err != nil {
