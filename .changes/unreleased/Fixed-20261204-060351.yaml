@@ -1,0 +1,3 @@
+kind: Fixed
+body: Advertise revocation and introspection client authentication in OAuth and OpenID discovery, declare that OpenID request_uri is unsupported, and enable CORS for path-based OAuth metadata.
+time: 2026-12-04T06:03:51.303444+09:00

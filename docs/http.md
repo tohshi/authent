@@ -311,6 +311,9 @@ token and never read the session cookie: `/token`,
 `/device_authorization`, `/register`, `/revoke`, `/introspect`,
 `/userinfo`, `/jwks` and the discovery documents. They send
 `Access-Control-Allow-Origin: *` and answer CORS preflight requests.
+This includes the separate RFC 8414 handler mounted at
+`/.well-known/oauth-authorization-server/auth` for an issuer such as
+`https://auth.example.com/auth`.
 
 A SAML identity provider posts its response to `POST /sso/saml/acs`
 from its own site, so that endpoint skips the check too. The flow it

@@ -78,6 +78,10 @@ covers tenant, organization, SCIM, OAuth, API key and user support changes. [Adm
 - [HTTP](docs/http.md) · [Tenants](docs/tenants.md) · [Storage](docs/storage.md) · [Observability](docs/observability.md)
 - [ReBAC](docs/rebac.md) · [Organizations](docs/organizations.md) · [SAML single sign-on](docs/saml.md) · [OpenID Connect provider](docs/openid-provider.md) · [MCP authorization](docs/mcp.md)
 
+The OpenID Connect and OAuth discovery documents advertise client
+authentication for revocation and introspection. Browsers can fetch OAuth
+metadata for issuers with or without a path. [Cross-site requests](docs/http.md#cross-site-requests)
+
 See the [feature list](FEATURES.md) for supported flows and deployment options.
 
 ## Packages

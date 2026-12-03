@@ -15,6 +15,7 @@ func (t *Tenant) OpenIDConfiguration() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	m["request_uri_parameter_supported"] = false
 	m["userinfo_endpoint"] = t.oauthEndpoint("/userinfo")
 	m["end_session_endpoint"] = t.oauthEndpoint("/end-session")
 	m["subject_types_supported"] = []string{"public"}
@@ -41,6 +42,9 @@ func (t *Tenant) AuthorizationServerMetadata() (map[string]any, error) {
 		grants = append(grants, GrantRefreshToken)
 	}
 	grants = append(grants, GrantClientCredentials, GrantTokenExchange)
+	confidentialAuth := []string{"client_secret_basic", "client_secret_post", "private_key_jwt"}
+	authWithPublic := append(slices.Clone(confidentialAuth), "none")
+	assertionAlgs := []string{"RS256", "ES256", "PS256", "EdDSA"}
 	m := map[string]any{
 		"issuer":                                t.settings.Issuer,
 		"authorization_endpoint":                t.oauthEndpoint("/authorize"),
@@ -51,13 +55,17 @@ func (t *Tenant) AuthorizationServerMetadata() (map[string]any, error) {
 		"response_types_supported":              []string{"code"},
 		"response_modes_supported":              []string{"query"},
 		"grant_types_supported":                 grants,
-		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "private_key_jwt", "none"},
-		"token_endpoint_auth_signing_alg_values_supported": []string{"RS256", "ES256", "PS256", "EdDSA"},
-		"code_challenge_methods_supported":                 []string{"S256"},
-		"dpop_signing_alg_values_supported":                []string{"ES256", "RS256", "PS256", "EdDSA"},
-		"authorization_response_iss_parameter_supported":   true,
-		"client_id_metadata_document_supported":            t.settings.ClientMetadataDocuments,
-		"scopes_supported":                                 oauthScopes(scopes),
+		"token_endpoint_auth_methods_supported": authWithPublic,
+		"token_endpoint_auth_signing_alg_values_supported":         assertionAlgs,
+		"revocation_endpoint_auth_methods_supported":               slices.Clone(authWithPublic),
+		"revocation_endpoint_auth_signing_alg_values_supported":    slices.Clone(assertionAlgs),
+		"introspection_endpoint_auth_methods_supported":            confidentialAuth,
+		"introspection_endpoint_auth_signing_alg_values_supported": slices.Clone(assertionAlgs),
+		"code_challenge_methods_supported":                         []string{"S256"},
+		"dpop_signing_alg_values_supported":                        []string{"ES256", "RS256", "PS256", "EdDSA"},
+		"authorization_response_iss_parameter_supported":           true,
+		"client_id_metadata_document_supported":                    t.settings.ClientMetadataDocuments,
+		"scopes_supported":                                         oauthScopes(scopes),
 	}
 	if t.settings.ClientRegistration != nil {
 		m["registration_endpoint"] = t.oauthEndpoint("/register")
