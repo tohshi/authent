@@ -20,15 +20,32 @@ func (m *MemoryStore) Password(_ context.Context, tenant, id string) (string, er
 	return hash, nil
 }
 
-func (m *MemoryStore) RemovePassword(_ context.Context, tenant, id string) error {
+func (m *MemoryStore) RemovePassword(ctx context.Context, tenant, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
 	if _, ok := m.identities[k]; !ok {
 		return core.ErrNotFound
 	}
+	if err := m.updatePasswordHistory(ctx, k); err != nil {
+		return err
+	}
 	delete(m.passwords, k)
 	return nil
+}
+
+func (m *MemoryStore) RemovePasswordIf(ctx context.Context, tenant, id, old string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := tenantKey{tenant, id}
+	if hash, ok := m.passwords[key]; !ok || hash != old {
+		return false, nil
+	}
+	if err := m.updatePasswordHistory(ctx, key); err != nil {
+		return false, err
+	}
+	delete(m.passwords, key)
+	return true, nil
 }
 
 func (m *MemoryStore) ChangeEmail(_ context.Context, tenant, id, old, email string) error {

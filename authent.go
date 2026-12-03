@@ -198,6 +198,12 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 	if len(p.Blocklist) == 0 && p.Breaches == nil {
 		return errors.New("authent: password policy requires a blocklist or breach checker")
 	}
+	if p.ResetCompromised && (p.Breaches == nil || a.mailer == nil) {
+		return errors.New("authent: compromised password reset requires a breach checker and a Mailer")
+	}
+	if p.History < 0 || p.History > 5 {
+		return errors.New("authent: password history must be between 0 and 5")
+	}
 	minLen, maxLen := p.MinLength, p.MaxLength
 	if minLen == 0 {
 		minLen = password.DefaultMinLength
@@ -244,7 +250,7 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 		return fmt.Errorf("authent: %w", err)
 	}
 	a.hasher, a.policy, a.dummyHash = h, policy, dummy
-	a.passwordRules = PasswordPolicy{MinLength: minLen, MaxLength: maxLen, Breaches: p.Breaches, Blocklist: slices.Clone(p.Blocklist)}
+	a.passwordRules = PasswordPolicy{MinLength: minLen, MaxLength: maxLen, Breaches: p.Breaches, Blocklist: slices.Clone(p.Blocklist), Context: p.Context, ResetCompromised: p.ResetCompromised, History: p.History}
 	a.passwordFloor = max(8, p.MinLength)
 	a.verificationBytes = verifyBytes
 	return nil

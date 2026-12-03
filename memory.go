@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,31 +20,32 @@ import (
 // development. Its data is lost when the process exits. Hooks receive a
 // nil DBTX from it.
 type MemoryStore struct {
-	mu           sync.Mutex
-	identities   map[tenantKey]core.Identity // by ID
-	emails       map[tenantKey]string        // ID by email; "" while being created
-	passwords    map[tenantKey]string        // by ID
-	totp         map[tenantKey]core.TOTP
-	recovery     map[tenantKey]map[totp.RecoveryCodeHash]struct{}
-	sessions     map[string]*session.MemoryStore
-	pendingSweep time.Time
-	pending      map[tenantKey]store.Pending
-	attempts     map[tenantKey]core.AttemptWindow
-	attemptSweep time.Time
-	flowTokens   map[tenantKey]flowToken
-	passkeys     map[tenantKey]webauthn.Credential
-	tenants      map[string]core.Tenant
-	domains      map[string]string // tenant ID by domain
-	links        map[linkKey]linkRecord
-	tuples       map[string]*rebac.MemoryStore
-	oauth        map[oauthRowKey]core.OAuthRecord
-	oauthWrites  uint64
-	orgs         map[tenantKey]core.Organization
-	invitations  map[tenantKey]core.Invitation // by ID
-	domainClaims map[domainKey]core.Domain
-	scimConns    map[tenantKey]core.SCIMConnection
-	scim         map[scimKey]core.SCIMResource
-	apiKeys      map[tenantKey]core.APIKey
+	mu              sync.Mutex
+	identities      map[tenantKey]core.Identity // by ID
+	emails          map[tenantKey]string        // ID by email; "" while being created
+	passwords       map[tenantKey]string
+	passwordHistory map[tenantKey][]string // by ID
+	totp            map[tenantKey]core.TOTP
+	recovery        map[tenantKey]map[totp.RecoveryCodeHash]struct{}
+	sessions        map[string]*session.MemoryStore
+	pendingSweep    time.Time
+	pending         map[tenantKey]store.Pending
+	attempts        map[tenantKey]core.AttemptWindow
+	attemptSweep    time.Time
+	flowTokens      map[tenantKey]flowToken
+	passkeys        map[tenantKey]webauthn.Credential
+	tenants         map[string]core.Tenant
+	domains         map[string]string // tenant ID by domain
+	links           map[linkKey]linkRecord
+	tuples          map[string]*rebac.MemoryStore
+	oauth           map[oauthRowKey]core.OAuthRecord
+	oauthWrites     uint64
+	orgs            map[tenantKey]core.Organization
+	invitations     map[tenantKey]core.Invitation // by ID
+	domainClaims    map[domainKey]core.Domain
+	scimConns       map[tenantKey]core.SCIMConnection
+	scim            map[scimKey]core.SCIMResource
+	apiKeys         map[tenantKey]core.APIKey
 }
 
 type tenantKey struct{ tenant, key string }
@@ -51,27 +53,28 @@ type tenantKey struct{ tenant, key string }
 // NewMemoryStore returns an empty MemoryStore.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		identities:   map[tenantKey]core.Identity{},
-		emails:       map[tenantKey]string{},
-		passwords:    map[tenantKey]string{},
-		totp:         map[tenantKey]core.TOTP{},
-		recovery:     map[tenantKey]map[totp.RecoveryCodeHash]struct{}{},
-		sessions:     map[string]*session.MemoryStore{},
-		pending:      map[tenantKey]store.Pending{},
-		attempts:     map[tenantKey]core.AttemptWindow{},
-		flowTokens:   map[tenantKey]flowToken{},
-		passkeys:     map[tenantKey]webauthn.Credential{},
-		tenants:      map[string]core.Tenant{},
-		domains:      map[string]string{},
-		links:        map[linkKey]linkRecord{},
-		tuples:       map[string]*rebac.MemoryStore{},
-		oauth:        map[oauthRowKey]core.OAuthRecord{},
-		orgs:         map[tenantKey]core.Organization{},
-		invitations:  map[tenantKey]core.Invitation{},
-		domainClaims: map[domainKey]core.Domain{},
-		scimConns:    map[tenantKey]core.SCIMConnection{},
-		scim:         map[scimKey]core.SCIMResource{},
-		apiKeys:      map[tenantKey]core.APIKey{},
+		identities:      map[tenantKey]core.Identity{},
+		emails:          map[tenantKey]string{},
+		passwords:       map[tenantKey]string{},
+		passwordHistory: map[tenantKey][]string{},
+		totp:            map[tenantKey]core.TOTP{},
+		recovery:        map[tenantKey]map[totp.RecoveryCodeHash]struct{}{},
+		sessions:        map[string]*session.MemoryStore{},
+		pending:         map[tenantKey]store.Pending{},
+		attempts:        map[tenantKey]core.AttemptWindow{},
+		flowTokens:      map[tenantKey]flowToken{},
+		passkeys:        map[tenantKey]webauthn.Credential{},
+		tenants:         map[string]core.Tenant{},
+		domains:         map[string]string{},
+		links:           map[linkKey]linkRecord{},
+		tuples:          map[string]*rebac.MemoryStore{},
+		oauth:           map[oauthRowKey]core.OAuthRecord{},
+		orgs:            map[tenantKey]core.Organization{},
+		invitations:     map[tenantKey]core.Invitation{},
+		domainClaims:    map[domainKey]core.Domain{},
+		scimConns:       map[tenantKey]core.SCIMConnection{},
+		scim:            map[scimKey]core.SCIMResource{},
+		apiKeys:         map[tenantKey]core.APIKey{},
 	}
 }
 
@@ -168,17 +171,47 @@ func (m *MemoryStore) PasswordByEmail(_ context.Context, tenant, email string) (
 	return m.identities[tenantKey{tenant, id}], hash, nil
 }
 
-func (m *MemoryStore) SetPassword(_ context.Context, tenant, id, hash string) error {
+func (m *MemoryStore) SetPassword(ctx context.Context, tenant, id, hash string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.identities[tenantKey{tenant, id}]; !ok {
 		return core.ErrNotFound
 	}
-	m.passwords[tenantKey{tenant, id}] = hash
+	key := tenantKey{tenant, id}
+	if err := m.updatePasswordHistory(ctx, key); err != nil {
+		return err
+	}
+	m.passwords[key] = hash
 	return nil
 }
 
-func (m *MemoryStore) ReplacePassword(_ context.Context, tenant, id, old, hash string) (bool, error) {
+func (m *MemoryStore) PasswordHistory(_ context.Context, tenant, id string) (string, []string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := tenantKey{tenant, id}
+	if _, ok := m.identities[key]; !ok {
+		return "", nil, core.ErrNotFound
+	}
+	return m.passwords[key], slices.Clone(m.passwordHistory[key]), nil
+}
+
+// updatePasswordHistory runs with m.mu held.
+func (m *MemoryStore) updatePasswordHistory(ctx context.Context, key tenantKey) error {
+	rules := core.PasswordHistoryFrom(ctx)
+	if rules.Keep == 0 {
+		return nil
+	}
+	history, err := rules.Update(m.passwords[key], m.passwordHistory[key])
+	if err != nil {
+		return err
+	}
+	if len(history) != 0 {
+		m.passwordHistory[key] = history
+	}
+	return nil
+}
+
+func (m *MemoryStore) ReplacePassword(ctx context.Context, tenant, id, old, hash string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
@@ -187,6 +220,9 @@ func (m *MemoryStore) ReplacePassword(_ context.Context, tenant, id, old, hash s
 	}
 	if cur, ok := m.passwords[k]; ok != (old != "") || cur != old {
 		return false, nil
+	}
+	if err := m.updatePasswordHistory(ctx, k); err != nil {
+		return false, err
 	}
 	m.passwords[k] = hash
 	return true, nil

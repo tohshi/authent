@@ -109,11 +109,19 @@ func (t *Tenant) changePassword(ctx context.Context, token string, in PasswordCh
 	if err := t.verifyCurrentPassword(ctx, token, current, in.Current); err != nil {
 		return "", err
 	}
-	hash, err := t.policy.password.Hash(ctx, a.hasher, in.New)
+	user, err := a.core.Identity(ctx, t.id, s.Subject)
 	if err != nil {
-		return "", policyError(err)
+		return "", fmt.Errorf("authent: loading password owner: %w", err)
 	}
-	changed, err := a.core.ReplacePassword(ctx, t.id, s.Subject, current, hash)
+	hash, err := t.hashPassword(ctx, user.Email, in.New)
+	if err != nil {
+		return "", err
+	}
+	writeCtx, err := t.checkPasswordReuse(ctx, s.Subject, in.New)
+	if err != nil {
+		return "", err
+	}
+	changed, err := a.core.ReplacePassword(writeCtx, t.id, s.Subject, current, hash)
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("authent: changing password: %w", err)
@@ -205,11 +213,19 @@ func (t *Tenant) addPassword(ctx context.Context, token, newPassword string) (st
 	case !errors.Is(err, core.ErrNotFound):
 		return "", fmt.Errorf("authent: loading password: %w", err)
 	}
-	hash, err := t.policy.password.Hash(ctx, a.hasher, newPassword)
+	user, err := a.core.Identity(ctx, t.id, s.Subject)
 	if err != nil {
-		return "", policyError(err)
+		return "", fmt.Errorf("authent: loading password owner: %w", err)
 	}
-	switch set, err := a.core.ReplacePassword(ctx, t.id, s.Subject, "", hash); {
+	hash, err := t.hashPassword(ctx, user.Email, newPassword)
+	if err != nil {
+		return "", err
+	}
+	writeCtx, err := t.checkPasswordReuse(ctx, s.Subject, newPassword)
+	if err != nil {
+		return "", err
+	}
+	switch set, err := a.core.ReplacePassword(writeCtx, t.id, s.Subject, "", hash); {
 	case err != nil:
 		return "", fmt.Errorf("authent: adding password: %w", err)
 	case !set:

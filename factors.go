@@ -303,7 +303,7 @@ func (u *Users) RequirePasswordReset(ctx context.Context, id string) error {
 	o := u.t.observe(OpRequirePasswordReset)
 	subject, err := u.sessionSubject(ctx, id)
 	if err == nil {
-		err = u.t.a.core.RemovePassword(ctx, u.t.id, subject)
+		err = u.t.a.core.RemovePassword(u.t.passwordHistory(ctx, nil), u.t.id, subject)
 		switch {
 		case errors.Is(err, core.ErrNotFound):
 			err = reject(ErrNotFound, CodeUserNotFound)

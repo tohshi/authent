@@ -116,6 +116,19 @@ type PasswordPolicy struct {
 	// as with PwnedPasswords. A failed check fails the request; it is
 	// never taken as a clean result.
 	Breaches BreachChecker
+	// Context, if set, supplies whole-password candidates for a normalized
+	// email. It receives only the address supplied for the operation, which
+	// may be unverified. Its results must not depend on whether an account
+	// exists. The callback must be safe for concurrent use.
+	Context func(email string) PasswordContext
+	// ResetCompromised checks Breaches after successful password verification
+	// at sign-in and step-up. A confirmed match removes that credential and
+	// revokes sessions. An unavailable checker rejects password sign-in and
+	// step-up without removing the credential.
+	ResetCompromised bool
+	// History retains this many previous password hashes and rejects reuse
+	// of them or the current password. Zero disables history. The maximum is 5.
+	History int
 	// Pepper, if set, is a server-side secret that new hashes are keyed
 	// with, so that a leaked database alone does not allow offline
 	// guessing.

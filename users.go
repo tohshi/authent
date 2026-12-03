@@ -235,7 +235,7 @@ func (u *Users) importPasswordHash(ctx context.Context, id, hash string) error {
 	if _, err := a.hasher.NeedsRehash(hash); err != nil {
 		return &Error{Code: CodeInvalidPasswordHash, Kind: ErrInvalidInput, Err: err}
 	}
-	err := a.core.SetPassword(ctx, u.t.id, id, hash)
+	err := a.core.SetPassword(u.t.passwordHistory(ctx, nil), u.t.id, id, hash)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		return reject(ErrNotFound, CodeUserNotFound)

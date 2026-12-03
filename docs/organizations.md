@@ -34,7 +34,7 @@ if err != nil {
 	return err
 }
 a, err := authent.New(authent.Config{
-	Store: st, Password: &authent.PasswordPolicy{}, Mailer: mailer,
+	Store: st, Password: &authent.PasswordPolicy{Breaches: authent.PwnedPasswords(nil)}, Mailer: mailer,
 	ReBAC:         schema,
 	Organizations: &authent.OrganizationPolicy{Roles: []string{"owner", "admin", "member"}},
 })

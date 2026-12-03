@@ -36,6 +36,8 @@ type Event struct {
 	// Code of the returned error in a few cases, such as CodeUnknownUser.
 	// It is empty on success and for most failures.
 	Code Code
+	// Advisory is a credential-free password assessment finding.
+	Advisory Code
 	// Subject is the user the flow was for. It is set only on success
 	// and when the flow is pending.
 	Subject string
@@ -50,28 +52,30 @@ type Event struct {
 type Op string
 
 const (
-	OpRecordAccountEvent Op = "record_account_event"
-	OpSignUp             Op = "sign_up"
-	OpSignIn             Op = "sign_in"
-	OpSession            Op = "session"
-	OpSignOut            Op = "sign_out"
-	OpStepUp             Op = "step_up"
-	OpImportPasswordHash Op = "import_password_hash"
-	OpCompleteSocial     Op = "complete_social"
-	OpCheckPermission    Op = "check_permission"
-	OpDeleteUser         Op = "delete_user"
-	OpCreatePasswordUser Op = "create_password_user"
-	OpSetUserDisabled    Op = "set_user_disabled"
-	OpListUserSessions   Op = "list_user_sessions"
-	OpRevokeUserSession  Op = "revoke_user_session"
-	OpRevokeUserSessions Op = "revoke_user_sessions"
-	OpAuthorize          Op = "authorize"
-	OpOAuthConsent       Op = "oauth_consent"
-	OpOAuthToken         Op = "oauth_token"
-	OpOAuthIntrospect    Op = "oauth_introspect"
-	OpOAuthRevoke        Op = "oauth_revoke"
-	OpUserInfo           Op = "userinfo"
-	OpEndSession         Op = "end_session"
+	OpRecordAccountEvent      Op = "record_account_event"
+	OpSignUp                  Op = "sign_up"
+	OpAssessPassword          Op = "assess_password"
+	OpCheckPasswordCompromise Op = "check_password_compromise"
+	OpSignIn                  Op = "sign_in"
+	OpSession                 Op = "session"
+	OpSignOut                 Op = "sign_out"
+	OpStepUp                  Op = "step_up"
+	OpImportPasswordHash      Op = "import_password_hash"
+	OpCompleteSocial          Op = "complete_social"
+	OpCheckPermission         Op = "check_permission"
+	OpDeleteUser              Op = "delete_user"
+	OpCreatePasswordUser      Op = "create_password_user"
+	OpSetUserDisabled         Op = "set_user_disabled"
+	OpListUserSessions        Op = "list_user_sessions"
+	OpRevokeUserSession       Op = "revoke_user_session"
+	OpRevokeUserSessions      Op = "revoke_user_sessions"
+	OpAuthorize               Op = "authorize"
+	OpOAuthConsent            Op = "oauth_consent"
+	OpOAuthToken              Op = "oauth_token"
+	OpOAuthIntrospect         Op = "oauth_introspect"
+	OpOAuthRevoke             Op = "oauth_revoke"
+	OpUserInfo                Op = "userinfo"
+	OpEndSession              Op = "end_session"
 	// OpAuthorizeDevice starts a device authorization, and
 	// OpVerifyUserCode is a user entering its code.
 	OpAuthorizeDevice Op = "authorize_device"
@@ -194,6 +198,7 @@ func SlogObserver(l *slog.Logger) Observer {
 			{"op", string(e.Op)},
 			{"outcome", string(e.Outcome)},
 			{"code", string(e.Code)},
+			{"advisory", string(e.Advisory)},
 			{"subject", e.Subject},
 			{"ip", e.IP},
 			{"user_agent", e.UserAgent},
@@ -213,7 +218,8 @@ type observation struct {
 	op    Op
 	start time.Time
 	// code, if set, replaces the error's Code in the Event.
-	code Code
+	code     Code
+	advisory Code
 	// pending reports success as OutcomePending.
 	pending bool
 }
@@ -233,7 +239,7 @@ func (o *observation) done(ctx context.Context, subject string, err error) error
 		return err
 	}
 	c := session.ClientFrom(ctx)
-	e := Event{Tenant: o.t.id, Op: o.op, Duration: time.Since(o.start), IP: c.IP, UserAgent: c.UserAgent}
+	e := Event{Advisory: o.advisory, Tenant: o.t.id, Op: o.op, Duration: time.Since(o.start), IP: c.IP, UserAgent: c.UserAgent}
 	var ae *Error
 	switch {
 	case err == nil && o.pending:
