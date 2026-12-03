@@ -69,7 +69,8 @@ delete users and revoke their sessions. [Getting started](docs/getting-started.m
 Use `TenantSettings.Policy` for tenant-specific enrollment, password rules,
 MFA, and token lifetimes. [Tenant policy guide](docs/tenants.md#account-and-authentication-policy)
 With SQL storage, management operations have a durable audit history that
-covers tenant, organization, SCIM, OAuth, API key and user support changes. [Admin audit](docs/observability.md#durable-admin-audit-events)
+covers tenant, organization, SCIM, OAuth, API key and user support changes.
+Applications can filter history and export it with durable checkpoints. [Admin audit](docs/observability.md#durable-admin-audit-events)
 
 ## Guides
 

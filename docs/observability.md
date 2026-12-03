@@ -95,10 +95,12 @@ and its consumers because IP and User-Agent can identify a device.
 ## Durable admin audit events
 
 SQL stores append versioned admin audit records to the prefixed
-`admin_audit_events` table. Apply its DDL from `Store.Schema()` before
-deploying, including when upgrading an existing database. `Store.Check`
-checks for the table. The history is independent of the account outbox and
-has no delivery acknowledgement. Manage retention in the database.
+`admin_audit_events` table. Apply the admin audit DDL from `Store.Schema()`,
+including the new `admin_audit_state` table, and run `Store.Check` before
+deploying. This upgrade keeps the existing events and their IDs. Drain
+older writers and their transactions before starting new writers or
+checkpointed exports. Older writers bypass the ordering and retention
+state, so mixing writer versions can create gaps.
 
 The application authenticates the principal and authorizes the requested
 operation on the target tenant, organization, and resource. After
@@ -124,13 +126,127 @@ Each record contains a version (currently 1), a stable event ID, an
 occurrence timestamp in UTC, an action, an actor, a target, an outcome, and
 the optional request ID. The timestamp is taken at the audit write. The
 target contains the tenant ID, an optional organization ID, and the
-resource ID. Organization-scoped changes include the organization ID. Read records for one tenant with
-`st.AdminAuditEvents(ctx, tenantID, afterID, limit)`. Start with an empty
-`afterID` and pass the last event ID to page through the history. For a
-consistent scan use a database snapshot. An earlier ID can commit after
-a later ID, so a page cursor is unsuitable as a delivery checkpoint.
-Use a context outside the caller's transaction to read committed results.
-Authorize access to the audit history in the application.
+resource ID. Organization-scoped changes include the organization ID.
+
+### Query admin audit history
+
+Call `Store.QueryAdminAuditEvents(ctx, tenantID, query)` outside an
+application-owned SQL transaction. Authenticate the caller and authorize
+audit-history access for the tenant before querying. An organization
+administrator should receive only records for organizations they may
+inspect. Derive the tenant and organization scope from the caller's
+authorization and apply that scope to every page. Grant tenant-wide
+history, retention, and export access separately. Authorize an export's
+destination and any users who can read the exported data.
+
+`sqlstore.AdminAuditQuery` combines an occurrence-time interval with
+exact organization, actor kind, actor ID, action, and target resource ID
+filters. `From` is inclusive and `Before` is exclusive. A nil organization
+filter includes all organizations. A pointer to an empty organization
+string selects events without an organization. The page size defaults to
+100 and may be set to 1–1000.
+
+Start with a nil `AfterID` to read from the oldest retained event. For
+the next page, point `AfterID` to `page.NextID` and repeat the same filters.
+The query returns records in ID order. Each writer holds a tenant lock
+until its audit transaction commits, so new commits extend the sequence.
+New matching events can appear in later pages. `HasMore` reports whether
+the same read saw more matching data. Occurrence timestamps can differ
+from ID order, for example when database clients have different clocks.
+`Store.AdminAuditEvents` remains available for inspecting raw ID ranges
+and caller-owned transactions. Checkpointed consumers use
+`QueryAdminAuditEvents` for retention and committed-read checks.
+
+### Export and retain admin audit history
+
+Use an unfiltered query to export the entire authorized tenant stream.
+Store a checkpoint per tenant and destination, with one live worker per
+checkpoint or a lease that fences concurrent progress updates. Treat the
+stable event ID together with the tenant ID as the destination's
+idempotency key. Apply each event durably before saving its ID. Stop at
+the first delivery or checkpoint error. Retry with backoff from the last
+saved checkpoint so a failed event can be retried and a committed effect
+can be safely deduplicated.
+
+This example drains available pages to a destination. Its checkpoint
+store distinguishes a missing checkpoint (nil) from a saved empty ID.
+
+```go
+type auditDestination interface {
+    LoadCheckpoint(ctx context.Context, tenant string) (*string, error)
+    SaveCheckpoint(ctx context.Context, tenant, id string) error
+    // ApplyOnce commits the effect and its (tenant, event ID) deduplication
+    // key together in the destination.
+    ApplyOnce(ctx context.Context, tenant string, event authent.AdminAuditEvent) error
+}
+
+func exportAudit(ctx context.Context, st *sqlstore.Store, dst auditDestination, tenant string) error {
+    after, err := dst.LoadCheckpoint(ctx, tenant)
+    if err != nil {
+        return err
+    }
+    for {
+        page, err := st.QueryAdminAuditEvents(ctx, tenant, sqlstore.AdminAuditQuery{AfterID: after})
+        if err != nil {
+            return err
+        }
+        if after == nil {
+            // Save the starting boundary before processing the first event.
+            if err := dst.SaveCheckpoint(ctx, tenant, page.PrunedThroughID); err != nil {
+                return err
+            }
+        }
+        for _, event := range page.Events {
+            if err := dst.ApplyOnce(ctx, tenant, event); err != nil {
+                return err
+            }
+            if err := dst.SaveCheckpoint(ctx, tenant, event.ID); err != nil {
+                return err
+            }
+        }
+        if !page.HasMore {
+            return nil
+        }
+        after = &page.NextID
+    }
+}
+```
+
+For example, if delivery of event B fails after event A is checkpointed,
+the next call resumes after A and retries B before later events. If B was
+committed and saving its checkpoint failed, the destination's key makes
+the retried delivery harmless. A destination that stores the exported
+events themselves can use a unique key on `(tenant_id, event_id)` and an
+insert that ignores an existing key.
+
+Poll again after an empty or final page. Report the age of the first
+pending event using `OccurredAt`, the last successful checkpoint time,
+and repeated pages with `HasMore` to observe lag. Alert on
+`sqlstore.ErrAdminAuditCursorExpired`: retention removed events after the
+saved checkpoint, including if it was a saved empty ID. An ID exactly at
+the pruned boundary still resumes normally. Recover missing records from
+an archive if available. If a gap is accepted, record it and explicitly
+start a new scan with a nil checkpoint. An unknown cursor that is neither
+retained nor the pruning boundary returns
+`sqlstore.ErrInvalidAdminAuditCursor`; check the tenant, destination, and
+database before resetting progress.
+
+Set a retention duration in the application and schedule
+`Store.PruneAdminAuditEvents(ctx, tenantID, now.Add(-retention))` for each
+tenant. The store keeps history until pruning is called. It deletes only
+the contiguous prefix whose events occurred before the cutoff; an
+out-of-order timestamp can retain some older records longer. Keep the
+state table with the audit history when backing up or restoring the
+database. Delivering an event or saving a checkpoint only changes the
+destination's progress. Account outbox acknowledgements apply to their
+own table.
+
+Admin audit records omit client IP and User-Agent. Keep them out of actor,
+resource, and request IDs. If application logs collect these fields for
+incident response, connect the records using an opaque request ID and
+apply access and retention policies to the logs and any copies.
+
+### Recorded management operations
 
 | Management area | Automatically recorded SQL changes |
 |---|---|

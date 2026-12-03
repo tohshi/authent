@@ -60,7 +60,7 @@
 | SQL databases | `sqlstore` supports PostgreSQL, MySQL 8.0+, and SQLite 3.35+ through `database/sql`. Applications choose and import the driver. |
 | Existing users tables | Map table and column names, including schema-qualified tables. User IDs can be UUIDs, bigints, or text and can come from authent, the database, or an application function. The default generator uses UUIDv7. |
 | Account event outbox | SQL mutations and their account events commit together. Read pending events with `Store.AccountEvents` and acknowledge delivery by ID. |
-| Admin audit | Management operations write actor-attributed SQL audit records for tenant, organization, SCIM, OAuth, API key and user support changes. [Admin audit](docs/observability.md#durable-admin-audit-events) |
+| Admin audit | Management operations write actor-attributed SQL audit records for tenant, organization, SCIM, OAuth, API key and user support changes. SQL storage supports filtered history, resumable export, and tenant-scoped retention. [Admin audit](docs/observability.md#durable-admin-audit-events) |
 | Flow observation | `Config.Observer` receives operation outcomes and bounded request details. [Observability](docs/observability.md) |
 | Schema generation | `Store.Schema` returns DDL for the application's migration tool. |
 | Startup checks | `Store.Check` checks tables, columns, types, the unique tenant/email index, and emails that are noncanonical or collide after normalization. |
