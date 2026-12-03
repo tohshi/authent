@@ -74,8 +74,24 @@ export AUTHENT_REQUIRE_INTEGRATION=1   # fail instead of skip when a database is
 (cd redis && go test -race ./...)
 ```
 
-CI runs the same checks on every pull request, with
-`AUTHENT_REQUIRE_INTEGRATION=1`.
+Integration runs with `AUTHENT_REQUIRE_INTEGRATION=1` in CI. For pull requests
+and pushes to `main`, CI selects checks from the changed paths.
+
+| Change | Checks |
+| --- | --- |
+| Root Go code or module files | Root tests, Go lint, fuzz, integration, and adapter consumer builds |
+| Root Go tests or fixtures | Root tests, Go lint, and fuzz |
+| `pgx/` or `redis/` | Integration and adapter consumer builds |
+| `integration/` | Integration |
+| Go module or workspace manifests and checksums | Dependency review on pull requests, in addition to the relevant Go checks |
+| Workflow files or zizmor configuration | Workflow lint |
+| Release workflow or release scripts | CI and release tooling tests |
+| Documentation or changelog notes | Change detection only |
+
+The [CI rules](.github/scripts/ci_scope.py) also cover lint configuration,
+the fuzz runner, and the adapter consumer script. The root `go.mod` also
+selects workflow lint because it sets the Go version. Changes to the rules or
+the CI workflow run the full suite, as do nightly builds and release CI.
 
 ## Adapter modules
 
