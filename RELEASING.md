@@ -34,26 +34,30 @@ python3 .github/scripts/release.py prepare v0.2.0
 `integration/` to the new version and runs `go mod tidy` in each. The version
 is not published yet; the relative `replace` directives keep builds and CI
 working until it is, but the adapters on `main` cannot be fetched by commit
-until the release is published, so publish soon after merging. Review the
-new `CHANGELOG.md` entry and merge the pull request into `main` after CI
-passes.
+until the release is published. Review the new `CHANGELOG.md` entry and
+merge the pull request into `main` after CI passes.
 
 ## 2. Publish
 
-Open **Actions → Release → Run workflow** on GitHub. Select `main` and enter
-the same version used in the preparation pull request. The workflow:
+Adding a version file such as `.changes/v0.2.0.md` to `main` triggers the
+**Release** workflow for the commit that added it. The workflow:
 
-1. checks the version, the `CHANGELOG.md` entry, and that every nested module
-   requires the new version;
+1. checks that the version matches the latest `CHANGELOG.md` entry and every
+   nested module requirement, and that all unreleased notes were batched;
 2. runs the existing CI;
 3. tags `v0.x.y`, `redis/v0.x.y` and `pgx/v0.x.y` on the same commit and
    pushes them in one atomic push, then creates the GitHub Release;
 4. builds each adapter from a fresh consumer module against the published
    root module.
 
-If pushing the tags fails, no tag is published, and the workflow can be run
-again. If the tags are pushed but creating the GitHub Release fails, **rerun
-the same workflow**; it creates the Release without moving the tags.
+If publishing fails, rerun the failed jobs from the original **Release** run
+to keep the same commit. A failed atomic push leaves the tags unpublished.
+If the tags were pushed before creating the GitHub Release failed, rerunning
+creates the Release using those tags.
+
+For a release prepared before automatic publishing was enabled, open
+**Actions → Release → Run workflow** and select `main` while its tip still
+contains exactly the changes you want to publish. Enter the prepared version.
 
 If the last step fails, the modules are already published. Fix the problem
 and release a new patch version.
