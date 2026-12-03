@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 )
 
@@ -138,7 +139,12 @@ func (s *Store) UpdateTenant(ctx context.Context, t core.Tenant) error {
 		if _, err := tx.ExecContext(ctx, q, domainArg(t.Domain), t.Disabled, nonNil(t.Settings), s.now().UnixNano(), t.ID); err != nil {
 			return fmt.Errorf("sqlstore: updating tenant: %w", err)
 		}
-		return nil
+		target := authent.AdminAuditTarget{Tenant: t.ID, ResourceID: t.ID}
+		var details *authent.AdminAuditDetails
+		if fields := changedTenantPolicyFields(old.Settings, t.Settings); len(fields) != 0 {
+			details = &authent.AdminAuditDetails{ChangedPolicyFields: fields}
+		}
+		return s.writeAdminAudit(ctx, tx, authent.AdminUpdateTenantSettings, target, authent.AdminAuditSucceeded, details)
 	})
 	if err != nil && !errors.Is(err, core.ErrExists) && !errors.Is(err, core.ErrNotFound) {
 		if taken, lookErr := s.tenantTaken(ctx, s.conn(ctx), true, t, false); lookErr == nil && taken {

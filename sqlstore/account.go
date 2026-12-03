@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/webauthn"
 )
@@ -292,10 +293,17 @@ func (s *Store) RemoveFactors(ctx context.Context, tenant, id string) error {
 			return err
 		}
 		user, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
-		if err != nil || !changed {
+		if err != nil {
 			return err
 		}
-		return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountFactorsChanged, "")
+		if changed {
+			if err := s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountFactorsChanged, ""); err != nil {
+				return err
+			}
+		}
+		target := authent.AdminAuditTarget{Tenant: tenant, ResourceID: user.ID}
+		details := &authent.AdminAuditDetails{FactorsRemoved: &changed}
+		return s.writeAdminAudit(ctx, tx, authent.AdminRemoveUserFactors, target, authent.AdminAuditSucceeded, details)
 	})
 }
 

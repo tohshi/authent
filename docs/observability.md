@@ -91,3 +91,87 @@ same event, and a crash between delivery and acknowledgement can cause
 redelivery. To keep an audit history, persist a copy in the destination
 before acknowledging. Set access and retention policies for the outbox
 and its consumers because IP and User-Agent can identify a device.
+
+## Durable admin audit events
+
+SQL stores append versioned admin audit records to the prefixed
+`admin_audit_events` table. Apply its DDL from `Store.Schema()` before
+deploying, including when upgrading an existing database. `Store.Check`
+checks for the table. The history is independent of the account outbox and
+has no delivery acknowledgement. Manage retention in the database.
+
+The application authenticates the principal and authorizes the requested
+operation on the target tenant, organization, and resource. After
+authentication, attach an opaque actor ID and a request ID to the context
+using `authent.WithAdminActor`. Use actor kinds `human`, `service`, `scim`
+(for an authenticated SCIM connection), or `system` (for a named background
+job or component). Calls without an actor are recorded as `unattributed`.
+Use stable, nonsecret IDs. In particular, avoid supplying credentials,
+session tokens, raw headers, or email addresses as identifiers.
+
+```go
+ctx, err := authent.WithAdminActor(ctx, authent.AdminActor{
+    Kind: authent.AdminActorHuman,
+    ID:   administratorID,
+}, requestID)
+if err != nil {
+    return err
+}
+return tenant.Users().RemoveFactors(ctx, userID)
+```
+
+Each record contains a version (currently 1), a stable event ID, an
+occurrence timestamp in UTC, an action, an actor, a target, an outcome, and
+the optional request ID. The timestamp is taken at the audit write. The
+target contains the tenant ID, an optional organization ID, and the
+resource ID. The two covered mutations are tenant-scoped and leave the
+organization ID empty. Read records for one tenant with
+`st.AdminAuditEvents(ctx, tenantID, afterID, limit)`. Start with an empty
+`afterID` and pass the last event ID to page through the history. For a
+consistent scan use a database snapshot. An earlier ID can commit after
+a later ID, so a page cursor is unsuitable as a delivery checkpoint.
+Use a context outside the caller's transaction to read committed results.
+Authorize access to the audit history in the application.
+
+| Action | Target resource | Allowlisted change details |
+|---|---|---|
+| `tenant.settings.update` | Tenant ID | `changed_policy_fields` names the allowlisted policy overrides that changed in storage. It is omitted when none did. |
+| `user.factors.remove` | User ID | `factors_removed` reports whether any TOTP, recovery-code, or passkey rows were deleted. |
+
+The tenant policy field names are `access_token_ttl`, `email_change_ttl`,
+`email_verification_ttl`, `id_token_ttl`, `invitation_ttl`, `mfa_ttl`,
+`organizations_enabled`, `passkey_attestation`, `passkey_enabled`,
+`passkey_ttl`, `password_enabled`, `password_max_length`,
+`password_min_length`, `password_reset_ttl`, `password_sign_up`,
+`reauthentication_window`, `refresh_enabled`, `refresh_grant_ttl`,
+`require_breach_check`, `require_mfa`, `require_verified_email`,
+`social_sign_up`, `social_ttl`, `step_up_attempts`, and `totp_enabled`.
+Policy values, password blocklists, provider configuration, credentials,
+tokens, and hashes are excluded from change details.
+
+For `Tenant.UpdateSettings` and `Users.RemoveFactors`, the `succeeded`
+record and the covered SQL writes commit or roll back together, including
+inside an application-owned transaction. An audit insert failure returns
+an error and rolls back the covered writes, using a savepoint when the
+caller owns the transaction. Successful calls that leave the covered
+data unchanged also record the outcome. The MFA record describes factor
+deletion. Session revocation and back-channel logout still follow their
+existing contracts, including when sessions are stored separately.
+`Observer` and the account outbox keep their existing behavior.
+
+To record a denial before calling the management API, or a rejection or
+failure after the mutation transaction has ended, call
+`Store.RecordAdminAuditAttempt` with the same attribution context, the
+action, the target, and `AdminAuditDenied`, `AdminAuditRejected`, or
+`AdminAuditFailed`. The attempt uses the store's base connection and
+commits independently of the mutation transaction. Use a live context
+and handle the returned audit write error in the application. The store
+does not automatically record failed attempts. A caller can record a
+failed follow-up to a committed mutation with the same request ID.
+
+```go
+err := st.RecordAdminAuditAttempt(ctx, authent.AdminRemoveUserFactors,
+    authent.AdminAuditTarget{
+        Tenant: tenant.ID(), Organization: organizationID, ResourceID: userID,
+    }, authent.AdminAuditDenied)
+```
