@@ -50,6 +50,8 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.version != ''
     uses: ./.github/workflows/ci.yml
+    with:
+      full: true
     permissions:
       contents: read
 
