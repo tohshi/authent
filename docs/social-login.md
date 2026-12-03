@@ -169,6 +169,13 @@ check that the user can still sign in another way.
 
 ## Provider tokens
 
+Stored tokens belong to a provider ID and a linked account, even when
+multiple providers share an issuer. Existing tokens are upgraded when
+read by the provider that stored them. Unlinking removes all tokens
+for the link, including when ownership verification removes it.
+A refresh rejection with `invalid_grant` removes only the stored
+snapshot used for that refresh.
+
 With `Provider.StoreTokens`, authent keeps the access and refresh tokens
 that the provider issues when a user signs in or links an account, so
 that the application, or an agent acting for the user, can call the
@@ -185,13 +192,13 @@ req.Header.Set("Authorization", tok.TokenType+" "+tok.AccessToken)
 `ProviderToken` returns the token of the account linked to the user,
 refreshed first if it expires within a minute and the provider issued a
 refresh token. `RefreshProviderToken` refreshes it now, as when the
-provider rejected it early. A refresh token that the provider rejects is
-deleted; once the access token expires, `ProviderToken` fails with
-`provider_token_not_found` until the user signs in with the provider
-again. Refreshed ID tokens must describe the same account.
+provider rejected it early. After a confirmed invalid grant,
+`ProviderToken` fails with `provider_token_not_found` until the user signs
+in with the provider again. Other refresh failures preserve stored
+credentials. Refreshed ID tokens must describe the same account.
 
-Tokens need `Config.Secrets`, and are sealed for the tenant, the user and
-the linked account. A sign-in that waits for a second factor stores them
+Tokens need `Config.Secrets` and are sealed for the tenant, the user, the
+provider and the linked account. A sign-in that waits for a second factor stores them
 once it succeeds. Unlinking the account or deleting the user deletes
 them; a sign-in through an organization's provider stores none. Treat
 the token as the user's credential at the provider: do not log it or

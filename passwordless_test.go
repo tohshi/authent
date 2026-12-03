@@ -1,6 +1,7 @@
 package authent
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -237,4 +238,24 @@ func enrollRecovery(t *testing.T, tenant *Tenant, session string, now time.Time)
 		t.Fatal(err)
 	}
 	return codes
+}
+
+func TestPasswordlessSignUpRunsSignInDecision(t *testing.T) {
+	m := &testMailer{}
+	f := newFixture(t, func(c *Config) {
+		c.Mailer = m
+		c.Tenant = &TenantSettings{Passwordless: true}
+		c.Hooks.BeforeSignIn = func(_ context.Context, attempt SignInAttempt) bool {
+			if attempt.Subject == "" || attempt.Method != "email" {
+				t.Fatalf("sign-in decision = %+v", attempt)
+			}
+			return false
+		}
+	})
+	proof := startEmailProof(t, f.t, m, "alice@example.com", EmailSignUp, EmailCode)
+	res, err := f.t.SignUpEmail(ctx, proof)
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
+	if res != nil {
+		t.Fatal("denied sign-in returned a result")
+	}
 }
