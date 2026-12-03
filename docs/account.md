@@ -130,7 +130,7 @@ fail introspection and UserInfo, and it must ask for consent again.
 
 `DeleteAccount(ctx, token)` deletes the user as `Users.Delete` does, with
 their credentials, sessions and relationships in one transaction. With
-`sqlstore`'s `ApplicationTable`, that includes the application's row of
+`sqlstore.Users.Table`, that includes the application's row of
 the user.
 
 ## Notifications

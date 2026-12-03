@@ -69,9 +69,17 @@ Invalid settings fail with `invalid_tenant_settings`, a taken ID with
 ## Getting a tenant per request
 
 ```go
-t, err := a.Tenant(ctx, "acme")                    // by ID
-t, err := a.TenantByDomain(ctx, "acme.example.com") // by domain
+t, err := a.Tenant(ctx, "acme") // by ID
+if err != nil {
+    return err
+}
 res, err := t.SignIn(ctx, authent.Password{Email: email, Password: pw})
+```
+
+To look up the tenant by domain, use this call in place of the ID lookup.
+
+```go
+t, err := a.TenantByDomain(ctx, "acme.example.com")
 ```
 
 Both fail with `tenant_not_found` (`ErrNotFound`) for an unknown tenant.

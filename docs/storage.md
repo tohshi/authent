@@ -20,9 +20,9 @@ attempts and rate counters when an ephemeral `CounterStore` is unavailable.
   The users table can be the application's own; the profile stays with the
   application.
 - **Its own tables**, named with a prefix (`authent_` by default):
-  `tenants`, `passwords`, `sessions`, `totp`, `recovery_codes`, `pending`,
+  `tenants`, `passwords`, `password_history`, `sessions`, `totp`, `recovery_codes`, `pending`,
   `attempts`, `flow_tokens`, `passkeys`, `links` for social login
-  accounts, `oauth` for the OpenID Provider, `organizations`,
+  accounts, `oauth` for the OpenID Provider, `account_events`, `organizations`,
   `invitations`, `organization_domains`, `scim_connections`,
   `scim_resources` and `api_keys`, and
   `rebac_tuples` and `rebac_revisions` for relationships. Their columns

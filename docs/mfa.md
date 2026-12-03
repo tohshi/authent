@@ -5,7 +5,7 @@ Set `Config.TOTP = &authent.TOTPPolicy{}` to enable TOTP. Authenticator apps sho
 See [Remembered devices](http.md#remembered-devices) for the optional
 browser cookie issued after password sign-in and a second factor.
 
-TOTP needs `Config.Secrets`, such as `authent.AESGCM(key)` with a stable 32-byte key kept outside the database. authent encrypts each TOTP key before it is stored, both while the enrollment waits for its confirmation code and once it is enrolled, and binds the ciphertext to the tenant and user. See [tenants](tenants.md#secrets) for rotating the key.
+TOTP needs `Config.Secrets`, such as `authent.AESGCM(authent.Key{ID: "v1", Bytes: key})` with a stable 32-byte key kept outside the database. authent encrypts each TOTP key before it is stored, both while the enrollment waits for its confirmation code and once it is enrolled, and binds the ciphertext to the tenant and user. See [tenants](tenants.md#secrets) for rotating the key.
 
 Call `BeginTOTP` with an authenticated session token, show its URI or secret to the user, and call `ConfirmTOTP` with its pending ID and a current code. The session must have authenticated within the tenant's recent authentication window, 10 minutes by default, and with a passkey if the user has one; otherwise `BeginTOTP` fails with `reauthentication_required` (`ErrForbidden`). Call `StepUp` and retry with the rotated token. This keeps a stolen session, or a stolen session and password, from adding a factor that the attacker controls. The returned recovery codes are shown only once. Successful enrollment revokes the user's existing sessions.
 
@@ -13,7 +13,7 @@ After enrollment, password sign-in returns `second_factor`, a short-lived pendin
 
 From a recent session, `RegenerateRecoveryCodes` replaces the recovery codes with ten new ones, and `RemoveTOTP` removes the key with its recovery codes; `Factors` reports how many codes are left. Recovery codes exist only with a TOTP key. See [account self-service](account.md#factors).
 
-The SQL schema adds `totp`, `recovery_codes`, and `pending` tables under the configured prefix. Add the new statements from `sqlstore.Schema()` to your migration and run `Check` at startup. Existing authent tables are not migrated automatically.
+The SQL schema adds `totp`, `recovery_codes`, and `pending` tables under the configured prefix. Add the new statements from `sqlstore.Store.Schema` to your migration and run `Check` at startup. Existing authent tables are not migrated automatically.
 
 ## Mandatory MFA
 

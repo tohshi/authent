@@ -129,7 +129,9 @@ these endpoints.
 | `Carrier` | `Cookie{}` | How the session token travels |
 | `Codec` | `JSON{}` | How bodies are decoded and encoded |
 | `ErrorMapper` | `DefaultErrorMapper` | How errors become responses; wrap it to log server errors |
-| `Limiter` | nil | Decides whether a request may go on; see [rate limiting](#rate-limiting) |
+| `Limiter` | Built-in IP and account limiter | Decides whether a request may go on. See [rate limiting](#rate-limiting). |
+| `CounterStore` | `Auth.CounterStore()` | Supplies the counters for the built-in limiter. |
+| `ChallengeVerifier` | nil | Validates bot challenge proofs for tenants that require one. |
 | `TenantResolver` | `Host(a)` | Which tenant a request is for; see [tenants](#tenants) |
 | `CrossOrigin` | `http.NewCrossOriginProtection()` | Cross-origin checks for cookie carriers |
 | `SocialResponse` | `Handler.DefaultSocialResponse` | How the browser that a provider sends back is answered |

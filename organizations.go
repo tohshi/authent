@@ -25,15 +25,16 @@ const OrganizationType = core.OrganizationType
 // Config.ReBAC, whose schema must define OrganizationType with a relation
 // for each role, for example:
 //
+//	type user
 //	type organization {
 //		relation owner: [user]
 //		relation admin: [user]
 //		relation member: [user]
-//		permission manage = owner or admin
+//		relation manage: owner or admin
 //	}
 //
 // Membership is kept as relationships, so Tenant.Check and
-// authhttp.RequirePermission authorize members without anything else.
+// authhttp.Handler.RequirePermission authorize members without anything else.
 type OrganizationPolicy struct {
 	// Roles are the relations of OrganizationType that make a user a
 	// member, from the most to the least privileged. Each must allow
