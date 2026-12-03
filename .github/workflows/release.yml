@@ -1,6 +1,8 @@
 name: Release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -11,30 +13,42 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
   preflight:
     name: Check release
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Detect release preparation
+        if: github.event_name == 'push'
+        id: detect
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          version=$(python3 .github/scripts/release.py detect "$PUSH_BEFORE")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: github.event_name == 'workflow_dispatch' || steps.detect.outputs.version != ''
         with:
           go-version-file: go.mod
       - name: Validate version and release files
+        if: github.event_name == 'workflow_dispatch' || steps.detect.outputs.version != ''
+        id: check
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: python3 .github/scripts/release.py check "$RELEASE_VERSION"
+          RELEASE_VERSION: ${{ inputs.version || steps.detect.outputs.version }}
+        run: |
+          python3 .github/scripts/release.py check "$RELEASE_VERSION"
+          echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
 
   ci:
     name: CI
     needs: preflight
+    if: needs.preflight.outputs.version != ''
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -43,6 +57,9 @@ jobs:
     name: Publish release
     needs: [preflight, ci]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -56,7 +73,7 @@ jobs:
       - name: Tag modules and create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: python3 .github/scripts/release.py publish "$RELEASE_VERSION"
 
   verify:

@@ -61,15 +61,40 @@ def notes_for(version):
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
         raise ReleaseError(f"CHANGELOG.md cannot be read: {exc}") from exc
-    starts = [i for i, line in enumerate(lines) if (match := HEADING_RE.match(line)) and match.group(1) == version]
+    headings = [(i, match.group(1)) for i, line in enumerate(lines) if (match := HEADING_RE.match(line))]
+    starts = [i for i, heading_version in headings if heading_version == version]
     if len(starts) != 1:
         raise ReleaseError(f"CHANGELOG.md must have exactly one {version} section")
+    if headings[0][1] != version:
+        raise ReleaseError(f"{version} must be the latest version in CHANGELOG.md")
     start = starts[0]
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     section = lines[start:end]
     if not any(line.strip() and not line.lstrip().startswith("#") for line in section[1:]):
         raise ReleaseError(f"CHANGELOG.md {version} section has no changes")
     return "\n".join(section).strip() + "\n"
+
+
+def detect(base):
+    added = run(
+        "git", "diff", "--no-renames", "--name-only", "--diff-filter=A",
+        base, "HEAD", "--", ".changes/v*.md",
+    ).stdout
+    versions = [Path(path).stem for path in added.splitlines() if Path(path).parent == Path(".changes")]
+    if not versions:
+        return
+    if len(versions) != 1:
+        raise ReleaseError("a push to main must prepare at most one release")
+    version = versions[0]
+    validate_version(version)
+    version_file = f".changes/{version}.md"
+    added_at_head = run(
+        "git", "diff", "--no-renames", "--name-only", "--diff-filter=A",
+        "HEAD^", "HEAD", "--", version_file,
+    ).stdout
+    if not added_at_head:
+        raise ReleaseError(f"{version_file} must be added by the tip commit of the push")
+    print(version)
 
 
 def check_requirement(module, version):
@@ -135,6 +160,9 @@ def check(version):
     validate_version(version)
     commit = source_commit()
     notes = notes_for(version)
+    pending = sorted(p.name for p in Path(".changes/unreleased").glob("*") if p.name != ".gitkeep")
+    if pending:
+        raise ReleaseError(f"batch the remaining unreleased notes before publishing: {', '.join(pending)}")
     for module in DEPENDENTS:
         check_requirement(module, version)
     tags = remote_tags(version)
@@ -165,10 +193,13 @@ def publish(version):
 
 
 def main():
-    usage = "usage: release.py prepare|check|publish VERSION"
+    usage = "usage: release.py prepare|check|publish VERSION or release.py detect BASE"
     if len(sys.argv) != 3:
         raise ReleaseError(usage)
     command, version = sys.argv[1:]
+    if command == "detect":
+        detect(version)
+        return
     actions = {"prepare": prepare, "check": check, "publish": publish}
     if command not in actions:
         raise ReleaseError(usage)

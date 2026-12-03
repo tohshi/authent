@@ -132,6 +132,56 @@ raise SystemExit(2)
         self.git("clone", "--branch", "main", str(self.remote), str(fresh), cwd=self.root)
         self.repo = fresh
 
+    def test_detect_only_reports_a_new_changie_version(self):
+        base = self.sha()
+        changes = self.repo / ".changes"
+        unreleased = changes / "unreleased"
+        unreleased.mkdir(parents=True)
+        (unreleased / "feature.yaml").write_text("kind: Added\nbody: Passkeys\n")
+        self.commit()
+        result = self.run_release("detect", base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+
+        release = changes / f"{VERSION}.md"
+        release.write_text("## v0.1.0\n- Passkeys\n")
+        self.commit()
+        result = self.run_release("detect", base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), VERSION)
+
+        base = self.sha()
+        release.write_text("## v0.1.0\n- Updated release notes\n")
+        self.commit()
+        result = self.run_release("detect", base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_detect_rejects_multiple_new_versions(self):
+        base = self.sha()
+        changes = self.repo / ".changes"
+        changes.mkdir()
+        for version in (OLD_CORE, VERSION):
+            (changes / f"{version}.md").write_text(f"## {version}\n- Changes\n")
+        self.commit()
+        result = self.run_release("detect", base)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("at most one release", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_detect_rejects_a_push_with_commits_after_preparation(self):
+        base = self.sha()
+        changes = self.repo / ".changes"
+        changes.mkdir()
+        (changes / f"{VERSION}.md").write_text(f"## {VERSION}\n- Passkeys\n")
+        self.commit()
+        (self.repo / "docs.md").write_text("Documentation\n")
+        self.commit()
+        result = self.run_release("detect", base)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("tip commit", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_prepare_points_every_dependent_at_the_version(self):
         result = self.run_release("prepare")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -166,6 +216,30 @@ raise SystemExit(2)
                 self.set_requirement(module, VERSION)
                 self.commit()
         self.assertEqual(self.run_release("check").returncode, 0)
+
+    def test_check_rejects_an_older_changelog_version(self):
+        self.prepare()
+        old_changelog = (self.repo / "CHANGELOG.md").read_text()
+        self.set_changelog("## v0.1.1\n- Newer\n\n" + old_changelog)
+        self.commit()
+        result = self.run_release("check")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("latest version in CHANGELOG.md", result.stderr)
+
+    def test_check_rejects_unreleased_notes_but_allows_gitkeep(self):
+        self.prepare()
+        unreleased = self.repo / ".changes" / "unreleased"
+        unreleased.mkdir(parents=True)
+        (unreleased / ".gitkeep").touch()
+        self.commit()
+        result = self.run_release("check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        (unreleased / "feature.yaml").write_text("kind: Added\nbody: Passkeys\n")
+        self.commit()
+        result = self.run_release("check")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("feature.yaml", result.stderr)
 
     def test_check_parses_require_directive_only(self):
         self.prepare()
