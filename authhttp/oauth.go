@@ -554,6 +554,9 @@ func (h *Handler) openIDConfiguration(w http.ResponseWriter, r *http.Request) {
 // The normal authhttp mount serves metadata for a root issuer.
 func (h *Handler) AuthorizationServerMetadata() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if oauthCORS(w, r) {
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			w.WriteHeader(http.StatusMethodNotAllowed)

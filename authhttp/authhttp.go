@@ -283,17 +283,24 @@ func isCORSPath(p string) bool {
 	return corsPaths[p] || strings.HasPrefix(p, "/.well-known/oauth-authorization-server/")
 }
 
+// oauthCORS sets the OAuth CORS headers and reports whether it answered
+// the request as a preflight.
+func oauthCORS(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate")
+	if r.Method != http.MethodOptions {
+		return false
+	}
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, DPoP")
+	w.Header().Set("Access-Control-Max-Age", "600")
+	w.WriteHeader(http.StatusNoContent)
+	return true
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if isCORSPath(r.URL.Path) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate")
-		if r.Method == http.MethodOptions {
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, DPoP")
-			w.Header().Set("Access-Control-Max-Age", "600")
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
+	if isCORSPath(r.URL.Path) && oauthCORS(w, r) {
+		return
 	}
 	handler, endpoint := h.mux.Handler(r)
 	if endpoint == "" {

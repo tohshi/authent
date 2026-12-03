@@ -147,7 +147,7 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | DPoP | RFC 9449 proofs at the token endpoint bind access tokens, and public clients' refresh tokens, to the client's key, with replay detection, `dpop_jkt` and clients that require it. UserInfo and introspection honor the binding. |
 | Access tokens in the application | `Tenant.AuthenticateAccessToken` verifies a token for an audience; `CheckAccessToken` authorizes its user with the organization policies of the authorizing session, or a client as `client:<id>`. |
 | Custom claims | `Hooks.Claims` adds claims to ID tokens, access tokens and UserInfo. Protocol and scope-controlled claims are reserved. |
-| Discovery and key rotation | OpenID Connect discovery, RFC 8414 authorization-server metadata, and tenant JWKS with staged, active, and retired RS256 and ES256 signing keys. ID tokens follow the client's `id_token_signed_response_alg`, RS256 by default. |
+| Discovery and key rotation | OpenID Connect discovery and RFC 8414 authorization-server metadata advertise client authentication for revocation and introspection and support CORS for root and path-based issuers. Tenant JWKS publishes staged, active, and retired RS256 and ES256 signing keys. ID tokens follow the client's `id_token_signed_response_alg`, RS256 by default. |
 | Access and refresh tokens | RFC 9068 JWT access tokens, introspection, revocation, and rotating refresh tokens. |
 | Connected applications | `Tenant.Grants` lists the clients a user consented to or that hold their tokens; `RevokeGrant` ends their grants and consent. |
 | MCP authorization server | Targets MCP 2026-07-28. Supports public clients, Client ID Metadata Documents, and resource indicators that bind audience and scope to the resource. |
