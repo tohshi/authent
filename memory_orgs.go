@@ -304,8 +304,8 @@ func (m *MemoryStore) RemoveMembership(ctx context.Context, tenant, org, user st
 		return 0, 0, err
 	}
 	rev, err := m.writeTuplesLocked(ctx, tenant, nil, tuples)
-	if err != nil {
-		return 0, 0, err
+	if err != nil || len(tuples) == 0 {
+		return 0, rev, err
 	}
 	if id, ok := m.identities[tenantKey{tenant, user}]; ok {
 		for k, inv := range m.invitations {

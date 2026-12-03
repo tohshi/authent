@@ -14,7 +14,7 @@ to the organization object by one of its roles, so `Tenant.Check` and
 
 Define the `organization` type with a relation for each role, and list
 the roles in `Config.Organizations`, from the most to the least
-privileged. Each role must allow `user` directly.
+privileged. Each role must be a direct relation to concrete `user` objects.
 
 ```go
 schema, err := rebac.ParseSchema(`
@@ -237,10 +237,10 @@ the organization's membership grants:
   (`Session.ACR` is `urn:authent:acr:mfa`).
 
 `Tenant.Check`, and so `RequirePermission`, applies them for every
-organization the user is directly related to. If the session does not
-meet an organization's policy, the check runs as if the user had no
-direct relationship to that organization: access through the membership
-ends, while access granted otherwise stays. A check on the organization
+organization where the user holds a configured membership role. If the
+session does not meet the policy, the check withholds that membership
+while preserving other relations. The original graph must also grant
+access. A check on the organization
 object itself, and a check that only such a membership would allow, fail
 with `sso_required` or `mfa_required` (`ErrForbidden`), which wraps an
 `*OrganizationPolicyError` naming the organization, so that the
@@ -278,10 +278,11 @@ mux.Handle("/scim/v2/", http.StripPrefix("/scim/v2", h.SCIM()))
   the `Handler` does and asks the `Limiter` with an `Endpoint` that starts
   with `SCIM `.
 
-A provisioned user is a user of the tenant. Provisioning an address that
-has a user links that user to the connection; otherwise authent creates
-a user without a password, whose address counts as verified if its
-domain is a verified domain of the organization. The user signs in
+A provisioned user is a user of the tenant. Verify the email domain
+before provisioning users. Provisioning a matching address links an
+existing user to the connection or creates a verified user without a
+password. An address outside the organization's verified domains is
+rejected with `scim_unverified_domain`. The user signs in
 through the organization's provider or sets a password with a reset.
 A directory changes a user's address only if the old and new addresses
 are both in the organization's verified domains; otherwise the address
