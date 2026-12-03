@@ -212,7 +212,7 @@ func registrationClient(p *ClientRegistrationPolicy, in ClientMetadata) (OAuthCl
 	if code && len(in.RedirectURIs) == 0 {
 		return OAuthClient{}, meta, oauthError(CodeInvalidRedirectURI)
 	}
-	if len(in.ClientName) > 200 || !utf8.ValidString(in.ClientName) || strings.ContainsFunc(in.ClientName, isControl) {
+	if !validOAuthClientName(in.ClientName) {
 		return OAuthClient{}, meta, invalid
 	}
 	c := OAuthClient{
@@ -253,6 +253,10 @@ func registrationClient(p *ClientRegistrationPolicy, in ClientMetadata) (OAuthCl
 	}
 	meta.Scope = strings.Join(c.Scopes, " ")
 	return c, meta, nil
+}
+
+func validOAuthClientName(name string) bool {
+	return len(name) <= 200 && utf8.ValidString(name) && !strings.ContainsFunc(name, isControl)
 }
 
 // CreateInitialAccessToken returns a token that lets one client register

@@ -105,9 +105,54 @@ metadata as registered. Invalid metadata gets `invalid_client_metadata`
 or `invalid_redirect_uri`.
 
 The client name is the client's own claim: show the client ID next to
-it on the consent page. Clients manage nothing about their registration
-themselves (RFC 7592); manage them with `Tenant.Clients`, which can also
-replace or delete them.
+it on the consent page.
+
+## Manage saved clients
+
+Use `Tenant.Clients().Get(ctx, id)` and `Tenant.Clients().List(ctx)` to
+read saved registrations, including those created through Dynamic Client
+Registration. List returns clients ordered by ID. The results include
+effective grant types, scopes, and ID-token signing algorithm, plus any
+public keys used for client authentication. Client secrets and their
+hashes are excluded. These methods operate on saved registrations. The
+application authenticates the administrator and authorizes the tenant,
+client, and requested action before reading or changing registrations.
+
+`Tenant.Clients().Update(ctx, id, patch)` edits the saved registration in
+place. Nil fields leave their existing values, including credentials.
+An empty URL slice or empty optional string clears that setting where
+valid. An empty grant-type or scope slice restores the default. Setting
+`Secret` to a pointer to an empty string or `JWKS` to a non-nil empty
+slice clears that credential. Use a single patch to change authentication
+methods so the resulting registration has the correct credentials. The
+application's management policy governs these trusted updates. The
+Dynamic Client Registration policy governs client-initiated registration.
+
+```go
+clients := t.Clients()
+reg, err := clients.Get(ctx, clientID)
+if err != nil {
+    return err
+}
+return clients.Update(ctx, reg.ID, authent.OAuthClientPatch{
+    RedirectURIs: append(reg.RedirectURIs, "https://portal.example.com/new-callback"),
+})
+```
+
+No-op patches preserve grants and consent. Changing the display name,
+logout settings or ID-token signing algorithm also preserves them, as
+does adding allowed grant types, scopes, or authorization redirect
+URIs. Removing any of those permissions, changing client
+authentication, or requiring DPoP where it was optional invalidates all
+grants and consents for that registration. Restoring an older setting
+does not restore its grants or consents. `Set` always invalidates
+grants and consents when it replaces a registration, even with the
+same settings. `Delete` ends the registration and its grants and
+consents.
+
+An `Update` that overlaps a change to the same stored registration can
+return `ErrConflict`. Read the latest settings and reapply the intended
+edit if it still applies.
 
 ## Grant types
 

@@ -251,6 +251,62 @@ func TestManagementAuditOAuthAndSupport(t *testing.T) {
 	})
 }
 
+func TestOAuthClientUpdateAudit(t *testing.T) {
+	forEach(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b)
+		s, tn, request, _, _ := managementAuditFixture(t, e)
+		clients := tn.Clients()
+		first, second := "https://app.example/callback", "https://app.example/second"
+		const id = "editor"
+		mustAudit(t, clients.Set(request, authent.OAuthClient{
+			ID: id, Public: true, RedirectURIs: []string{first, second},
+		}))
+		mustAudit(t, clients.Update(request, id, authent.OAuthClientPatch{DisplayName: new("Editor")}))
+		mustAudit(t, clients.Update(request, id, authent.OAuthClientPatch{DisplayName: new("Editor")}))
+		mustAudit(t, clients.Update(request, id, authent.OAuthClientPatch{RedirectURIs: []string{first}}))
+
+		tx, err := e.db.BeginTx(ctx, nil)
+		mustAudit(t, err)
+		defer tx.Rollback()
+		txCtx := sqlstore.WithTx(request, tx)
+		sql, _ := sqlstore.ConnectionFrom(txCtx)
+		denied := errors.New("client update audit unavailable")
+		txCtx = sqlstore.WithConnection(txCtx, rejectManagementAudit{sql, authent.AdminUpdateOAuthClient, denied})
+		if err := clients.Update(txCtx, id, authent.OAuthClientPatch{DisplayName: new("Failed edit")}); !errors.Is(err, denied) {
+			t.Fatalf("Update error = %v, want %v", err, denied)
+		}
+		mustAudit(t, tx.Commit())
+		got, err := clients.List(request)
+		mustAudit(t, err)
+		if len(got) != 1 || got[0].ID != id || got[0].DisplayName != "Editor" || !slices.Equal(got[0].RedirectURIs, []string{first}) {
+			t.Fatalf("registrations after failed edit = %+v", got)
+		}
+
+		events, err := s.AdminAuditEvents(request, tn.ID(), "", 100)
+		mustAudit(t, err)
+		var updateCount int
+		for _, event := range events {
+			if event.Action != authent.AdminUpdateOAuthClient {
+				continue
+			}
+			updateCount++
+			if event.Target.ResourceID != id || event.Actor.ID != "operator" {
+				t.Fatalf("update attribution = %+v", event)
+			}
+			fields := event.Details.ChangedPolicyFields
+			switch {
+			case slices.Equal(fields, []string{"RedirectURIs"}) && event.Details.GrantsAndConsentInvalidated:
+			case slices.Equal(fields, []string{"DisplayName"}) && !event.Details.GrantsAndConsentInvalidated:
+			default:
+				t.Fatalf("update details = %+v", event.Details)
+			}
+		}
+		if updateCount != 2 {
+			t.Fatalf("recorded updates = %d, want 2", updateCount)
+		}
+	})
+}
+
 func managementAuditFixture(t *testing.T, e *env) (*sqlstore.Store, *authent.Tenant, context.Context, *auditMailer, *auditDNS) {
 	t.Helper()
 	s := e.store(t, sqlstore.Config{})

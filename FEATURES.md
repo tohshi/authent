@@ -100,7 +100,7 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | Tenant management | `Auth.CreateTenant`, `Tenant.Settings`, and `Tenant.UpdateSettings` manage tenants. Disabling a tenant blocks its authentication flows and sessions. |
 | Passkeys and TOTP | Passkeys use the tenant's relying party and allowed origins. TOTP uses the tenant name as the issuer. |
 | Secret storage | `Config.Secrets` supports AES-256-GCM with key IDs and rotation. Encrypted data is bound to its tenant and purpose, and to the user or provider where applicable. |
-| Social providers and OAuth clients | Configure social providers in `TenantSettings.Providers`. Manage signing keys and OAuth clients with `Tenant.Keys()` and `Tenant.Clients()`. |
+| Social providers and OAuth clients | Configure social providers in `TenantSettings.Providers`. Manage signing keys with `Tenant.Keys()`. Register, look up, list, partially update, or delete saved OAuth clients with `Tenant.Clients()`. |
 
 ## Authorization (`rebac`)
 

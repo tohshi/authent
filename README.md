@@ -8,7 +8,9 @@ authent is a Go library for application authentication, relationship-based
 authorization (ReBAC), and running a multi-tenant OpenID Connect provider.
 It supports passwords, passkeys, TOTP, and social login. Use it to sign users
 into your application, share sign-in across applications, or protect an MCP
-server with OAuth.
+server with OAuth. Use `Tenant.Clients()` to list, look up, and update
+OAuth client registrations for a tenant management interface.
+[OAuth client management](docs/openid-provider.md#manage-saved-clients)
 
 Keep users and credentials in your SQL database. Mount the `net/http`
 handler or call `*authent.Tenant` directly from your application's transport.

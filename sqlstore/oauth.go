@@ -89,7 +89,7 @@ func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecor
 		}
 		action := authent.AdminAuditAction(admin.Action)
 		details := authent.AdminAuditDetails{ChangedPolicyFields: admin.PolicyFields, RelatedID: admin.RelatedID,
-			GrantsAndConsentInvalidated: action == authent.AdminReplaceOAuthClient || action == authent.AdminDeleteOAuthClient}
+			GrantsAndConsentInvalidated: action == authent.AdminReplaceOAuthClient || action == authent.AdminDeleteOAuthClient || admin.GrantsAndConsentInvalidated}
 		if action == authent.AdminQueueLogout {
 			details.LogoutJobID = r.Key
 		}
@@ -131,7 +131,7 @@ func (s *Store) writeOAuth(ctx context.Context, tx Connection, tenant string, r 
 	table := s.table("oauth")
 	where := " WHERE tenant_id = ? AND kind = ? AND record_key = ? AND subject = ? AND version = ?"
 	args := []any{tenant, r.Kind, r.Key, r.Subject, r.Version}
-	if expected := core.ProviderTokenChangeFrom(ctx).Expected; expected != nil {
+	if expected := core.OAuthExpectedData(ctx); expected != nil {
 		where += " AND data = ?"
 		args = append(args, expected)
 	}
@@ -168,7 +168,7 @@ func oauthAdminOperation(ctx context.Context, kind string) core.AdminOperation {
 	op := core.AdminOperationFrom(ctx)
 	action := authent.AdminAuditAction(op.Action)
 	switch {
-	case kind == "client" && (action == authent.AdminCreateOAuthClient || action == authent.AdminReplaceOAuthClient || action == authent.AdminDeleteOAuthClient):
+	case kind == "client" && (action == authent.AdminCreateOAuthClient || action == authent.AdminReplaceOAuthClient || action == authent.AdminUpdateOAuthClient || action == authent.AdminDeleteOAuthClient):
 		return op
 	case kind == "logout_job" && action == authent.AdminQueueLogout:
 		op.RelatedID = ""

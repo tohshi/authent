@@ -31,7 +31,7 @@ func (m *MemoryStore) WriteOAuth(ctx context.Context, tenant string, r core.OAut
 		return core.ErrOAuthChanged
 	}
 	change := core.ProviderTokenChangeFrom(ctx)
-	if change.Expected != nil && !bytes.Equal(change.Expected, old.Data) {
+	if expected := core.OAuthExpectedData(ctx); expected != nil && !bytes.Equal(expected, old.Data) {
 		return core.ErrOAuthChanged
 	}
 	if r.Data == nil {

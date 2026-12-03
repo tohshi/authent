@@ -99,7 +99,7 @@ func validAdminAction(action authent.AdminAuditAction) bool {
 		authent.AdminDeleteSCIMConnection, authent.AdminCreateSCIMUser, authent.AdminUpdateSCIMUser,
 		authent.AdminDeactivateSCIMUser, authent.AdminDeleteSCIMUser, authent.AdminCreateSCIMGroup,
 		authent.AdminUpdateSCIMGroup, authent.AdminDeleteSCIMGroup, authent.AdminCreateOAuthClient,
-		authent.AdminReplaceOAuthClient, authent.AdminDeleteOAuthClient, authent.AdminIssueRegistrationToken, authent.AdminConsumeRegistrationToken,
+		authent.AdminReplaceOAuthClient, authent.AdminUpdateOAuthClient, authent.AdminDeleteOAuthClient, authent.AdminIssueRegistrationToken, authent.AdminConsumeRegistrationToken,
 		authent.AdminStageSigningKey, authent.AdminActivateSigningKey, authent.AdminRetireSigningKey,
 		authent.AdminRemoveSigningKey, authent.AdminIssueAPIKey, authent.AdminRevokeAPIKey,
 		authent.AdminProvisionUser, authent.AdminSuspendUser, authent.AdminEnableUser,
