@@ -378,7 +378,7 @@ func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
 		if err := r.deleteReference(ctx, tx, core.UserType, u.ID); err != nil {
 			return err
 		}
-		for _, table := range []string{"passwords", "totp", "recovery_codes", "passkeys", "flow_tokens", "links"} {
+		for _, table := range []string{"passwords", "password_history", "totp", "recovery_codes", "passkeys", "flow_tokens", "links"} {
 			q := s.rebind("DELETE FROM " + s.table(table) + " WHERE tenant_id = ? AND user_id = ?")
 			if _, err := tx.ExecContext(ctx, q, tenant, arg); err != nil {
 				return fmt.Errorf("sqlstore: deleting user's %s: %w", table, err)
@@ -446,6 +446,9 @@ func (s *Store) SetPassword(ctx context.Context, tenant, id, hash string) error 
 		if err != nil {
 			return err
 		}
+		if _, err := s.updatePasswordHistory(ctx, tx, tenant, id, arg, nil); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, s.stmt.setPassword, tenant, arg, hash, s.now().UnixNano()); err != nil {
 			return fmt.Errorf("sqlstore: setting password: %w", err)
 		}
@@ -466,7 +469,10 @@ func (s *Store) ReplacePassword(ctx context.Context, tenant, id, old, hash strin
 	}
 	var changed bool
 	err = s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		var err error
+		ok, err := s.updatePasswordHistory(ctx, tx, tenant, id, arg, &old)
+		if err != nil || !ok {
+			return err
+		}
 		changed, err = s.replacePassword(ctx, tx, tenant, arg, old, hash)
 		if err != nil || !changed {
 			return err

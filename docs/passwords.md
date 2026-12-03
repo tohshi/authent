@@ -33,7 +33,7 @@ mandatory MFA need at least 15 code points.
 
 `Tenant.AssessPassword(ctx, candidate)` returns `accepted` and a hard
 rejection `reason` without changing state. `POST /password/assess` accepts
-`{"password":"..."}` and returns the same fields; it is rate limited and
+`{"email":"...","password":"..."}` and returns the same fields; email is optional. It it is rate limited and
 accepts bounded request bodies. Every password-setting flow checks the
 policy again before committing, so the assessment is guidance rather than
 authorization. The response contains no password or derived value.
@@ -53,6 +53,37 @@ authorization. The response contains no password or derived value.
 - A pepper is a secret of at least 32 bytes kept outside the database. New
   hashes are keyed with `Pepper`; `RetiredPeppers` only verify. The ID is
   stored in each hash, so peppers can be rotated.
+
+## Context, history, and compromise response
+
+- Supply `PasswordPolicy.Context` to return contextual whole-password
+  blocklist and advisory candidates for the supplied normalized email.
+  Include the same email in `AssessPasswordForEmail` or the HTTP assessment
+  to preview sign-up policy. Keep the callback independent of account
+  existence. A hard block produces `password_blocked`. An advisory match
+  produces `advisory: "password_contextual"` and permits the password.
+  The Observer receives an `assess_password` event without a subject.
+- Set `PasswordPolicy.History` to 1–5 to reject the current password and
+  that many previous hashes during change, add, or reset. Reuse returns
+  `password_reused` without consuming a reset token. Assessment has no
+  account-specific history. Existing accounts start with the current
+  password. Trusted hash imports bypass screening and archive the previous
+  password. Sign-in rehashes leave history unchanged. Lowering the limit
+  checks fewer entries immediately and prunes on the next credential
+  mutation. Disabling the feature stops collecting and enforcing history.
+  Keep retired peppers while current or retained hashes still use them.
+- Set `PasswordPolicy.ResetCompromised` with `Breaches` and a mailer to check
+  passwords after successful verification at sign-in or step-up. A confirmed
+  breach removes the matched credential and revokes the account's sessions.
+  The client gets the usual `invalid_credentials` response and can use
+  the password reset flow. Checker outages return the same response and
+  preserve the credential. The Observer distinguishes a confirmed match
+  from a failed lookup through a subject-free `check_password_compromise`
+  event. Passkeys and linked providers remain usable.
+
+Before upgrading SQL deployments, apply the additive `password_history`
+table statement from `(*sqlstore.Store).Schema()`. Keep the existing
+`passwords` table and data. The memory store needs no migration.
 
 ## Upgrades on sign-in
 

@@ -41,6 +41,9 @@ func (s *Store) RemovePassword(ctx context.Context, tenant, id string) error {
 		if err != nil {
 			return err
 		}
+		if _, err := s.updatePasswordHistory(ctx, tx, tenant, id, arg, nil); err != nil {
+			return err
+		}
 		q := s.rebind("DELETE FROM " + s.table("passwords") + " WHERE tenant_id = ? AND user_id = ?")
 		res, err := tx.ExecContext(ctx, q, tenant, arg)
 		if err != nil {
@@ -51,6 +54,32 @@ func (s *Store) RemovePassword(ctx context.Context, tenant, id string) error {
 		}
 		return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountPasswordChanged, "")
 	})
+}
+
+func (s *Store) RemovePasswordIf(ctx context.Context, tenant, id, old string) (bool, error) {
+	arg, err := s.idArg(id)
+	if err != nil {
+		return false, nil
+	}
+	var removed bool
+	err = s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		ok, err := s.updatePasswordHistory(ctx, tx, tenant, id, arg, &old)
+		if err != nil || !ok {
+			return err
+		}
+		q := s.rebind("DELETE FROM " + s.table("passwords") + " WHERE tenant_id = ? AND user_id = ? AND hash = ?")
+		res, err := tx.ExecContext(ctx, q, tenant, arg, old)
+		if err != nil {
+			return fmt.Errorf("sqlstore: removing matched password: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		removed = true
+		return s.writeAccountEvent(ctx, tx, tenant, id, core.AccountPasswordChanged, "")
+	})
+	return removed && err == nil, err
 }
 
 // errPasswordSet stops addPassword when the identity has a password.
@@ -71,6 +100,14 @@ func (s *Store) addPassword(ctx context.Context, tenant, id, hash string) (bool,
 		user, err := scanUser(tx.QueryRowContext(ctx, s.stmt.userByID, tenant, arg), tenant, s.hasID(id))
 		if err != nil {
 			return err
+		}
+		empty := ""
+		ok, err := s.updatePasswordHistory(ctx, tx, tenant, id, arg, &empty)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errPasswordSet
 		}
 		res, err := tx.ExecContext(ctx, q, tenant, arg, hash, s.now().UnixNano())
 		if err != nil {

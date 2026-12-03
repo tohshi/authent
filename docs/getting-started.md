@@ -25,7 +25,7 @@ if err := st.Check(ctx); err != nil {
 }
 a, err := authent.New(authent.Config{
 	Store:    st,
-	Password: &authent.PasswordPolicy{},
+	Password: &authent.PasswordPolicy{Breaches: authent.PwnedPasswords(nil)},
 	Mailer:   mailer,
 })
 t := a.Default()

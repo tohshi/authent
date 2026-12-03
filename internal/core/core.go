@@ -155,9 +155,13 @@ type Store interface {
 	// Password returns the password hash of an identity, or ErrNotFound
 	// if the identity does not exist or has no password.
 	Password(ctx context.Context, tenant, id string) (string, error)
+	// PasswordHistory reads the current and previous hashes for an existing identity.
+	PasswordHistory(ctx context.Context, tenant, id string) (current string, previous []string, err error)
 	// RemovePassword deletes the password of an identity, if it has one.
 	// It returns ErrNotFound if the identity does not exist.
 	RemovePassword(ctx context.Context, tenant, id string) error
+	// RemovePasswordIf removes the credential only if its hash is still old.
+	RemovePasswordIf(ctx context.Context, tenant, id, old string) (bool, error)
 	// ChangeEmail replaces the email of identity id with email, if it is
 	// still old, and marks it verified. In the same transaction, it
 	// deletes the identity's flow tokens, which were mailed to the old

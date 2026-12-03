@@ -62,11 +62,13 @@ func (m *MemoryStore) ResetWithToken(ctx context.Context, tenant, hash, newHash 
 	if !ok || tok.kind != "reset" || !tok.expires.After(now) {
 		return "", core.ErrNotFound
 	}
-	delete(m.flowTokens, tenantKey{tenant, hash})
 	k := tenantKey{tenant, tok.id}
 	id, ok := m.identities[k]
 	if !ok {
 		return "", core.ErrNotFound
+	}
+	if err := m.updatePasswordHistory(ctx, k); err != nil {
+		return "", err
 	}
 	for h, other := range m.flowTokens {
 		if h.tenant == tenant && other.id == tok.id && other.kind == "reset" {
@@ -86,21 +88,26 @@ func (m *MemoryStore) ResetWithToken(ctx context.Context, tenant, hash, newHash 
 	}
 	return tok.id, nil
 }
-func (m *MemoryStore) VerifyWithToken(_ context.Context, tenant, hash string, now time.Time) error {
+func (m *MemoryStore) VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tok, ok := m.flowTokens[tenantKey{tenant, hash}]
 	if !ok || tok.kind != "verify" || !tok.expires.After(now) {
 		return core.ErrNotFound
 	}
-	delete(m.flowTokens, tenantKey{tenant, hash})
 	k := tenantKey{tenant, tok.id}
 	id, ok := m.identities[k]
 	if !ok {
 		return core.ErrNotFound
 	}
 	if id.EmailVerified {
+		delete(m.flowTokens, tenantKey{tenant, hash})
 		return nil
+	}
+	if tok.passwordHash != "" {
+		if err := m.updatePasswordHistory(ctx, k); err != nil {
+			return err
+		}
 	}
 	for h, other := range m.flowTokens {
 		if h.tenant == tenant && other.id == tok.id && other.kind == "verify" {

@@ -20,7 +20,7 @@ if err != nil {
 	return err
 }
 a, err := authent.New(authent.Config{
-	Store: st, Password: &authent.PasswordPolicy{}, ReBAC: schema,
+	Store: st, Password: &authent.PasswordPolicy{Breaches: authent.PwnedPasswords(nil)}, ReBAC: schema,
 })
 ```
 

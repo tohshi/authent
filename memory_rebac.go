@@ -71,6 +71,7 @@ func (m *MemoryStore) DeleteIdentity(ctx context.Context, tenant, id string) err
 	delete(m.identities, key)
 	delete(m.emails, tenantKey{tenant, u.Email})
 	delete(m.passwords, key)
+	delete(m.passwordHistory, key)
 	delete(m.totp, key)
 	delete(m.recovery, key)
 	m.removeLinks(tenant, id)
