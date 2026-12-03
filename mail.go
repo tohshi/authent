@@ -250,6 +250,7 @@ func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (
 	if err != nil {
 		return nil, "", err
 	}
+	targets, targetErr := t.userLogoutTargets(ctx, owner.ID)
 	id, err := a.core.ResetWithToken(writeCtx, t.id, tokenHash, hash, a.now())
 	if errors.Is(err, core.ErrNotFound) {
 		return nil, "", reject(ErrUnauthenticated, CodeInvalidFlowToken)
@@ -257,9 +258,13 @@ func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (
 	if err != nil {
 		return nil, "", fmt.Errorf("authent: resetting password: %w", err)
 	}
-	if err = t.revokeAll(ctx, id); err != nil {
+	if err = t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), id); err != nil {
 		return nil, "", fmt.Errorf("authent: revoking sessions after reset: %w", err)
 	}
+	if targetErr != nil {
+		_ = t.observe(OpBackchannelLogout).done(ctx, id, targetErr)
+	}
+	t.sendLogouts(ctx, id, targets)
 	user, err := a.core.Identity(ctx, t.id, id)
 	if err != nil {
 		return nil, "", err

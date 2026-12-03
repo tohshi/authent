@@ -3,8 +3,10 @@ package authent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -31,48 +33,126 @@ type logoutTarget struct {
 	sid    string
 }
 
-// logoutTargets returns the relying parties with a back-channel logout
-// URI that the sessions of subject with the given IDs, or all of them if
-// sids is nil, signed in to, once for each session.
+const logoutPartyKind = "logout_party"
+
+type logoutParty struct {
+	Client string
+	SID    string
+	Issuer string
+}
+
+// rememberLogoutParty keeps the relying party independently of the grant,
+// until the browser session's absolute expiry.
+func (t *Tenant) rememberLogoutParty(ctx context.Context, c registeredClient, code oauthCode) error {
+	s := code.Session
+	if c.BackchannelLogoutURI == "" || s.ID == "" || !slices.Contains(code.Request.Scopes, "openid") {
+		return nil
+	}
+	party := logoutParty{Client: c.ID, SID: s.ID, Issuer: code.Issuer}
+	row := core.OAuthRecord{
+		Kind: logoutPartyKind, Key: pendingHash(s.ID + "\x00" + c.ID), Subject: s.Subject, ExpiresAt: s.ExpiresAt,
+	}
+	err := oauthWrite(ctx, t, row, party)
+	if errors.Is(err, core.ErrOAuthChanged) {
+		// The same client already signed in to this session.
+		return nil
+	}
+	return err
+}
+
+// logoutTargets returns one target per relying party and session.
 func (t *Tenant) logoutTargets(ctx context.Context, subject string, sids []string) ([]logoutTarget, error) {
-	if t.settings.Issuer == "" {
+	if t.settings.Issuer == "" || len(sids) == 0 {
 		return nil, nil
 	}
-	rows, err := t.a.core.OAuthBySubject(ctx, t.id, "grant", subject)
+	rows, err := t.a.core.OAuthBySubject(ctx, t.id, logoutPartyKind, subject)
+	if err != nil {
+		return nil, fmt.Errorf("authent: listing session relying parties: %w", err)
+	}
+	var parties []logoutParty
+	for _, row := range rows {
+		var p logoutParty
+		if err := json.Unmarshal(row.Data, &p); err != nil {
+			return nil, fmt.Errorf("authent: reading session relying party: %w", err)
+		}
+		parties = append(parties, p)
+	}
+	// Grants issued before session tracking still identify relying parties.
+	grants, err := t.a.core.OAuthBySubject(ctx, t.id, "grant", subject)
 	if err != nil {
 		return nil, fmt.Errorf("authent: listing grants for logout: %w", err)
 	}
+	for _, row := range grants {
+		var g oauthGrant
+		if json.Unmarshal(row.Data, &g) == nil && slices.Contains(g.Request.Scopes, "openid") {
+			parties = append(parties, logoutParty{Client: g.Request.ClientID, SID: g.Session.ID, Issuer: g.Issuer})
+		}
+	}
+	parties = slices.DeleteFunc(parties, func(p logoutParty) bool { return !slices.Contains(sids, p.SID) })
+	return t.resolveLogoutTargets(ctx, parties)
+}
+
+func (t *Tenant) resolveLogoutTargets(ctx context.Context, parties []logoutParty) ([]logoutTarget, error) {
 	var out []logoutTarget
 	clients := map[string]*registeredClient{}
-	for _, row := range rows {
-		var g oauthGrant
-		if json.Unmarshal(row.Data, &g) != nil || g.Issuer != t.settings.Issuer || g.Session.ID == "" ||
-			!slices.Contains(g.Request.Scopes, "openid") || sids != nil && !slices.Contains(sids, g.Session.ID) {
+	seen := map[logoutParty]bool{}
+	for _, p := range parties {
+		if p.Issuer != t.settings.Issuer || p.SID == "" || seen[p] {
 			continue
 		}
-		id := g.Request.ClientID
-		c, seen := clients[id]
-		if !seen {
-			loaded, err := t.oauthClient(ctx, id)
+		seen[p] = true
+		c, known := clients[p.Client]
+		if !known {
+			loaded, err := t.oauthClient(ctx, p.Client)
 			switch {
 			case CodeOf(err) == CodeInvalidClient:
 			case err != nil:
 				return nil, err
-			case loaded.BackchannelLogoutURI != "":
+			case validLogoutURI(loaded.BackchannelLogoutURI):
 				c = &loaded
 			}
-			clients[id] = c
+			clients[p.Client] = c
 		}
-		if c == nil || slices.ContainsFunc(out, func(l logoutTarget) bool { return l.client.ID == id && l.sid == g.Session.ID }) {
-			continue
+		if c != nil {
+			out = append(out, logoutTarget{client: *c, sid: p.SID})
 		}
-		out = append(out, logoutTarget{client: *c, sid: g.Session.ID})
 	}
 	return out, nil
 }
 
+func (t *Tenant) userLogoutTargets(ctx context.Context, subject string) ([]logoutTarget, error) {
+	if t.settings.Issuer == "" {
+		return nil, nil
+	}
+	sessions, err := t.sessions.List(ctx, subject)
+	if err != nil {
+		return nil, err
+	}
+	sids := make([]string, 0, len(sessions))
+	for _, s := range sessions {
+		sids = append(sids, s.ID())
+	}
+	return t.logoutTargets(ctx, subject, sids)
+}
+
+func validLogoutURI(raw string) bool {
+	if !strings.HasPrefix(raw, "https://") || !validOAuthRedirect(raw) {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.Contains(host, "%") {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	return err != nil || publicMetadataIP(ip)
+}
+
 // backchannelLogout tells the relying parties that the sessions of
-// subject with the given IDs, or all of them if sids is nil, ended.
+// subject with the given IDs ended.
 // Failures do not fail the sign-out; the Observer sees them.
 func (t *Tenant) backchannelLogout(ctx context.Context, subject string, sids []string) {
 	targets, err := t.logoutTargets(ctx, subject, sids)
@@ -133,7 +213,7 @@ func (t *Tenant) sendLogout(ctx context.Context, subject string, target logoutTa
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	client := *t.a.httpClient
+	client := *t.a.logoutClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
@@ -165,19 +245,13 @@ func (t *Tenant) endSession(ctx context.Context, token string) error {
 // revokeAll ends every session of subject, and tells the relying
 // parties they signed in to.
 func (t *Tenant) revokeAll(ctx context.Context, subject string) error {
-	sessions, err := t.sessions.List(ctx, subject)
-	if err != nil {
-		return err
-	}
+	targets, targetErr := t.userLogoutTargets(ctx, subject)
 	if err := t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), subject); err != nil {
 		return err
 	}
-	sids := make([]string, 0, len(sessions))
-	for _, s := range sessions {
-		sids = append(sids, s.ID())
+	if targetErr != nil {
+		_ = t.observe(OpBackchannelLogout).done(ctx, subject, targetErr)
 	}
-	if len(sids) != 0 {
-		t.backchannelLogout(ctx, subject, sids)
-	}
+	t.sendLogouts(ctx, subject, targets)
 	return nil
 }

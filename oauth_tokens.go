@@ -225,6 +225,9 @@ func (t *Tenant) issueGrant(ctx context.Context, c registeredClient, code oauthC
 	if err != nil {
 		return nil, "", err
 	}
+	if err := t.rememberLogoutParty(ctx, c, code); err != nil {
+		return nil, "", invalidGrantWrite(err)
+	}
 	g := core.OAuthRecord{Kind: "grant", Key: id, Subject: code.Session.Subject, ExpiresAt: expires}
 	if err := oauthWrite(ctx, t, g, grant); err != nil {
 		return nil, "", invalidGrantWrite(err)
