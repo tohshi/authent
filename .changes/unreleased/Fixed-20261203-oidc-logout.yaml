@@ -1,3 +1,0 @@
-kind: Fixed
-body: Track back-channel logout recipients for the session lifetime, defer transactional deletion delivery, and cap exchanged token lifetimes at the parent grant.
-time: 2026-12-03T00:02:00Z

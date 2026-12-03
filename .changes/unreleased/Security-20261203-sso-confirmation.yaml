@@ -1,3 +1,0 @@
-kind: Security
-body: Require browser confirmation before a linked organization sign-in starts and accept normally wrapped SAML responses up to the decoded size limit.
-time: 2026-12-03T00:05:00Z

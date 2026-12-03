@@ -1,3 +1,0 @@
-kind: Fixed
-body: Bind stored tokens to provider IDs, preserve newer refresh results, remove tokens with links, and apply enrollment and sign-in decision hooks consistently.
-time: 2026-12-03T00:04:00Z

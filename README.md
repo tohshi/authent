@@ -14,6 +14,11 @@ Keep users and credentials in your SQL database. Mount the `net/http`
 handler or call `*authent.Tenant` directly from your application's transport.
 The root module depends only on the Go standard library and `golang.org/x`.
 
+> [!WARNING]
+> authent is experimental. Until the API stabilizes, releases will increment
+> the patch version and often include breaking changes. Do not use authent in
+> production.
+
 ## Install
 
 ```sh
