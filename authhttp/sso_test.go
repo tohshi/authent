@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -23,6 +24,25 @@ func (r txtRecords) LookupTXT(_ context.Context, name string) ([]string, error) 
 		return []string{v}, nil
 	}
 	return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+}
+
+var ssoConfirmationValue = regexp.MustCompile(`name="confirmation" value="([^"]+)"`)
+
+func confirmSSO(t *testing.T, c *client, params url.Values) response {
+	t.Helper()
+	page := c.do("GET", "/sso/start?"+params.Encode(), "")
+	page.want(t, http.StatusOK, "")
+	if page.Header().Get("Location") != "" || strings.Contains(page.Header().Get("Set-Cookie"), authhttp.SocialCookieName) {
+		t.Fatalf("confirmation page started a flow: %v", page.Header())
+	}
+	match := ssoConfirmationValue.FindStringSubmatch(page.Body.String())
+	if len(match) != 2 {
+		t.Fatal("confirmation form is missing its token")
+	}
+	contentType := func(r *http.Request) { r.Header.Set("Content-Type", "application/x-www-form-urlencoded") }
+	c.do("POST", "/sso/start", params.Encode(), contentType).want(t, http.StatusForbidden, authent.CodeForbidden)
+	params.Set("confirmation", match[1])
+	return c.do("POST", "/sso/start", params.Encode(), contentType)
 }
 
 func TestSSOBrowserFlow(t *testing.T) {
@@ -74,7 +94,7 @@ func TestSSOBrowserFlow(t *testing.T) {
 		t.Errorf("url = %v", res.body["url"])
 	}
 
-	res = c.do("GET", "/sso/start?email=alice@example.com&return_to=/home", "")
+	res = confirmSSO(t, c, url.Values{"email": {"alice@example.com"}, "return_to": {"/home"}})
 	authURL := res.location(t)
 	if authURL.Query().Get("redirect_uri") != "https://app.example/sso/callback" {
 		t.Errorf("authorization URL = %s", authURL)
@@ -90,7 +110,7 @@ func TestSSOBrowserFlow(t *testing.T) {
 		t.Errorf("session = %v", res.body)
 	}
 	// The callback of a social login cannot complete it.
-	res = c.do("GET", "/sso/start?organization="+org.ID, "")
+	res = confirmSSO(t, c, url.Values{"organization": {org.ID}})
 	state, code = idp.Authorize(res.location(t).String(), alice())
 	c.do("GET", "/social/idp/callback?"+url.Values{"state": {state}, "code": {code}}.Encode(), "").
 		want(t, http.StatusUnauthorized, authent.CodeInvalidPending)
@@ -143,11 +163,16 @@ func TestSAMLBrowserFlow(t *testing.T) {
 	}
 	c.do("GET", "/sso/saml/metadata?organization=unknown", "").want(t, http.StatusNotFound, authent.CodeOrganizationNotFound)
 
-	res = c.do("GET", "/sso/start?email=alice@example.com&return_to=/home", "")
+	res = confirmSSO(t, c, url.Values{"email": {"alice@example.com"}, "return_to": {"/home"}})
 	authURL := res.location(t)
-	cookies := res.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].SameSite != http.SameSiteNoneMode || !cookies[0].Secure || !cookies[0].HttpOnly {
-		t.Errorf("flow cookie = %+v, want Secure, HttpOnly and SameSite=None", cookies)
+	var flow *http.Cookie
+	for _, cookie := range res.Result().Cookies() {
+		if cookie.Name == authhttp.SocialCookieName+".default" {
+			flow = cookie
+		}
+	}
+	if flow == nil || flow.SameSite != http.SameSiteNoneMode || !flow.Secure || !flow.HttpOnly {
+		t.Errorf("flow cookie = %+v, want Secure, HttpOnly and SameSite=None", flow)
 	}
 	// The identity provider posts the response from its own site.
 	acs := func(form url.Values) response {
@@ -170,7 +195,7 @@ func TestSAMLBrowserFlow(t *testing.T) {
 
 	// The flow is bound to the browser that started it.
 	other := &client{t: t, h: c.h}
-	res = other.do("GET", "/sso/start?organization="+org.ID, "")
+	res = confirmSSO(t, other, url.Values{"organization": {org.ID}})
 	response = idp.Respond(t, res.location(t).String(), samltest.Account{NameID: "00u2"})
 	acs(url.Values{"SAMLResponse": {response}}).want(t, http.StatusUnauthorized, authent.CodeInvalidPending)
 	acs(url.Values{}).want(t, http.StatusBadRequest, authent.CodeInvalidRequest)
