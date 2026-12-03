@@ -42,14 +42,12 @@ func (t *Tenant) requireVerifiedSession() bool {
 
 // applySessionPolicy also updates the assurance of a saved OAuth session.
 func (t *Tenant) applySessionPolicy(s *Session) bool {
-	p := t.settings.Policy
-	if p == nil {
-		return true
-	}
+	p := t.policy.TenantPolicy
 	if len(s.SSO) != 0 && t.policy.orgs == nil && p.OrganizationsEnabled != nil {
 		return false
 	}
-	if !t.policy.requireMFA && boolOverride(p.PasswordEnabled, true) &&
+	emailDisabled := !t.settings.Passwordless && slices.Contains(s.AMR, amrValues[authn.MethodEmail])
+	if !emailDisabled && !t.policy.requireMFA && boolOverride(p.PasswordEnabled, true) &&
 		boolOverride(p.PasskeyEnabled, true) && boolOverride(p.TOTPEnabled, true) {
 		return true
 	}

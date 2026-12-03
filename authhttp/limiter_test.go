@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/authhttp"
@@ -223,5 +224,18 @@ func TestDefaultLimiterUsesIPAndNormalizedAccountAcrossHandlers(t *testing.T) {
 		} else {
 			res.want(t, http.StatusTooManyRequests, authent.CodeRateLimited)
 		}
+	}
+}
+
+type saturatedCounters struct{}
+
+func (saturatedCounters) Increment(context.Context, string, string, time.Duration) (int64, error) {
+	return 1000, nil
+}
+
+func TestDefaultLimiterCoversAccountCredentialRoutes(t *testing.T) {
+	c := &client{t: t, h: authhttp.New(newAuth(t, nil), authhttp.Options{CounterStore: saturatedCounters{}})}
+	for _, route := range []string{"/password/change", "/email/change", "/invitations/accept"} {
+		c.do("POST", route, "{}").want(t, http.StatusTooManyRequests, authent.CodeRateLimited)
 	}
 }

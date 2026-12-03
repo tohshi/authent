@@ -52,7 +52,7 @@ failure.
 | `POST /passkey/sign-up/finish` | `{"pending", "response", "name"}` | 200, new verified account, passkey and session. The name may be empty |
 | `POST /account-unlock/request` | `{"email"}` | 204 for every valid address |
 | `POST /account-unlock/complete` | `{"token"}` | 204, clears the lock window |
-| `POST /step-up` | `{"email", "password"}` with current session | 200, rotated session; old token expires |
+| `POST /step-up` | `{"password"}` with current session | 200, rotated session; old token expires |
 | `POST /continue` | `{"pending", "totp"}`, `{"pending", "recovery_code"}`, or `{"pending", "passkey_pending", "passkey_response"}` | 200, new session after second factor, with `return_to` when the social flow had a return URL |
 | `POST /mfa/enrollment/begin` | `{"token", "factor"}` from the MFA enrollment mail, with `totp` or `passkey` | 200, enrollment options without a session |
 | `POST /totp/begin` | Recently authenticated session | 200, pending enrollment ID, otpauth URI, secret; 403 `reauthentication_required` otherwise |
@@ -119,7 +119,8 @@ window is 10 minutes. `POST /step-up` refreshes the factor it verifies.
 `POST /password/change` and `POST /email/change` are credential
 endpoints for the `Limiter`, with the `session:` account, and so is
 `POST /email/change/confirm` and `POST /invitations/accept`, with
-`token:`.
+`token:`. The built-in limiter applies both IP and credential limits to
+these endpoints.
 
 ## Options
 
