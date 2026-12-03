@@ -297,7 +297,11 @@ func (t *Tenant) decideDevice(ctx context.Context, key, status string, s *Sessio
 			sess := grantSession(s)
 			d.Session = &sess
 		}
-		err = oauthWrite(ctx, t, row, d)
+		writeCtx := ctx
+		if s != nil && core.ConsentEvent(ctx) {
+			writeCtx = core.WithDeviceConsent(ctx, s.Subject)
+		}
+		err = oauthWrite(writeCtx, t, row, d)
 		if err == nil {
 			break
 		}

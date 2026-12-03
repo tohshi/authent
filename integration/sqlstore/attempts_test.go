@@ -66,6 +66,23 @@ func TestAttemptWindows(t *testing.T) {
 			t.Fatalf("clear current window = %v, %v", cleared, err)
 		}
 
+		w, err = s.IncrementAttempt(ctx, tenant, key, now, initial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReleaseAttempt(ctx, tenant, key, next.ID, now); err != nil {
+			t.Fatal(err)
+		}
+		if read, err := s.ReadAttempt(ctx, tenant, key, now); err != nil || read.Count != 1 {
+			t.Fatalf("window after stale release: %+v, %v", read, err)
+		}
+		if err := s.ReleaseAttempt(ctx, tenant, key, w.ID, now); err != nil {
+			t.Fatal(err)
+		}
+		if read, err := s.ReadAttempt(ctx, tenant, key, now); err != nil || read.Count != 0 {
+			t.Fatalf("window after release: %+v, %v", read, err)
+		}
+
 		a1, err := authent.New(authent.Config{Store: s})
 		if err != nil {
 			t.Fatal(err)

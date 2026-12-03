@@ -173,7 +173,7 @@ func (t *Tenant) joinOrganization(ctx context.Context, org, user string) error {
 	case err != nil:
 		return fmt.Errorf("authent: loading organization: %w", err)
 	}
-	s, err := t.a.decodeOrgSettings(t.id, o.ID, o.Settings)
+	s, err := readOrgPolicy(o.ID, o.Settings)
 	if err != nil {
 		return err
 	}

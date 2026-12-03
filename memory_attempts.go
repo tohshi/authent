@@ -45,3 +45,20 @@ func (m *MemoryStore) ClearAttempt(_ context.Context, tenant, key, id string, no
 	delete(m.attempts, k)
 	return true, nil
 }
+
+func (m *MemoryStore) ReleaseAttempt(_ context.Context, tenant, key, id string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := tenantKey{tenant, key}
+	w := m.attempts[k]
+	if w.ID != id || !w.ExpiresAt.After(now) {
+		return nil
+	}
+	if w.Count <= 1 {
+		delete(m.attempts, k)
+	} else {
+		w.Count--
+		m.attempts[k] = w
+	}
+	return nil
+}

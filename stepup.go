@@ -22,6 +22,7 @@ import (
 // that a stolen session cannot guess a TOTP code. Each attempt is counted
 // in the session before its credential is checked, so concurrent requests
 // cannot exceed the limit.
+// For a Password credential, only Password.Password is used.
 func (t *Tenant) StepUp(ctx context.Context, token string, c Credential) (*Result, error) {
 	o := t.observe(OpStepUp)
 	res, subject, code, err := t.stepUp(ctx, token, c)
@@ -131,7 +132,7 @@ func (t *Tenant) stepUpWith(ctx context.Context, token string, s *Session, c Cre
 	var principal authn.Principal
 	switch c := c.(type) {
 	case Password:
-		subject, code, err = t.authenticatePassword(ctx, c)
+		subject, code, err = t.authenticateSubjectPassword(ctx, s.Subject, c.Password)
 		principal = authn.Principal{Subject: subject, Method: authn.MethodPassword, AuthTime: t.a.now()}
 	case TOTPCode:
 		if !t.policy.totpEnabled {

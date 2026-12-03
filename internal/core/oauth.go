@@ -26,3 +26,16 @@ type OAuthStore interface {
 	// expired ones included.
 	OAuthBySubject(ctx context.Context, tenant, kind, subject string) ([]OAuthRecord, error)
 }
+
+type oauthOnDeleteKey struct{}
+
+// WithOAuthOnDelete saves a subjectless outbox record in the transaction
+// that deletes an identity.
+func WithOAuthOnDelete(ctx context.Context, record OAuthRecord) context.Context {
+	return context.WithValue(ctx, oauthOnDeleteKey{}, record)
+}
+
+func OAuthOnDelete(ctx context.Context) (OAuthRecord, bool) {
+	record, ok := ctx.Value(oauthOnDeleteKey{}).(OAuthRecord)
+	return record, ok
+}

@@ -425,11 +425,11 @@ func (t *Tenant) deleteAccount(ctx context.Context, token string) (string, error
 	if err != nil {
 		return "", err
 	}
-	targets, err := t.logoutTargets(ctx, s.Subject, nil)
+	writeCtx, targets, err := t.prepareUserDeletion(ctx, s.Subject)
 	if err != nil {
 		return "", err
 	}
-	switch err := t.a.core.DeleteIdentity(ctx, t.id, s.Subject); {
+	switch err := t.a.core.DeleteIdentity(writeCtx, t.id, s.Subject); {
 	case errors.Is(err, core.ErrNotFound):
 		return "", reject(ErrUnauthenticated, CodeInvalidSession)
 	case err != nil:

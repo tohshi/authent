@@ -24,6 +24,19 @@ func newProviderClient() *http.Client {
 	return &http.Client{Timeout: providerTimeout, Transport: t, CheckRedirect: sameOriginRedirect}
 }
 
+// newLogoutClient delivers only to public addresses, independently of
+// the provider client and process-wide transport configuration.
+func newLogoutClient() *http.Client {
+	return &http.Client{
+		Timeout: logoutTimeout,
+		Transport: &http.Transport{
+			DialContext:       dialPublic,
+			ForceAttemptHTTP2: true,
+			IdleConnTimeout:   90 * time.Second,
+		},
+	}
+}
+
 // sameOriginRedirect refuses a redirect to another scheme, host or port
 // than the first request, and more than five redirects.
 func sameOriginRedirect(req *http.Request, via []*http.Request) error {

@@ -70,3 +70,10 @@ func (s *Store) ClearAttempt(ctx context.Context, tenant, key, id string, now ti
 	n, err := r.RowsAffected()
 	return n == 1, err
 }
+
+func (s *Store) ReleaseAttempt(ctx context.Context, tenant, key, id string, now time.Time) error {
+	q := "UPDATE " + s.table("attempts") + " SET expires_at = CASE WHEN attempts = 1 THEN ? ELSE expires_at END, attempts = attempts - 1" +
+		" WHERE tenant_id = ? AND counter_key = ? AND window_id = ? AND expires_at > ? AND attempts > 0"
+	_, err := s.conn(ctx).ExecContext(ctx, s.rebind(q), now.UnixNano(), tenant, key, id, now.UnixNano())
+	return err
+}
