@@ -277,6 +277,7 @@ func (t *Tenant) regenerateRecoveryCodes(ctx context.Context, token string) ([]s
 // and may enroll again. It sends no mail. An unknown user fails with
 // CodeUserNotFound.
 func (u *Users) RemoveFactors(ctx context.Context, id string) error {
+	ctx = adminOperation(ctx, "support")
 	o := u.t.observe(OpRemoveUserFactors)
 	subject, err := u.sessionSubject(ctx, id)
 	if err == nil {
@@ -300,10 +301,11 @@ func (u *Users) RemoveFactors(ctx context.Context, id string) error {
 // password leak, or with RemoveFactors to recover an account. It sends no
 // mail. An unknown user fails with CodeUserNotFound.
 func (u *Users) RequirePasswordReset(ctx context.Context, id string) error {
+	ctx = adminOperation(ctx, "support")
 	o := u.t.observe(OpRequirePasswordReset)
 	subject, err := u.sessionSubject(ctx, id)
 	if err == nil {
-		err = u.t.a.core.RemovePassword(u.t.passwordHistory(ctx, nil), u.t.id, subject)
+		err = u.t.a.core.RemovePassword(u.t.passwordHistory(adminWrite(ctx, AdminRequirePasswordReset, subject), nil), u.t.id, subject)
 		switch {
 		case errors.Is(err, core.ErrNotFound):
 			err = reject(ErrNotFound, CodeUserNotFound)

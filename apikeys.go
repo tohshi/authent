@@ -132,6 +132,7 @@ func ownerNotFound(owner rebac.Object) error {
 // exist fails with CodeUserNotFound or CodeOrganizationNotFound, and
 // invalid fields with CodeInvalidRequest.
 func (k *APIKeys) Create(ctx context.Context, in NewAPIKey) (*APIKey, string, error) {
+	ctx = adminOperation(ctx, "admin")
 	o := k.t.observe(OpCreateAPIKey)
 	key, secret, err := k.create(ctx, in)
 	return key, secret, o.done(ctx, "", err)
@@ -229,6 +230,7 @@ func (k *APIKeys) List(ctx context.Context, owner rebac.Object) ([]APIKey, error
 // Revoke revokes key id at once. Revoking a revoked key has no effect;
 // an unknown key fails with CodeAPIKeyNotFound.
 func (k *APIKeys) Revoke(ctx context.Context, id string) error {
+	ctx = adminOperation(ctx, "admin")
 	o := k.t.observe(OpRevokeAPIKey)
 	err := k.revoke(ctx, id)
 	return o.done(ctx, "", err)

@@ -217,6 +217,7 @@ func (o *Organizations) Settings(ctx context.Context, id string) (*OrganizationS
 // with CodeInvalidRole. Sessions keep the factors they have, so a new
 // RequireProvider or RequireMFA applies to them at once.
 func (o *Organizations) UpdateSettings(ctx context.Context, id string, s OrganizationSettings) error {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpUpdateOrganization)
 	err := o.updateSettings(ctx, id, s)
 	return obs.done(ctx, "", err)
@@ -241,5 +242,5 @@ func (o *Organizations) updateSettings(ctx context.Context, id string, s Organiz
 	if c.Settings, err = o.t.a.encodeOrgSettings(o.t.id, c.ID, s); err != nil {
 		return err
 	}
-	return o.update(ctx, c)
+	return o.update(adminWrite(ctx, AdminUpdateOrganizationSettings, c.ID), c)
 }

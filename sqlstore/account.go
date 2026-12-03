@@ -50,10 +50,19 @@ func (s *Store) RemovePassword(ctx context.Context, tenant, id string) error {
 		if err != nil {
 			return fmt.Errorf("sqlstore: removing password: %w", err)
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
+		n, err := res.RowsAffected()
+		if err != nil {
 			return err
 		}
-		return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountPasswordChanged, "")
+		if n != 0 {
+			if err := s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountPasswordChanged, ""); err != nil {
+				return err
+			}
+		}
+		if core.AdminOperationFrom(ctx).Action == string(authent.AdminRequirePasswordReset) {
+			return s.auditChange(ctx, tx, authent.AdminRequirePasswordReset, tenant, "", user.ID, authent.AdminAuditDetails{Affected: &n})
+		}
+		return nil
 	})
 }
 
@@ -206,7 +215,13 @@ func (s *Store) changeEmail(ctx context.Context, tenant, id, old, email string) 
 			}
 		}
 		if email != old {
-			return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountEmailChanged, "")
+			if err := s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountEmailChanged, ""); err != nil {
+				return err
+			}
+			if core.AdminOperationFrom(ctx).Action == string(authent.AdminUpdateUserEmail) {
+				return s.auditChange(ctx, tx, authent.AdminUpdateUserEmail, tenant, "", user.ID, authent.AdminAuditDetails{})
+			}
+			return nil
 		}
 		if !user.EmailVerified {
 			return s.writeAccountEvent(ctx, tx, tenant, user.ID, core.AccountEmailVerified, "")
@@ -301,9 +316,7 @@ func (s *Store) RemoveFactors(ctx context.Context, tenant, id string) error {
 				return err
 			}
 		}
-		target := authent.AdminAuditTarget{Tenant: tenant, ResourceID: user.ID}
-		details := &authent.AdminAuditDetails{FactorsRemoved: &changed}
-		return s.writeAdminAudit(ctx, tx, authent.AdminRemoveUserFactors, target, authent.AdminAuditSucceeded, details)
+		return s.auditChange(ctx, tx, authent.AdminRemoveUserFactors, tenant, "", user.ID, authent.AdminAuditDetails{FactorsRemoved: &changed})
 	})
 }
 

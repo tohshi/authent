@@ -85,6 +85,7 @@ func keyChange(err error) error {
 // IDTokenSigningAlg, RS256 by default, so a tenant whose clients do not
 // all register ES256 needs an active RS256 key.
 func (k *OAuthKeys) Stage(ctx context.Context, algorithm string) (SigningKey, error) {
+	ctx = adminOperation(ctx, "admin")
 	t := k.t
 	if t.a.secrets == nil || t.settings.Issuer == "" {
 		return SigningKey{}, errors.New("authent: OpenID keys require an issuer and Config.Secrets")
@@ -128,12 +129,13 @@ func (k *OAuthKeys) Stage(ctx context.Context, algorithm string) (SigningKey, er
 		return SigningKey{}, err
 	}
 	info := SigningKey{ID: id, Algorithm: algorithm, State: "next"}
-	return info, keyChange(oauthWrite(ctx, t, r, append(keys, storedSigningKey{SigningKey: info, Public: public, Private: private})))
+	return info, keyChange(oauthWrite(adminWrite(ctx, AdminStageSigningKey, id), t, r, append(keys, storedSigningKey{SigningKey: info, Public: public, Private: private})))
 }
 
 // Activate promotes the staged key and retires the previously active key
 // of the same algorithm.
 func (k *OAuthKeys) Activate(ctx context.Context, id string) error {
+	ctx = adminOperation(ctx, "admin")
 	keys, r, err := k.read(ctx)
 	if err != nil {
 		return err
@@ -142,8 +144,10 @@ func (k *OAuthKeys) Activate(ctx context.Context, id string) error {
 	if i < 0 {
 		return reject(ErrNotFound, CodeOAuthKeyNotFound)
 	}
+	op := core.AdminOperationFrom(adminWrite(ctx, AdminActivateSigningKey, id))
 	for j := range keys {
 		if keys[j].State == "active" && keys[j].Algorithm == keys[i].Algorithm {
+			op.RelatedID = keys[j].ID
 			keys[j].State = "retired"
 			keys[j].RetiredAt = k.t.a.now()
 			keys[j].Private = nil
@@ -151,11 +155,12 @@ func (k *OAuthKeys) Activate(ctx context.Context, id string) error {
 		}
 	}
 	keys[i].State = "active"
-	return keyChange(oauthWrite(ctx, k.t, r, keys))
+	return keyChange(oauthWrite(core.WithAdminOperation(ctx, op), k.t, r, keys))
 }
 
 // Remove removes a staged key or a retired key whose tokens have expired.
 func (k *OAuthKeys) Remove(ctx context.Context, id string) error {
+	ctx = adminOperation(ctx, "admin")
 	keys, r, err := k.read(ctx)
 	if err != nil {
 		return err
@@ -168,7 +173,7 @@ func (k *OAuthKeys) Remove(ctx context.Context, id string) error {
 	if key.State == "active" || key.State == "retired" && (k.t.a.now().Before(key.KeepUntil) || k.t.a.now().Before(k.t.retiredKeyDeadline(key.RetiredAt))) {
 		return reject(ErrConflict, CodeOAuthChanged)
 	}
-	return keyChange(oauthWrite(ctx, k.t, r, slices.Delete(keys, i, i+1)))
+	return keyChange(oauthWrite(adminWrite(ctx, AdminRemoveSigningKey, id), k.t, r, slices.Delete(keys, i, i+1)))
 }
 
 // List returns signing keys without their private material.

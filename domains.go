@@ -63,6 +63,7 @@ func normalizeEmailDomain(name string) (string, error) {
 // at least two labels, and with CodeDomainExists if the organization
 // claims it already.
 func (o *Organizations) AddDomain(ctx context.Context, org, name string) (*Domain, error) {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpAddDomain)
 	d, err := o.addDomain(ctx, org, name)
 	return d, obs.done(ctx, "", err)
@@ -121,6 +122,7 @@ func (o *Organizations) Domains(ctx context.Context, org string) ([]Domain, erro
 // domain. A failure of the DNS lookup other than a missing record is
 // returned as is.
 func (o *Organizations) VerifyDomain(ctx context.Context, org, name string) (*Domain, error) {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpVerifyDomain)
 	d, err := o.verifyDomain(ctx, org, name)
 	return d, obs.done(ctx, "", err)
@@ -181,6 +183,7 @@ func (o *Organizations) verifyDomain(ctx context.Context, org, name string) (*Do
 // RemoveDomain removes the claim of organization org to a domain,
 // verified or not. An unclaimed domain fails with CodeDomainNotFound.
 func (o *Organizations) RemoveDomain(ctx context.Context, org, name string) error {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpRemoveDomain)
 	err := o.removeDomain(ctx, org, name)
 	return obs.done(ctx, "", err)

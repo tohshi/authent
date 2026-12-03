@@ -1,12 +1,15 @@
 package sqlstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/rebac"
 )
@@ -65,7 +68,7 @@ func (s *Store) CreateOrganization(ctx context.Context, tenant string, o core.Or
 		if _, err := tx.ExecContext(ctx, q, tenant, o.ID, o.Name, nonNil(o.Settings), o.CreatedAt.UnixNano()); err != nil {
 			return fmt.Errorf("sqlstore: creating organization: %w", err)
 		}
-		return nil
+		return s.auditChange(ctx, tx, authent.AdminCreateOrganization, tenant, o.ID, o.ID, authent.AdminAuditDetails{})
 	})
 }
 
@@ -121,14 +124,31 @@ func (s *Store) ListOrganizations(ctx context.Context, tenant, after string, lim
 
 func (s *Store) UpdateOrganization(ctx context.Context, tenant string, o core.Organization) error {
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if _, err := s.lockOrganization(ctx, tx, tenant, o.ID, true); err != nil {
+		old, err := s.lockOrganization(ctx, tx, tenant, o.ID, true)
+		if err != nil {
 			return err
+		}
+		action := authent.AdminRenameOrganization
+		switch authent.AdminAuditAction(core.AdminOperationFrom(ctx).Action) {
+		case authent.AdminRenameOrganization:
+			o.Settings = old.Settings
+		case authent.AdminUpdateOrganizationSettings:
+			o.Name = old.Name
+			action = authent.AdminUpdateOrganizationSettings
+		default:
+			if !bytes.Equal(old.Settings, o.Settings) {
+				action = authent.AdminUpdateOrganizationSettings
+			}
 		}
 		q := s.rebind("UPDATE " + s.table("organizations") + " SET name = ?, settings = ? WHERE tenant_id = ? AND org_id = ?")
 		if _, err := tx.ExecContext(ctx, q, o.Name, nonNil(o.Settings), tenant, o.ID); err != nil {
 			return fmt.Errorf("sqlstore: updating organization: %w", err)
 		}
-		return nil
+		var details authent.AdminAuditDetails
+		if action == authent.AdminUpdateOrganizationSettings {
+			details = organizationAuditDetails(old.Settings, o.Settings)
+		}
+		return s.auditChange(ctx, tx, action, tenant, o.ID, o.ID, details)
 	})
 }
 
@@ -158,7 +178,7 @@ func (s *Store) DeleteOrganization(ctx context.Context, tenant, id string) error
 				return fmt.Errorf("sqlstore: deleting organization's %s: %w", table, err)
 			}
 		}
-		return nil
+		return s.auditChange(ctx, tx, authent.AdminDeleteOrganization, tenant, id, id, authent.AdminAuditDetails{})
 	})
 }
 
@@ -268,7 +288,7 @@ func (s *Store) createInvitation(ctx context.Context, tenant string, inv core.In
 			inv.CreatedAt.UnixNano(), inv.ExpiresAt.UnixNano()); err != nil {
 			return fmt.Errorf("sqlstore: creating invitation: %w", err)
 		}
-		return nil
+		return s.auditChange(ctx, tx, authent.AdminCreateInvitation, tenant, inv.Organization, inv.ID, authent.AdminAuditDetails{NewRole: inv.Role})
 	})
 }
 
@@ -333,15 +353,21 @@ func (s *Store) RenewInvitation(ctx context.Context, tenant, id, hash string, ex
 		if _, err := tx.ExecContext(ctx, q, hash, expires.UnixNano(), tenant, id); err != nil {
 			return fmt.Errorf("sqlstore: renewing invitation: %w", err)
 		}
-		return nil
+		return s.auditChange(ctx, tx, authent.AdminRenewInvitation, tenant, inv.Organization, inv.ID, authent.AdminAuditDetails{NewRole: inv.Role})
 	})
 }
 
 func (s *Store) DeleteInvitation(ctx context.Context, tenant, id string) error {
-	if _, err := s.Invitation(ctx, tenant, id); err != nil {
-		return err
-	}
-	return s.deleteInvitation(ctx, s.conn(ctx), tenant, id)
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		inv, err := s.Invitation(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		if err := s.deleteInvitation(ctx, tx, tenant, id); err != nil {
+			return err
+		}
+		return s.auditChange(ctx, tx, authent.AdminRevokeInvitation, tenant, inv.Organization, id, authent.AdminAuditDetails{OldRole: inv.Role})
+	})
 }
 
 func (s *Store) InvitationByToken(ctx context.Context, tenant, hash string, now time.Time) (core.Invitation, error) {
@@ -403,7 +429,10 @@ func (s *Store) AcceptInvitation(ctx context.Context, tenant string, inv core.In
 			}
 		}
 		role, rev, err = s.join(ctx, tx, r, inv.Organization, id.ID, inv.Role, roles)
-		return err
+		if err != nil {
+			return err
+		}
+		return s.auditChange(ctx, tx, authent.AdminAcceptInvitation, tenant, inv.Organization, inv.ID, authent.AdminAuditDetails{RelatedID: id.ID, NewRole: role, Revision: rev})
 	})
 	return role, rev, err
 }
@@ -458,7 +487,7 @@ func (s *Store) join(ctx context.Context, tx Connection, r relationships, org, u
 	if err := r.write(ctx, tx, rev, []rebac.Tuple{t}, nil); err != nil {
 		return "", 0, err
 	}
-	return role, rev, nil
+	return role, rev, s.auditMembership(ctx, tx, r.tenant, org, user, tuples, append(slices.Clone(tuples), t), rev)
 }
 
 func (s *Store) RemoveMembership(ctx context.Context, tenant, org, user string) (int, rebac.Revision, error) {
@@ -501,7 +530,7 @@ func (s *Store) RemoveMembership(ctx context.Context, tenant, org, user string) 
 		case !errors.Is(err, core.ErrNotFound):
 			return err
 		}
-		return nil
+		return s.auditMembership(ctx, tx, tenant, org, user, tuples, nil, rev)
 	})
 	return n, rev, err
 }

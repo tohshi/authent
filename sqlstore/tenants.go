@@ -139,12 +139,19 @@ func (s *Store) UpdateTenant(ctx context.Context, t core.Tenant) error {
 		if _, err := tx.ExecContext(ctx, q, domainArg(t.Domain), t.Disabled, nonNil(t.Settings), s.now().UnixNano(), t.ID); err != nil {
 			return fmt.Errorf("sqlstore: updating tenant: %w", err)
 		}
-		target := authent.AdminAuditTarget{Tenant: t.ID, ResourceID: t.ID}
-		var details *authent.AdminAuditDetails
-		if fields := changedTenantPolicyFields(old.Settings, t.Settings); len(fields) != 0 {
-			details = &authent.AdminAuditDetails{ChangedPolicyFields: fields}
+		details := authent.AdminAuditDetails{
+			ChangedPolicyFields: changedTenantPolicyFields(old.Settings, t.Settings),
+			ChangedSettingsFields: changedAuditFields(auditSettings(old.Settings), auditSettings(t.Settings),
+				"absolute_timeout", "client_metadata_documents", "client_registration", "consent_url", "device_url", "idle_timeout",
+				"issuer", "login_url", "name", "oauth_resources", "origins", "passwordless", "providers", "remember_device", "require_challenge", "rp_id"),
 		}
-		return s.writeAdminAudit(ctx, tx, authent.AdminUpdateTenantSettings, target, authent.AdminAuditSucceeded, details)
+		if old.Disabled != t.Disabled {
+			details.ChangedSettingsFields = append(details.ChangedSettingsFields, "disabled")
+		}
+		if old.Domain != t.Domain {
+			details.ChangedSettingsFields = append(details.ChangedSettingsFields, "domain")
+		}
+		return s.auditChange(ctx, tx, authent.AdminUpdateTenantSettings, t.ID, "", t.ID, details)
 	})
 	if err != nil && !errors.Is(err, core.ErrExists) && !errors.Is(err, core.ErrNotFound) {
 		if taken, lookErr := s.tenantTaken(ctx, s.conn(ctx), true, t, false); lookErr == nil && taken {

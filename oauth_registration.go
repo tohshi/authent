@@ -118,6 +118,7 @@ type ClientRegistration struct {
 // The client name is the client's own claim; show the client ID with it.
 // Manage registered clients with Tenant.Clients.
 func (t *Tenant) RegisterClient(ctx context.Context, initialAccessToken string, in ClientMetadata) (out *ClientRegistration, err error) {
+	ctx = adminOperation(ctx, "registration")
 	o := t.observe(OpRegisterClient)
 	defer func() { _ = o.done(ctx, "", err) }()
 
@@ -163,7 +164,7 @@ func (t *Tenant) RegisterClient(ctx context.Context, initialAccessToken string, 
 		sum := sha256.Sum256([]byte(c.Secret))
 		reg.SecretHash = sum[:]
 	}
-	if err := oauthWrite(ctx, t, core.OAuthRecord{Kind: "client", Key: pendingHash(c.ID)}, reg); err != nil {
+	if err := writeOAuthRegistration(ctx, t, core.OAuthRecord{Kind: "client", Key: pendingHash(c.ID)}, reg); err != nil {
 		return nil, keyChange(err)
 	}
 	out = &ClientRegistration{ClientID: c.ID, ClientSecret: c.Secret, ClientIDIssuedAt: t.a.now().Unix(), ClientMetadata: meta}
@@ -258,6 +259,7 @@ func registrationClient(p *ClientRegistrationPolicy, in ClientMetadata) (OAuthCl
 // itself with RegisterClient until expiresAt, at most 30 days from now.
 // authent keeps only its hash.
 func (m *OAuthClients) CreateInitialAccessToken(ctx context.Context, expiresAt time.Time) (string, error) {
+	ctx = adminOperation(ctx, "admin")
 	now := m.t.a.now()
 	if !expiresAt.After(now) || expiresAt.Sub(now) > maxInitialTokenLifetime {
 		return "", reject(ErrInvalidInput, CodeInvalidRequest)
@@ -267,7 +269,8 @@ func (m *OAuthClients) CreateInitialAccessToken(ctx context.Context, expiresAt t
 		return "", err
 	}
 	row := core.OAuthRecord{Kind: "initial_token", Key: pendingHash(raw), ExpiresAt: expiresAt}
-	if err := oauthWrite(ctx, m.t, row, struct{}{}); err != nil {
+	record := initialRegistrationToken{ID: core.NewUUIDv7()}
+	if err := oauthWrite(adminWrite(ctx, AdminIssueRegistrationToken, record.ID), m.t, row, record); err != nil {
 		return "", err
 	}
 	return raw, nil
@@ -288,6 +291,10 @@ func (t *Tenant) useInitialAccessToken(ctx context.Context, raw string) error {
 	if !row.ExpiresAt.After(t.a.now()) {
 		return invalid
 	}
+	var record initialRegistrationToken
+	if json.Unmarshal(row.Data, &record) == nil && record.ID != "" {
+		ctx = adminWrite(ctx, AdminConsumeRegistrationToken, record.ID)
+	}
 	row.Data = nil
 	err = t.a.core.WriteOAuth(ctx, t.id, row)
 	if errors.Is(err, core.ErrOAuthChanged) {
@@ -296,3 +303,5 @@ func (t *Tenant) useInitialAccessToken(ctx context.Context, raw string) error {
 	}
 	return err
 }
+
+type initialRegistrationToken struct{ ID string }

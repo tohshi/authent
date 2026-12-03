@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 )
 
@@ -144,7 +145,7 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 		}
 		id := core.Identity{Email: n.Email, EmailVerified: n.EmailVerified}
 		if h.Insert != nil {
-			id.ID, err = s.insertUserWithHook(ctx, tx, tenant, n, h.Insert)
+			id.ID, err = s.insertUserWithHook(core.WithAdminOperation(ctx, core.AdminOperation{}), tx, tenant, n, h.Insert)
 		} else {
 			id.ID, err = s.insertUser(ctx, tx, tenant, n)
 		}
@@ -177,7 +178,7 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 			}
 		}
 		if h.Created != nil {
-			if err := h.Created(ctx, hookTransaction(tx), tenant, id); err != nil {
+			if err := h.Created(core.WithAdminOperation(ctx, core.AdminOperation{}), hookTransaction(tx), tenant, id); err != nil {
 				return err
 			}
 		}
@@ -190,6 +191,9 @@ func (s *Store) createIdentity(ctx context.Context, tenant string, n core.NewIde
 			}
 		}
 		out = id
+		if core.AdminOperationFrom(ctx).Action == string(authent.AdminProvisionUser) {
+			return s.auditChange(ctx, tx, authent.AdminProvisionUser, tenant, "", id.ID, authent.AdminAuditDetails{})
+		}
 		return nil
 	})
 	return out, err
@@ -340,7 +344,14 @@ func (s *Store) SetIdentityDisabled(ctx context.Context, tenant, id string, disa
 		if disabled {
 			kind = core.AccountUserDisabled
 		}
-		return s.writeAccountEvent(ctx, tx, tenant, user.ID, kind, "")
+		if err := s.writeAccountEvent(ctx, tx, tenant, user.ID, kind, ""); err != nil {
+			return err
+		}
+		action := authent.AdminEnableUser
+		if disabled {
+			action = authent.AdminSuspendUser
+		}
+		return s.auditChange(ctx, tx, action, tenant, "", user.ID, authent.AdminAuditDetails{})
 	})
 }
 
@@ -384,8 +395,8 @@ func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
 				return fmt.Errorf("sqlstore: deleting user's %s: %w", table, err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, s.stmt.deleteSubject, tenant, u.ID); err != nil {
-			return fmt.Errorf("sqlstore: deleting user's sessions: %w", err)
+		if err := s.deleteSubjectSessions(ctx, tx, tenant, u.ID, false); err != nil {
+			return err
 		}
 		for _, table := range []string{"pending", "oauth"} {
 			q := s.rebind("DELETE FROM " + s.table(table) + " WHERE tenant_id = ? AND subject = ?")
@@ -403,12 +414,24 @@ func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
 		if _, err := tx.ExecContext(ctx, s.stmt.deleteUser, tenant, arg); err != nil {
 			return fmt.Errorf("sqlstore: deleting user: %w", err)
 		}
+		op := core.AdminOperationFrom(ctx)
 		if row, ok := core.OAuthOnDelete(ctx); ok {
 			if err := s.writeOAuth(ctx, tx, tenant, row); err != nil {
 				return fmt.Errorf("sqlstore: queuing logout: %w", err)
 			}
+			if op.Action == string(authent.AdminDeleteUser) {
+				if err := s.auditChange(ctx, tx, authent.AdminQueueLogout, tenant, "", u.ID, authent.AdminAuditDetails{LogoutJobID: row.Key}); err != nil {
+					return err
+				}
+			}
 		}
-		return s.writeAccountEvent(ctx, tx, tenant, u.ID, core.AccountUserDeleted, "")
+		if err := s.writeAccountEvent(ctx, tx, tenant, u.ID, core.AccountUserDeleted, ""); err != nil {
+			return err
+		}
+		if op.Action == string(authent.AdminDeleteUser) {
+			return s.auditChange(ctx, tx, authent.AdminDeleteUser, tenant, "", u.ID, authent.AdminAuditDetails{})
+		}
+		return nil
 	})
 }
 

@@ -180,7 +180,7 @@ func (t *Tenant) joinOrganization(ctx context.Context, org, user string) error {
 	if s.JoinRole == "" || p.roleRank(s.JoinRole) < 0 {
 		return nil
 	}
-	switch _, _, err := t.a.core.JoinOrganization(ctx, t.id, org, user, s.JoinRole, p.Roles); {
+	switch _, _, err := t.a.core.JoinOrganization(adminOperation(ctx, "sso"), t.id, org, user, s.JoinRole, p.Roles); {
 	case errors.Is(err, core.ErrNotFound):
 		// The organization was deleted meanwhile.
 		return nil

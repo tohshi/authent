@@ -126,6 +126,7 @@ func checkOrganizationName(name string) error {
 // Create fails with CodeInvalidOrganizationName. Names need not be
 // unique.
 func (o *Organizations) Create(ctx context.Context, name string) (*Organization, error) {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpCreateOrganization)
 	org, err := o.create(ctx, name)
 	return org, obs.done(ctx, "", err)
@@ -225,8 +226,9 @@ func (o *Organizations) List(ctx context.Context, q OrganizationQuery) (*Organiz
 
 // Rename changes the name of organization id.
 func (o *Organizations) Rename(ctx context.Context, id, name string) error {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpUpdateOrganization)
-	err := o.rename(ctx, id, name)
+	err := o.rename(adminWrite(ctx, AdminRenameOrganization, id), id, name)
 	return obs.done(ctx, "", err)
 }
 
@@ -256,7 +258,11 @@ func (o *Organizations) update(ctx context.Context, c core.Organization) error {
 // relationship that refers to it, such as its members' roles and tuples
 // that grant its members access to other objects. Its users stay.
 func (o *Organizations) Delete(ctx context.Context, id string) error {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpDeleteOrganization)
+	if p := o.t.policy.orgs; p != nil {
+		ctx = membershipAudit(ctx, p.Roles, "")
+	}
 	err := o.delete(ctx, id)
 	return obs.done(ctx, "", err)
 }
@@ -402,6 +408,7 @@ func (o *Organizations) roleTuples(p *OrganizationPolicy, org, user, role string
 // CodeUserNotFound. Pass the returned revision to rebac.AtLeast to check
 // permissions that depend on the change.
 func (o *Organizations) SetMember(ctx context.Context, org, user, role string) (rebac.Revision, error) {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpSetMember)
 	rev, err := o.setMember(ctx, org, user, role)
 	return rev, obs.done(ctx, user, err)
@@ -422,7 +429,7 @@ func (o *Organizations) setMember(ctx context.Context, org, user, role string) (
 	if err != nil {
 		return 0, err
 	}
-	return o.writeMembership(ctx, org, writes, deletes)
+	return o.writeMembership(membershipAudit(ctx, p.Roles, user), org, writes, deletes)
 }
 
 func (o *Organizations) writeMembership(ctx context.Context, org string, writes, deletes []rebac.Tuple) (rebac.Revision, error) {
@@ -446,16 +453,18 @@ func (o *Organizations) writeMembership(ctx context.Context, org string, writes,
 // through the organization end with the returned revision. A user who
 // has no such tuple fails with CodeNotMember.
 func (o *Organizations) RemoveMember(ctx context.Context, org, user string) (rebac.Revision, error) {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpRemoveMember)
 	rev, err := o.removeMember(ctx, org, user)
 	return rev, obs.done(ctx, user, err)
 }
 
 func (o *Organizations) removeMember(ctx context.Context, org, user string) (rebac.Revision, error) {
-	if _, err := o.enabled(); err != nil {
+	p, err := o.enabled()
+	if err != nil {
 		return 0, err
 	}
-	n, rev, err := o.t.a.core.RemoveMembership(ctx, o.t.id, org, user)
+	n, rev, err := o.t.a.core.RemoveMembership(membershipAudit(ctx, p.Roles, user), o.t.id, org, user)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		return 0, reject(ErrNotFound, CodeOrganizationNotFound)

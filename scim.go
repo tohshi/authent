@@ -79,6 +79,7 @@ func newSCIMToken() (string, string, error) {
 // to the SCIM endpoints of authhttp. authent keeps only a hash of the
 // token: store it in the directory and nowhere else.
 func (o *Organizations) CreateSCIMConnection(ctx context.Context, org string, s SCIMSettings) (*SCIMConnection, string, error) {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpCreateSCIMConnection)
 	c, token, err := o.createSCIMConnection(ctx, org, s)
 	return c, token, obs.done(ctx, "", err)
@@ -151,6 +152,7 @@ func (o *Organizations) loadSCIMConnection(ctx context.Context, org, id string) 
 // organization org, and gives its users the roles that the new settings
 // decide.
 func (o *Organizations) UpdateSCIMConnection(ctx context.Context, org, id string, s SCIMSettings) error {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpUpdateSCIMConnection)
 	err := o.updateSCIMConnection(ctx, org, id, s)
 	return obs.done(ctx, "", err)
@@ -171,6 +173,7 @@ func (o *Organizations) updateSCIMConnection(ctx context.Context, org, id string
 	if c.Settings, err = json.Marshal(s); err != nil {
 		return err
 	}
+	ctx = scimOperationScope(adminWrite(ctx, AdminUpdateSCIMConnection, c.ID), c)
 	if err := o.saveSCIMConnection(ctx, c); err != nil {
 		return err
 	}
@@ -204,6 +207,7 @@ func (o *Organizations) saveSCIMConnection(ctx context.Context, c core.SCIMConne
 // RotateSCIMToken gives connection id of organization org a new bearer
 // token and returns it. The old token stops working at once.
 func (o *Organizations) RotateSCIMToken(ctx context.Context, org, id string) (string, error) {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpRotateSCIMToken)
 	token, err := o.rotateSCIMToken(ctx, org, id)
 	return token, obs.done(ctx, "", err)
@@ -219,6 +223,7 @@ func (o *Organizations) rotateSCIMToken(ctx context.Context, org, id string) (st
 		return "", err
 	}
 	c.TokenHash = hash
+	ctx = adminWrite(ctx, AdminRotateSCIMToken, c.ID)
 	if err := o.saveSCIMConnection(ctx, c); err != nil {
 		return "", err
 	}
@@ -229,6 +234,7 @@ func (o *Organizations) rotateSCIMToken(ctx context.Context, org, id string) (st
 // what it provisioned, except the users and their memberships, which
 // stay as they are.
 func (o *Organizations) DeleteSCIMConnection(ctx context.Context, org, id string) error {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpDeleteSCIMConnection)
 	err := o.deleteSCIMConnection(ctx, org, id)
 	return obs.done(ctx, "", err)
@@ -445,6 +451,7 @@ func (d *Directory) Users(ctx context.Context, q DirectoryQuery) ([]DirectoryUse
 // the connection provisioned already fails with CodeSCIMUserExists, and
 // an address that NormalizeEmail rejects with CodeInvalidEmail.
 func (d *Directory) CreateUser(ctx context.Context, u DirectoryUser) (*DirectoryUser, error) {
+	ctx = d.auditContext(ctx)
 	o := d.t.observe(OpProvisionUser)
 	out, err := d.createUser(ctx, u)
 	subject := ""
@@ -479,7 +486,7 @@ func (d *Directory) createUser(ctx context.Context, u DirectoryUser) (*Directory
 	id, err := a.core.IdentityByEmail(ctx, d.t.id, email)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
-		id, err = a.core.CreateIdentity(ctx, d.t.id, core.NewIdentity{Email: email, EmailVerified: true}, "", a.coreHooks())
+		id, err = a.core.CreateIdentity(adminWrite(ctx, AdminProvisionUser, ""), d.t.id, core.NewIdentity{Email: email, EmailVerified: true}, "", a.coreHooks())
 		if errors.Is(err, core.ErrExists) {
 			// Created meanwhile; the next attempt links it.
 			return nil, reject(ErrConflict, CodeSCIMUserExists)
@@ -536,6 +543,7 @@ func (d *Directory) putUser(ctx context.Context, r *core.SCIMResource, u Directo
 // of u. If u.Version is not 0, it must be the user's version; otherwise
 // it fails with CodeSCIMChanged.
 func (d *Directory) UpdateUser(ctx context.Context, u DirectoryUser) (*DirectoryUser, error) {
+	ctx = d.auditContext(ctx)
 	o := d.t.observe(OpProvisionUser)
 	out, err := d.updateUser(ctx, u)
 	return out, o.done(ctx, u.ID, err)
@@ -594,7 +602,7 @@ func (d *Directory) changeEmail(ctx context.Context, id, email string) error {
 			return nil
 		}
 	}
-	switch err := d.t.a.core.ChangeEmail(ctx, d.t.id, id, user.Email, norm); {
+	switch err := d.t.a.core.ChangeEmail(adminWrite(ctx, AdminUpdateUserEmail, id), d.t.id, id, user.Email, norm); {
 	case errors.Is(err, core.ErrExists):
 		return reject(ErrConflict, CodeAccountExists)
 	case errors.Is(err, core.ErrNotFound):
@@ -608,6 +616,7 @@ func (d *Directory) changeEmail(ctx context.Context, id, email string) error {
 // DeleteUser stops provisioning user id and removes their membership.
 // The user stays; delete them with Users.Delete.
 func (d *Directory) DeleteUser(ctx context.Context, id string) error {
+	ctx = d.auditContext(ctx)
 	o := d.t.observe(OpDeprovisionUser)
 	err := d.deleteUser(ctx, id)
 	return o.done(ctx, id, err)
@@ -686,6 +695,7 @@ func (d *Directory) members(ctx context.Context, ids []string) ([]string, error)
 // CreateGroup provisions a group with a new ID. Its members must be
 // provisioned users; otherwise it fails with CodeUserNotFound.
 func (d *Directory) CreateGroup(ctx context.Context, g DirectoryGroup) (*DirectoryGroup, error) {
+	ctx = d.auditContext(ctx)
 	o := d.t.observe(OpProvisionGroup)
 	out, err := d.writeGroup(ctx, g, true)
 	return out, o.done(ctx, "", err)
@@ -695,6 +705,7 @@ func (d *Directory) CreateGroup(ctx context.Context, g DirectoryGroup) (*Directo
 // g.Version is not 0, it must be the group's version; otherwise it fails
 // with CodeSCIMChanged.
 func (d *Directory) UpdateGroup(ctx context.Context, g DirectoryGroup) (*DirectoryGroup, error) {
+	ctx = d.auditContext(ctx)
 	o := d.t.observe(OpProvisionGroup)
 	out, err := d.writeGroup(ctx, g, false)
 	return out, o.done(ctx, "", err)
@@ -752,6 +763,7 @@ func (d *Directory) writeGroup(ctx context.Context, g DirectoryGroup, create boo
 // the group changes meanwhile, so that concurrent changes of members are
 // not lost.
 func (d *Directory) UpdateGroupMembers(ctx context.Context, id string, add, remove []string) (*DirectoryGroup, error) {
+	ctx = d.auditContext(ctx)
 	o := d.t.observe(OpProvisionGroup)
 	out, err := d.updateGroupMembers(ctx, id, add, remove)
 	return out, o.done(ctx, "", err)
@@ -810,6 +822,7 @@ func (d *Directory) writeGroupMembers(ctx context.Context, g DirectoryGroup, add
 // DeleteGroup deletes provisioned group id, and gives its members the
 // roles they have without it.
 func (d *Directory) DeleteGroup(ctx context.Context, id string) error {
+	ctx = d.auditContext(ctx)
 	o := d.t.observe(OpProvisionGroup)
 	err := d.deleteGroup(ctx, id)
 	return o.done(ctx, "", err)
@@ -882,14 +895,15 @@ func (d *Directory) sync(ctx context.Context, users ...string) error {
 		case !errors.Is(err, core.ErrNotFound):
 			return fmt.Errorf("authent: loading SCIM user: %w", err)
 		}
+		writeCtx := membershipAudit(ctx, p.Roles, user)
 		if role == "" {
-			_, _, err = d.t.a.core.RemoveMembership(ctx, d.t.id, d.conn.Organization, user)
+			_, _, err = d.t.a.core.RemoveMembership(writeCtx, d.t.id, d.conn.Organization, user)
 		} else {
 			writes, deletes, terr := orgs.roleTuples(p, d.conn.Organization, user, role)
 			if terr != nil {
 				return terr
 			}
-			_, err = d.t.a.core.WriteMembership(ctx, d.t.id, d.conn.Organization, writes, deletes)
+			_, err = d.t.a.core.WriteMembership(writeCtx, d.t.id, d.conn.Organization, writes, deletes)
 		}
 		switch {
 		case errors.Is(err, core.ErrNotFound):
@@ -899,4 +913,17 @@ func (d *Directory) sync(ctx context.Context, users ...string) error {
 		}
 	}
 	return nil
+}
+
+func scimOperationScope(ctx context.Context, c core.SCIMConnection) context.Context {
+	op := core.AdminOperationFrom(ctx)
+	op.Organization, op.ConnectionID = c.Organization, c.ID
+	return core.WithAdminOperation(ctx, op)
+}
+
+func (d *Directory) auditContext(ctx context.Context) context.Context {
+	// The directory was obtained with this connection's bearer token.
+	_, requestID := AdminActorFrom(ctx)
+	ctx = context.WithValue(ctx, adminActorKey{}, adminAuditContext{actor: AdminActor{Kind: AdminActorSCIM, ID: d.conn.ID}, requestID: requestID})
+	return scimOperationScope(adminOperation(ctx, "scim"), d.conn)
 }

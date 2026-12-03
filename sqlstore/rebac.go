@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 	"github.com/tohshi/authent/internal/rebac"
 )
@@ -176,7 +177,27 @@ func (r relationships) Write(ctx context.Context, writes, deletes []rebac.Tuple)
 		if err != nil {
 			return err
 		}
-		return r.write(ctx, tx, rev, writes, deletes)
+		op := core.AdminOperationFrom(ctx)
+		var before []rebac.Tuple
+		org := ""
+		if op.MembershipUser != "" && len(writes) == 1 && writes[0].Object.Type == core.OrganizationType {
+			org = writes[0].Object.ID
+			before, err = r.memberTuples(ctx, tx, org, op.MembershipUser)
+			if err != nil {
+				return err
+			}
+		}
+		if err := r.write(ctx, tx, rev, writes, deletes); err != nil {
+			return err
+		}
+		if org != "" {
+			after, err := r.memberTuples(ctx, tx, org, op.MembershipUser)
+			if err != nil {
+				return err
+			}
+			return r.s.auditMembership(ctx, tx, r.tenant, org, op.MembershipUser, before, after, rev)
+		}
+		return nil
 	})
 	if err != nil {
 		return 0, err
@@ -278,6 +299,9 @@ func (r relationships) memberTuples(ctx context.Context, tx Connection, org, use
 func (r relationships) deleteReference(ctx context.Context, tx Connection, typ, id string) error {
 	rev, err := r.advance(ctx, tx)
 	if err != nil {
+		return err
+	}
+	if err := r.auditRemovedMemberships(ctx, tx, typ, id, rev); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, r.s.rebac.deleteReference, rev, r.tenant, liveTuple, typ, id, typ, id); err != nil {
@@ -419,4 +443,38 @@ func (r relationships) Prune(ctx context.Context, before rebac.Revision) error {
 		}
 		return nil
 	})
+}
+
+func (r relationships) auditRemovedMemberships(ctx context.Context, tx Connection, typ, id string, rev rebac.Revision) error {
+	op := core.AdminOperationFrom(ctx)
+	if op.ID == "" || typ == core.UserType && op.Action != string(authent.AdminDeleteUser) {
+		return nil
+	}
+	condition := "t.object_id = ?"
+	if typ == core.UserType {
+		condition = "t.subject_id = ?"
+	}
+	versions, err := r.query(ctx, rev, "t.deleted_rev = ? AND t.object_type = ? AND t.subject_type = ? AND t.subject_relation = '' AND "+condition,
+		[]any{r.tenant, liveTuple, core.OrganizationType, core.UserType, id})
+	if err != nil {
+		return err
+	}
+
+	type membership struct{ org, user string }
+	members := make(map[membership][]rebac.Tuple)
+	var keys []membership
+	for _, v := range versions {
+		t := v.tuple
+		k := membership{t.Object.ID, t.Subject.Object.ID}
+		if _, exists := members[k]; !exists {
+			keys = append(keys, k)
+		}
+		members[k] = append(members[k], t)
+	}
+	for _, k := range keys {
+		if err := r.s.auditMembership(ctx, tx, r.tenant, k.org, k.user, members[k], nil, rev); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -124,8 +124,7 @@ Each record contains a version (currently 1), a stable event ID, an
 occurrence timestamp in UTC, an action, an actor, a target, an outcome, and
 the optional request ID. The timestamp is taken at the audit write. The
 target contains the tenant ID, an optional organization ID, and the
-resource ID. The two covered mutations are tenant-scoped and leave the
-organization ID empty. Read records for one tenant with
+resource ID. Organization-scoped changes include the organization ID. Read records for one tenant with
 `st.AdminAuditEvents(ctx, tenantID, afterID, limit)`. Start with an empty
 `afterID` and pass the last event ID to page through the history. For a
 consistent scan use a database snapshot. An earlier ID can commit after
@@ -133,31 +132,41 @@ a later ID, so a page cursor is unsuitable as a delivery checkpoint.
 Use a context outside the caller's transaction to read committed results.
 Authorize access to the audit history in the application.
 
-| Action | Target resource | Allowlisted change details |
-|---|---|---|
-| `tenant.settings.update` | Tenant ID | `changed_policy_fields` names the allowlisted policy overrides that changed in storage. It is omitted when none did. |
-| `user.factors.remove` | User ID | `factors_removed` reports whether any TOTP, recovery-code, or passkey rows were deleted. |
+| Management area | Automatically recorded SQL changes |
+|---|---|
+| Tenants | Settings and policy overrides. Records list changed field names. |
+| Organizations | Creation, rename, deletion, policy and SSO settings, SAML certificate rotation, domain claims and verification, and invitation issue, renewal, acceptance and revocation. |
+| Membership | Direct changes, invitation acceptance, SSO auto-join, SCIM synchronization, and removal on user or organization deletion. Details include the previous and resulting role and the ReBAC revision. |
+| SCIM | Connection creation, configuration updates, token rotation and deletion. User and group changes identify the connection and resource, and user deactivation has its own action. Bearer-token calls are attributed to the authenticated connection. |
+| OAuth | Client creation, replacement and deletion, registration-token issuance and use for tokens with an audit ID, and signing-key staging, activation, retirement and removal. Client replacement and deletion indicate invalidation of the previous registration's grants and consents. |
+| API keys | Issuance and revocation, with the public key ID and owner ID. |
+| Support | Provisioning, suspension and re-enablement, deletion, required password reset, factor removal, MFA enrollment proof issuance, and session revocation. These events carry the `support` origin. |
 
-The tenant policy field names are `access_token_ttl`, `email_change_ttl`,
-`email_verification_ttl`, `id_token_ttl`, `invitation_ttl`, `mfa_ttl`,
-`organizations_enabled`, `passkey_attestation`, `passkey_enabled`,
-`passkey_ttl`, `password_enabled`, `password_max_length`,
-`password_min_length`, `password_reset_ttl`, `password_sign_up`,
-`reauthentication_window`, `refresh_enabled`, `refresh_grant_ttl`,
-`require_breach_check`, `require_mfa`, `require_verified_email`,
-`social_sign_up`, `social_ttl`, `step_up_attempts`, and `totp_enabled`.
-Policy values, password blocklists, provider configuration, credentials,
-tokens, and hashes are excluded from change details.
+A `succeeded` event describes a committed step. Each covered SQL mutation
+and its audit insert use the same transaction. An audit insert failure
+rolls back that step, using a savepoint inside a caller-owned transaction.
+An operation that writes several times can commit earlier steps even
+when a later step fails. Use `details.operation_id` to correlate the
+steps, for example a SCIM group update and the resulting role changes.
+`details.origin` identifies the flow that initiated the change, such as
+`admin`, `scim`, `invitation`, `sso`, `registration`, or `support`.
+Independent requests can be correlated with an application-supplied
+`request_id`.
 
-For `Tenant.UpdateSettings` and `Users.RemoveFactors`, the `succeeded`
-record and the covered SQL writes commit or roll back together, including
-inside an application-owned transaction. An audit insert failure returns
-an error and rolls back the covered writes, using a savepoint when the
-caller owns the transaction. Successful calls that leave the covered
-data unchanged also record the outcome. The MFA record describes factor
-deletion. Session revocation and back-channel logout still follow their
-existing contracts, including when sessions are stored separately.
-`Observer` and the account outbox keep their existing behavior.
+Policy details contain allowlisted field names. SAML certificate changes
+include the previous and resulting public certificate fingerprints.
+Credentials, credential hashes, email addresses, and raw configuration
+are excluded from the records. Use nonsecret identifiers for application
+resources and avoid putting personal data in configured role names.
+
+Local session revocation, logout queuing and relying-party notification
+have distinct actions. For administrative calls within a caller-owned SQL
+transaction, run `Tenant.DeliverPendingLogouts` after commit or from a
+worker. A successful notification records an HTTP success from the relying
+party. Delivery and audit errors for notifications are reported through
+the Observer. With a separate ephemeral store, session revocation is
+recorded after the store reports success. The two stores have independent
+transaction boundaries.
 
 To record a denial before calling the management API, or a rejection or
 failure after the mutation transaction has ended, call
@@ -174,4 +183,28 @@ err := st.RecordAdminAuditAttempt(ctx, authent.AdminRemoveUserFactors,
     authent.AdminAuditTarget{
         Tenant: tenant.ID(), Organization: organizationID, ResourceID: userID,
     }, authent.AdminAuditDenied)
+```
+
+Successful privileged reads can be recorded at the application boundary
+after authorization and before returning sensitive data. A denied read
+uses `RecordAdminAuditAttempt` with the same read action.
+
+```go
+target := authent.AdminAuditTarget{Tenant: tenant.ID(), ResourceID: userID}
+if !canReadUser {
+    if err := st.RecordAdminAuditAttempt(ctx, authent.AdminReadUser, target,
+        authent.AdminAuditDenied); err != nil {
+        return err
+    }
+    return authent.ErrForbidden
+}
+
+user, err := tenant.Users().Get(ctx, userID)
+if err != nil {
+    return err
+}
+if err := st.RecordAdminAuditRead(ctx, authent.AdminReadUser, target); err != nil {
+    return err
+}
+return writeUser(user)
 ```

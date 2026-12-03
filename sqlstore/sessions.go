@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 
 	"github.com/tohshi/authent/store"
@@ -159,7 +160,13 @@ func (s *Store) revokeSession(ctx context.Context, tenant, key string) error {
 			return fmt.Errorf("sqlstore: deleting session: %w", err)
 		}
 		if r.ExpiresAt.After(s.now()) {
-			return s.writeAccountEvent(ctx, tx, tenant, r.Subject, core.AccountSessionRevoked, "")
+			if err := s.writeAccountEvent(ctx, tx, tenant, r.Subject, core.AccountSessionRevoked, ""); err != nil {
+				return err
+			}
+		}
+		op := core.AdminOperationFrom(ctx)
+		if op.Action == string(authent.AdminRevokeUserSession) {
+			return s.auditChange(ctx, tx, authent.AdminRevokeUserSession, tenant, "", r.Subject, authent.AdminAuditDetails{RelatedID: op.ResourceID})
 		}
 		return nil
 	})
@@ -234,14 +241,24 @@ func (s *Store) deleteSubjectSessions(ctx context.Context, tx Connection, tenant
 	if err != nil {
 		return fmt.Errorf("sqlstore: deleting sessions of subject: %w", err)
 	}
-	if !audit {
+	op := core.AdminOperationFrom(ctx)
+	admin := op.Origin == "support" && (audit || op.Action == string(authent.AdminDeleteUser))
+	if !audit && !admin {
 		return nil
 	}
 	n, err := res.RowsAffected()
 	if err != nil || n == 0 {
 		return err
 	}
-	return s.writeAccountEvent(ctx, tx, tenant, subject, core.AccountSessionRevoked, "")
+	if audit {
+		if err := s.writeAccountEvent(ctx, tx, tenant, subject, core.AccountSessionRevoked, ""); err != nil {
+			return err
+		}
+	}
+	if admin {
+		return s.auditChange(ctx, tx, authent.AdminRevokeUserSessions, tenant, "", subject, authent.AdminAuditDetails{Affected: &n})
+	}
+	return nil
 }
 
 // DeleteExpired removes expired sessions, pending challenges, flow tokens,

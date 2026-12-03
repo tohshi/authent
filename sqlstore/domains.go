@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 )
 
@@ -63,7 +64,7 @@ func (s *Store) AddDomain(ctx context.Context, tenant string, d core.Domain) err
 		if _, err := tx.ExecContext(ctx, q, tenant, d.Organization, d.Domain, d.Token, d.CreatedAt.UnixNano()); err != nil {
 			return fmt.Errorf("sqlstore: adding domain: %w", err)
 		}
-		return nil
+		return s.auditChange(ctx, tx, authent.AdminAddDomain, tenant, d.Organization, d.Domain, authent.AdminAuditDetails{})
 	})
 }
 
@@ -151,7 +152,7 @@ func (s *Store) verifyDomain(ctx context.Context, tenant, org, domain string, at
 		if _, err := tx.ExecContext(ctx, q, at.UnixNano(), domain, tenant, org, domain); err != nil {
 			return fmt.Errorf("sqlstore: verifying domain: %w", err)
 		}
-		return nil
+		return s.auditChange(ctx, tx, authent.AdminVerifyDomain, tenant, org, domain, authent.AdminAuditDetails{})
 	})
 }
 
@@ -176,7 +177,7 @@ func (s *Store) RemoveDomain(ctx context.Context, tenant, org, domain string) er
 		if _, err := tx.ExecContext(ctx, q, tenant, org, domain); err != nil {
 			return fmt.Errorf("sqlstore: removing domain: %w", err)
 		}
-		return nil
+		return s.auditChange(ctx, tx, authent.AdminRemoveDomain, tenant, org, domain, authent.AdminAuditDetails{})
 	})
 }
 
