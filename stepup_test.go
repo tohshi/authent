@@ -129,15 +129,12 @@ func TestStepUpCountsConcurrentAttempts(t *testing.T) {
 func TestPasswordStepUpRotatesSession(t *testing.T) {
 	f := newFixture(t, nil)
 	_, first := f.createPasswordSession(t, "alice@example.com")
-	_, _ = f.createPasswordSession(t, "bob@example.com")
-	_, err := f.t.StepUp(ctx, first.Token, Password{Email: "bob@example.com", Password: pw})
-	if !errors.Is(err, ErrUnauthenticated) {
-		t.Fatalf("other account: %v", err)
-	}
+	_, err := f.t.StepUp(ctx, first.Token, Password{Password: "wrong password"})
+	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
 	if _, err := f.t.Session(ctx, first.Token); err != nil {
 		t.Fatalf("failed step-up changed session: %v", err)
 	}
-	res, err := f.t.StepUp(ctx, first.Token, Password{Email: "alice@example.com", Password: pw})
+	res, err := f.t.StepUp(ctx, first.Token, Password{Email: "ignored@example.com", Password: pw})
 	if err != nil {
 		t.Fatal(err)
 	}

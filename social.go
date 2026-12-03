@@ -564,5 +564,5 @@ func (u *Users) Unlink(ctx context.Context, id, issuer, subject string) error {
 	case err != nil:
 		return fmt.Errorf("authent: removing link: %w", err)
 	}
-	return t.deleteProviderTokens(ctx, id, issuer, subject)
+	return nil
 }

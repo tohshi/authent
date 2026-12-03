@@ -97,6 +97,14 @@ func (m *MemoryStore) CreateIdentity(ctx context.Context, tenant string, n core.
 	}
 	m.emails[email] = ""
 	m.mu.Unlock()
+	reserved := true
+	defer func() {
+		if reserved {
+			m.mu.Lock()
+			delete(m.emails, email)
+			m.mu.Unlock()
+		}
+	}()
 
 	id, err := m.runHooks(ctx, tenant, n, h)
 
@@ -116,10 +124,10 @@ func (m *MemoryStore) CreateIdentity(ctx context.Context, tenant string, n core.
 		err = m.putLink(tenant, id.ID, *n.Link)
 	}
 	if err != nil {
-		delete(m.emails, email)
 		return core.Identity{}, err
 	}
 	m.emails[email] = id.ID
+	reserved = false
 	m.identities[tenantKey{tenant, id.ID}] = id
 	if n.Passkey != nil {
 		c := *n.Passkey

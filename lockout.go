@@ -19,8 +19,8 @@ func (t *Tenant) lockKey(email string) string {
 	return pendingHash("password-failures:" + email)
 }
 
-// passwordAttempt checks the lock before hashing the password and counts
-// failed credentials, including attempts against nonexistent addresses.
+// passwordAttempt reserves a slot before verifying a password. Successful
+// attempts and non-credential failures release their reservation.
 func (t *Tenant) passwordAttempt(ctx context.Context, c Password) (string, Code, error) {
 	email, err := NormalizeEmail(c.Email)
 	if err != nil || !t.policy.passwordEnabled {
@@ -34,14 +34,23 @@ func (t *Tenant) passwordAttempt(ctx context.Context, c Password) (string, Code,
 	if window.Count >= passwordFailureLimit {
 		return "", "", reject(ErrRateLimited, CodeAccountLocked)
 	}
+	window, err = t.a.incrementAttempt(ctx, t.id, key, passwordFailureWindow)
+	if err != nil {
+		return "", "", err
+	}
+	if window.Count > passwordFailureLimit {
+		if err := t.a.core.ReleaseAttempt(ctx, t.id, key, window.ID, t.a.now()); err != nil {
+			return "", "", err
+		}
+		return "", "", reject(ErrRateLimited, CodeAccountLocked)
+	}
 	subject, code, err := t.checkPassword(ctx, c, true)
 	if CodeOf(err) != CodeInvalidCredentials {
-		return subject, code, err
+		if releaseErr := t.a.core.ReleaseAttempt(ctx, t.id, key, window.ID, t.a.now()); releaseErr != nil {
+			return "", "", releaseErr
+		}
 	}
-	if _, countErr := t.a.incrementAttempt(ctx, t.id, key, passwordFailureWindow); countErr != nil {
-		return "", "", countErr
-	}
-	return "", code, err
+	return subject, code, err
 }
 
 type unlockState struct {

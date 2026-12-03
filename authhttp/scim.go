@@ -683,6 +683,63 @@ func memberFilter(path string) (string, bool) {
 	return id, true
 }
 
+var errGroupMemberPath = errors.New("unsupported member path")
+
+func applyGroupPatch(g *authent.DirectoryGroup, kind, path string, value json.RawMessage) error {
+	kind, path = strings.ToLower(kind), strings.TrimSpace(path)
+	if kind != "add" && kind != "replace" && kind != "remove" {
+		return errors.New("unknown op")
+	}
+	var members []scimMember
+	switch {
+	case strings.EqualFold(path, "members"):
+		if len(value) > 0 && json.Unmarshal(value, &members) != nil {
+			return errors.New("invalid members")
+		}
+		ids := memberIDs(members)
+		switch kind {
+		case "add":
+			g.Members = append(g.Members, ids...)
+		case "remove":
+			if len(value) == 0 {
+				g.Members = nil
+			} else {
+				g.Members = slices.DeleteFunc(g.Members, func(id string) bool { return slices.Contains(ids, id) })
+			}
+		case "replace":
+			g.Members = ids
+		}
+	case kind == "remove" && strings.HasPrefix(strings.ToLower(path), "members["):
+		id, ok := memberFilter(path)
+		if !ok {
+			return errGroupMemberPath
+		}
+		g.Members = slices.DeleteFunc(g.Members, func(member string) bool { return member == id })
+	case kind != "remove" && path == "":
+		var attrs map[string]json.RawMessage
+		if err := json.Unmarshal(value, &attrs); err != nil {
+			return errors.New("invalid value")
+		}
+		for name, attr := range attrs {
+			if strings.TrimSpace(name) == "" {
+				continue
+			}
+			if err := applyGroupPatch(g, kind, name, attr); err != nil {
+				return err
+			}
+		}
+	case kind != "remove" && strings.EqualFold(path, "displayName"):
+		if err := json.Unmarshal(value, &g.DisplayName); err != nil {
+			return errors.New("invalid displayName")
+		}
+	case kind != "remove" && strings.EqualFold(path, "externalId"):
+		if err := json.Unmarshal(value, &g.ExternalID); err != nil {
+			return errors.New("invalid externalId")
+		}
+	}
+	return nil
+}
+
 func scimPatchGroup(s *scimRequest) {
 	var in scimPatch
 	if !s.decode(&in) {
@@ -690,118 +747,34 @@ func scimPatchGroup(s *scimRequest) {
 	}
 	ctx := s.r.Context()
 	id := s.r.PathValue("id")
-	var add, remove []string
-	var replace *authent.DirectoryGroup
-	current := func() (*authent.DirectoryGroup, error) {
-		if replace == nil {
-			g, err := s.d.Group(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			replace = g
+	for attempt := 0; ; attempt++ {
+		g, err := s.d.Group(ctx, id)
+		if err != nil {
+			scimFail(s.w, err)
+			return
 		}
-		return replace, nil
-	}
-	bad := func(detail string) { scimError(s.w, http.StatusBadRequest, "invalidValue", detail) }
-	for _, op := range in.Operations {
-		kind, path := strings.ToLower(op.Op), strings.TrimSpace(op.Path)
-		var members []scimMember
-		switch {
-		case strings.EqualFold(path, "members"):
-			if len(op.Value) > 0 && json.Unmarshal(op.Value, &members) != nil {
-				bad("invalid members")
+		for _, op := range in.Operations {
+			err := applyGroupPatch(g, op.Op, op.Path, op.Value)
+			switch {
+			case errors.Is(err, errGroupMemberPath):
+				scimError(s.w, http.StatusBadRequest, "invalidPath", err.Error())
 				return
-			}
-			switch kind {
-			case "add":
-				add = append(add, memberIDs(members)...)
-			case "remove":
-				if len(op.Value) == 0 {
-					g, err := current()
-					if err != nil {
-						scimFail(s.w, err)
-						return
-					}
-					g.Members = nil
-				}
-				remove = append(remove, memberIDs(members)...)
-			case "replace":
-				g, err := current()
-				if err != nil {
-					scimFail(s.w, err)
-					return
-				}
-				g.Members = memberIDs(members)
-			default:
-				bad("unknown op")
+			case err != nil:
+				scimError(s.w, http.StatusBadRequest, "invalidValue", err.Error())
 				return
-			}
-		case kind == "remove" && strings.HasPrefix(strings.ToLower(path), "members["):
-			m, ok := memberFilter(path)
-			if !ok {
-				scimError(s.w, http.StatusBadRequest, "invalidPath", "unsupported member path")
-				return
-			}
-			remove = append(remove, m)
-		case (kind == "replace" || kind == "add") && (path == "" || strings.EqualFold(path, "displayName") || strings.EqualFold(path, "externalId")):
-			g, err := current()
-			if err != nil {
-				scimFail(s.w, err)
-				return
-			}
-			var attrs map[string]json.RawMessage
-			if path != "" {
-				attrs = map[string]json.RawMessage{path: op.Value}
-			} else if json.Unmarshal(op.Value, &attrs) != nil {
-				bad("invalid value")
-				return
-			}
-			for name, v := range attrs {
-				var str string
-				switch strings.ToLower(name) {
-				case "displayname":
-					if json.Unmarshal(v, &str) != nil {
-						bad("invalid displayName")
-						return
-					}
-					g.DisplayName = str
-				case "externalid":
-					if json.Unmarshal(v, &str) != nil {
-						bad("invalid externalId")
-						return
-					}
-					g.ExternalID = str
-				case "members":
-					if json.Unmarshal(v, &members) != nil {
-						bad("invalid members")
-						return
-					}
-					g.Members = memberIDs(members)
-				}
-			}
-		default:
-			// Attributes that authent does not keep are ignored.
-		}
-	}
-	var g *authent.DirectoryGroup
-	var err error
-	if replace != nil {
-		members := append(replace.Members, add...)
-		replace.Members = members[:0]
-		for _, m := range members {
-			if !slices.Contains(remove, m) {
-				replace.Members = append(replace.Members, m)
 			}
 		}
-		g, err = s.d.UpdateGroup(ctx, *replace)
-	} else {
-		g, err = s.d.UpdateGroupMembers(ctx, id, add, remove)
-	}
-	if err != nil {
-		scimFail(s.w, err)
+		g, err = s.d.UpdateGroup(ctx, *g)
+		if authent.CodeOf(err) == authent.CodeSCIMChanged && attempt < 5 {
+			continue
+		}
+		if err != nil {
+			scimFail(s.w, err)
+			return
+		}
+		scimJSON(s.w, http.StatusOK, s.groupBody(g, !s.excludesMembers()))
 		return
 	}
-	scimJSON(s.w, http.StatusOK, s.groupBody(g, !s.excludesMembers()))
 }
 
 func scimConfig(s *scimRequest) {

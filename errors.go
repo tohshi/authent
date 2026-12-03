@@ -200,6 +200,8 @@ const (
 	// CodeInvalidSCIMToken is a SCIM request with a bearer token that no
 	// connection of the tenant has.
 	CodeInvalidSCIMToken Code = "invalid_scim_token"
+	// CodeSCIMUnverifiedDomain means the organization has not verified the address domain.
+	CodeSCIMUnverifiedDomain Code = "scim_unverified_domain"
 	// CodeSCIMUserExists is a SCIM user that the connection provisioned
 	// already.
 	CodeSCIMUserExists Code = "scim_user_exists"

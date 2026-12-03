@@ -54,3 +54,16 @@ func TestPasswordLockoutAndUnlock(t *testing.T) {
 		t.Fatalf("sign in after expiry = %+v, %v", res, err)
 	}
 }
+
+func TestSuccessfulPasswordVerificationReturnsSlot(t *testing.T) {
+	f := newFixture(t, nil)
+	const email = "alice@example.com"
+	f.createPasswordSession(t, email)
+	for range passwordFailureLimit + 1 {
+		signIn(t, f, email, pw)
+	}
+	window, err := f.store.ReadAttempt(ctx, f.t.ID(), f.t.lockKey(email), f.clock.now())
+	if err != nil || window.Count != 0 {
+		t.Fatalf("attempt window after successful verification = %+v, %v", window, err)
+	}
+}

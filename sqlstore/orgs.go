@@ -398,7 +398,7 @@ func (s *Store) AcceptInvitation(ctx context.Context, tenant string, inv core.In
 			if _, err := tx.ExecContext(ctx, q, tenant, arg, "verify"); err != nil {
 				return fmt.Errorf("sqlstore: deleting verification tokens: %w", err)
 			}
-			if err := s.removeLinks(ctx, tx, tenant, arg); err != nil {
+			if err := s.removeLinks(ctx, tx, tenant, id.ID, arg); err != nil {
 				return err
 			}
 		}
@@ -482,14 +482,14 @@ func (s *Store) RemoveMembership(ctx context.Context, tenant, org, user string) 
 			return err
 		}
 		n = len(tuples)
-		if n > 0 {
-			if rev, err = r.advance(ctx, tx); err != nil {
-				return err
-			}
-			if err := r.write(ctx, tx, rev, nil, tuples); err != nil {
-				return err
-			}
-		} else if rev, err = r.Revision(ctx); err != nil {
+		if n == 0 {
+			rev, err = r.Revision(ctx)
+			return err
+		}
+		if rev, err = r.advance(ctx, tx); err != nil {
+			return err
+		}
+		if err := r.write(ctx, tx, rev, nil, tuples); err != nil {
 			return err
 		}
 		switch id, err := s.Identity(ctx, tenant, user); {

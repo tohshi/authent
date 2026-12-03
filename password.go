@@ -557,13 +557,44 @@ func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (s
 	case err != nil:
 		return "", "", fmt.Errorf("authent: looking up password: %w", err)
 	}
-	rehash, err := a.hasher.Upgrade(ctx, c.Password, hash)
+	return t.verifyStoredPassword(ctx, id, hash, c.Password, migrate)
+}
+
+func (t *Tenant) authenticateSubjectPassword(ctx context.Context, subject, candidate string) (string, Code, error) {
+	if !t.policy.passwordEnabled {
+		return "", "", reject(ErrInvalidInput, CodeMethodDisabled)
+	}
+	invalid := reject(ErrUnauthenticated, CodeInvalidCredentials)
+	if len(candidate) > t.a.verificationBytes {
+		return "", "", invalid
+	}
+	id, err := t.a.core.Identity(ctx, t.id, subject)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return "", "", invalid
+	case err != nil:
+		return "", "", fmt.Errorf("authent: loading password owner: %w", err)
+	}
+	hash, err := t.a.core.Password(ctx, t.id, subject)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return "", "", invalid
+	case err != nil:
+		return "", "", fmt.Errorf("authent: loading password: %w", err)
+	}
+	return t.verifyStoredPassword(ctx, id, hash, candidate, false)
+}
+
+func (t *Tenant) verifyStoredPassword(ctx context.Context, id core.Identity, hash, candidate string, migrate bool) (string, Code, error) {
+	a := t.a
+	invalid := reject(ErrUnauthenticated, CodeInvalidCredentials)
+	rehash, err := a.hasher.Upgrade(ctx, candidate, hash)
 	switch {
 	case errors.Is(err, password.ErrMismatch):
 		if migrate && a.hooks.MigratePassword != nil {
 			// Give the legacy verifier the same opportunity to run on a
 			// miss. Its answer cannot override a local password.
-			t.verifyLegacyPassword(ctx, Password{Email: email, Password: c.Password})
+			t.verifyLegacyPassword(ctx, Password{Email: id.Email, Password: candidate})
 		}
 		return "", "", invalid
 	case ctx.Err() != nil:
@@ -577,7 +608,7 @@ func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (s
 	if t.policy.verifiedEmail && !id.EmailVerified {
 		return "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
-	if err := t.checkPasswordCompromise(ctx, id.ID, hash, c.Password); err != nil {
+	if err := t.checkPasswordCompromise(ctx, id.ID, hash, candidate); err != nil {
 		return "", "", err
 	}
 	if rehash != "" {

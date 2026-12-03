@@ -403,6 +403,11 @@ func (s *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
 		if _, err := tx.ExecContext(ctx, s.stmt.deleteUser, tenant, arg); err != nil {
 			return fmt.Errorf("sqlstore: deleting user: %w", err)
 		}
+		if row, ok := core.OAuthOnDelete(ctx); ok {
+			if err := s.writeOAuth(ctx, tx, tenant, row); err != nil {
+				return fmt.Errorf("sqlstore: queuing logout: %w", err)
+			}
+		}
 		return s.writeAccountEvent(ctx, tx, tenant, u.ID, core.AccountUserDeleted, "")
 	})
 }

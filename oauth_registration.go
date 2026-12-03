@@ -200,7 +200,7 @@ func registrationClient(p *ClientRegistrationPolicy, in ClientMetadata) (OAuthCl
 	if len(in.RedirectURIs) > 32 || len(in.PostLogoutRedirectURIs) > 32 {
 		return OAuthClient{}, meta, oauthError(CodeInvalidRedirectURI)
 	}
-	if in.BackchannelLogoutURI != "" && !validOAuthRedirect(in.BackchannelLogoutURI) {
+	if in.BackchannelLogoutURI != "" && !validLogoutURI(in.BackchannelLogoutURI) {
 		return OAuthClient{}, meta, invalid
 	}
 	for _, u := range slices.Concat(in.RedirectURIs, in.PostLogoutRedirectURIs) {
