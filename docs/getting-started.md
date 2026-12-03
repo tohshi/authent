@@ -68,7 +68,8 @@ err = t.SignOut(ctx, token)
   extends the idle timeout when it succeeds.
 - Sessions are stored by the hash of their token. A session records when
   the user authenticated and how (`Session.AMR`, as RFC 8176 values such
-  as `pwd`), its `ACR` (`single` or `mfa`), and is bound to its tenant.
+  as `pwd`), its `Session.ACR` (`urn:authent:acr:single` or
+  `urn:authent:acr:mfa`), and is bound to its tenant.
 - Session timeouts are set per tenant with `Config.Tenant.Session`: 30
   minutes idle and 24 hours absolute by default.
 

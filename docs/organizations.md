@@ -8,7 +8,7 @@ and can belong to several organizations, with a role in each.
 
 Organizations are built on [ReBAC](rebac.md). A member is a user related
 to the organization object by one of its roles, so `Tenant.Check` and
-`authhttp.RequirePermission` authorize members with no other code.
+`authhttp.Handler.RequirePermission` authorize members with no other code.
 
 ## Setup
 

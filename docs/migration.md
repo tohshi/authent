@@ -23,8 +23,8 @@ if err := tenant.Users().ImportPasswordHash(txCtx, userID, encodedHash); err != 
 }
 ```
 
-`ImportPasswordHash` accepts the supported Argon2id PHC and bcrypt
-formats. See [Passwords](passwords.md) for formats and limits. On
+`ImportPasswordHash` accepts Argon2id PHC, bcrypt, Werkzeug scrypt and
+Django PBKDF2-SHA256. See [Passwords](passwords.md) for formats and limits. On
 successful password sign-in, authent upgrades legacy hashes or hashes
 using retired configurations to the current Argon2id parameters and
 pepper. Keep any pepper needed to verify existing hashes until those

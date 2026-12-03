@@ -409,7 +409,7 @@ func (t *Tenant) sessionLive(ctx context.Context, subject, id string) (bool, err
 
 // DeleteAccount deletes the owner of sessionToken as Users.Delete does,
 // with their credentials, sessions and relationships. The session must be
-// recent (see BeginTOTP). With sqlstore's ApplicationTable, it deletes
+// recent (see BeginTOTP). With sqlstore.Users.Table, it deletes
 // the application's row of the user too.
 func (t *Tenant) DeleteAccount(ctx context.Context, sessionToken string) error {
 	o := t.observe(OpDeleteAccount)
