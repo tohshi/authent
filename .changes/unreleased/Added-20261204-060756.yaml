@@ -1,0 +1,3 @@
+kind: Added
+body: Query and retain tenant admin audit history in SQL and export it with resumable delivery checkpoints.
+time: 2026-12-04T06:07:56.812791+09:00

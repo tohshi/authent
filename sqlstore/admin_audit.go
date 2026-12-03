@@ -19,7 +19,7 @@ import (
 const adminAuditCols = "tenant_id, event_id, version, occurred_at, action, actor_kind, actor_id, organization_id, resource_id, outcome, request_id, details"
 
 func (s *Store) adminAuditSchema() []string {
-	return s.createTable("admin_audit_events", []string{
+	events := s.createTable("admin_audit_events", []string{
 		"tenant_id " + s.tenantType() + " NOT NULL",
 		"event_id " + s.pick("TEXT", "VARBINARY(36)", "TEXT") + " NOT NULL",
 		"version INTEGER NOT NULL",
@@ -34,6 +34,16 @@ func (s *Store) adminAuditSchema() []string {
 		"details " + s.pick("BYTEA", "BLOB", "BLOB") + " NOT NULL",
 		"PRIMARY KEY (tenant_id, event_id)",
 	}, nil)
+	if s.dialect == Postgres {
+		// Use byte order for cursors even when the database uses another collation.
+		events = append(events, "CREATE INDEX IF NOT EXISTS "+s.quote(s.prefix+"admin_audit_order_idx")+
+			" ON "+s.table("admin_audit_events")+` (tenant_id, event_id COLLATE "C")`)
+	}
+	return append(events, s.createTable("admin_audit_state", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL PRIMARY KEY",
+		"last_id " + s.pick("TEXT", "VARBINARY(36)", "TEXT") + " NOT NULL",
+		"pruned_through_id " + s.pick("TEXT", "VARBINARY(36)", "TEXT") + " NOT NULL",
+	}, nil)...)
 }
 
 func (s *Store) writeAdminAudit(ctx context.Context, conn Connection, action authent.AdminAuditAction, target authent.AdminAuditTarget, outcome authent.AdminAuditOutcome, details *authent.AdminAuditDetails) error {
@@ -42,8 +52,19 @@ func (s *Store) writeAdminAudit(ctx context.Context, conn Connection, action aut
 	if err != nil {
 		return fmt.Errorf("sqlstore: encoding admin audit details: %w", err)
 	}
+	state, err := s.lockAdminAuditState(ctx, conn, target.Tenant)
+	if err != nil {
+		return err
+	}
+	state.last, err = nextAdminAuditID(state.last, core.NewUUIDv7())
+	if err != nil {
+		return err
+	}
+	if err := s.saveAdminAuditState(ctx, conn, target.Tenant, state); err != nil {
+		return err
+	}
 	q := s.rebind("INSERT INTO " + s.table("admin_audit_events") + " (" + adminAuditCols + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-	if _, err := conn.ExecContext(ctx, q, target.Tenant, core.NewUUIDv7(), 1, s.now().UnixNano(), string(action),
+	if _, err := conn.ExecContext(ctx, q, target.Tenant, state.last, 1, s.now().UnixNano(), string(action),
 		string(actor.Kind), actor.ID, target.Organization, []byte(target.ResourceID), string(outcome), requestID, data); err != nil {
 		return fmt.Errorf("sqlstore: inserting admin audit event: %w", err)
 	}
@@ -85,7 +106,9 @@ func (s *Store) recordAdminBoundary(ctx context.Context, action authent.AdminAud
 		target.Organization != "" && !validAuditTargetID(target.Organization, 255) {
 		return fmt.Errorf("sqlstore: invalid admin audit target ID")
 	}
-	return s.writeAdminAudit(ctx, s.db, action, target, outcome, nil)
+	return s.inTx(WithConnection(ctx, nil), func(ctx context.Context, tx Connection) error {
+		return s.writeAdminAudit(ctx, tx, action, target, outcome, nil)
+	})
 }
 
 func validAdminAction(action authent.AdminAuditAction) bool {
@@ -146,21 +169,33 @@ func (s *Store) AdminAuditEvents(ctx context.Context, tenant, afterID string, li
 	defer rows.Close()
 	var out []authent.AdminAuditEvent
 	for rows.Next() {
-		var e authent.AdminAuditEvent
-		var at int64
-		var resource, details []byte
-		if err := rows.Scan(&e.Target.Tenant, &e.ID, &e.Version, &at, &e.Action, &e.Actor.Kind, &e.Actor.ID,
-			&e.Target.Organization, &resource, &e.Outcome, &e.RequestID, &details); err != nil {
-			return nil, fmt.Errorf("sqlstore: reading admin audit event: %w", err)
-		}
-		e.OccurredAt = unixNano(at).UTC()
-		e.Target.ResourceID = string(resource)
-		if err := json.Unmarshal(details, &e.Details); err != nil {
-			return nil, fmt.Errorf("sqlstore: decoding admin audit details: %w", err)
+		e, err := scanAdminAuditEvent(rows)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// The optional prefix holds metadata returned in the same SELECT as the event.
+func scanAdminAuditEvent(row Row, prefix ...any) (authent.AdminAuditEvent, error) {
+	var e authent.AdminAuditEvent
+	var at int64
+	var resource, details []byte
+	if err := row.Scan(append(prefix, &e.Target.Tenant, &e.ID, &e.Version, &at, &e.Action, &e.Actor.Kind, &e.Actor.ID,
+		&e.Target.Organization, &resource, &e.Outcome, &e.RequestID, &details)...); err != nil {
+		return e, fmt.Errorf("sqlstore: reading admin audit event: %w", err)
+	}
+	if e.ID == "" { // An empty page still returns its metadata.
+		return e, nil
+	}
+	e.OccurredAt = unixNano(at).UTC()
+	e.Target.ResourceID = string(resource)
+	if err := json.Unmarshal(details, &e.Details); err != nil {
+		return e, fmt.Errorf("sqlstore: decoding admin audit details: %w", err)
+	}
+	return e, nil
 }
 
 // Compare the persisted policy under the mutation's lock. Only fixed field
@@ -282,9 +317,11 @@ func (s *Store) RecordAdminLogoutDelivery(ctx context.Context, tenant, subject, 
 	if delivered {
 		outcome = authent.AdminAuditSucceeded
 	}
-	return s.writeAdminAudit(ctx, s.db, authent.AdminNotifyLogout,
-		authent.AdminAuditTarget{Tenant: tenant, ResourceID: subject}, outcome,
-		&authent.AdminAuditDetails{OperationID: op.ID, Origin: op.Origin, RelatedID: client, LogoutJobID: op.RelatedID})
+	return s.inTx(WithConnection(ctx, nil), func(ctx context.Context, tx Connection) error {
+		return s.writeAdminAudit(ctx, tx, authent.AdminNotifyLogout,
+			authent.AdminAuditTarget{Tenant: tenant, ResourceID: subject}, outcome,
+			&authent.AdminAuditDetails{OperationID: op.ID, Origin: op.Origin, RelatedID: client, LogoutJobID: op.RelatedID})
+	})
 }
 
 // RecordAdminSessionRevocation records a revocation observed in a separate
@@ -300,5 +337,7 @@ func (s *Store) RecordAdminSessionRevocation(ctx context.Context, tenant, subjec
 	} else {
 		op.ResourceID = ""
 	}
-	return s.auditChange(ctx, s.conn(ctx), action, tenant, "", subject, authent.AdminAuditDetails{RelatedID: op.ResourceID})
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		return s.auditChange(ctx, tx, action, tenant, "", subject, authent.AdminAuditDetails{RelatedID: op.ResourceID})
+	})
 }
