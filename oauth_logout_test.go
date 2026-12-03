@@ -1,12 +1,11 @@
 package authent
 
 import (
-	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 )
 
 // logoutReceiver is a relying party's back-channel logout endpoint.
@@ -33,20 +32,27 @@ func (l *logoutReceiver) take() []string {
 	return out
 }
 
-func logoutFixture(t *testing.T) (*fixture, *logoutReceiver) {
+type logoutTestTransport struct{ receiver http.Handler }
+
+func (t logoutTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	response := httptest.NewRecorder()
+	t.receiver.ServeHTTP(response, req)
+	return response.Result(), nil
+}
+
+func logoutFixture(t *testing.T, edit ...func(*Config)) (*fixture, *logoutReceiver) {
 	t.Helper()
 	rp := &logoutReceiver{status: http.StatusOK}
-	srv := httptest.NewUnstartedServer(rp)
-	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
 	f := newFixture(t, func(c *Config) {
 		c.Tenant = &TenantSettings{Issuer: opIssuer, LoginURL: "/login", ConsentURL: "/consent"}
-		c.HTTPClient = srv.Client()
+		for _, fn := range edit {
+			fn(c)
+		}
 	})
+	f.a.logoutClient = &http.Client{Transport: logoutTestTransport{receiver: rp}}
 	activateKey(t, f.t, "RS256")
 	if err := f.t.Clients().Set(ctx, OAuthClient{
-		ID: opClient, Secret: opSecret, RedirectURIs: []string{opRedirect}, BackchannelLogoutURI: srv.URL + "/logout",
+		ID: opClient, Secret: opSecret, RedirectURIs: []string{opRedirect}, BackchannelLogoutURI: "https://rp.example.com/logout",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +144,7 @@ func TestBackchannelLogout(t *testing.T) {
 	if err := f.t.Users().Delete(ctx, alice); err != nil {
 		t.Fatal(err)
 	}
-	if got := rp.take(); len(got) != 5 {
+	if got := rp.take(); len(got) != 1 {
 		t.Errorf("deletion sent %d logout tokens", len(got))
 	}
 }
@@ -146,7 +152,7 @@ func TestBackchannelLogout(t *testing.T) {
 func TestBackchannelLogoutOfOtherSessions(t *testing.T) {
 	f, rp := logoutFixture(t)
 	alice, _ := f.createPasswordSession(t, "alice@example.com")
-	current, _ := signInToPortal(t, f, "alice@example.com")
+	current, currentSID := signInToPortal(t, f, "alice@example.com")
 	_, otherSID := signInToPortal(t, f, "alice@example.com")
 	if err := f.t.RevokeOtherSessions(ctx, current); err != nil {
 		t.Fatal(err)
@@ -159,7 +165,7 @@ func TestBackchannelLogoutOfOtherSessions(t *testing.T) {
 	if err := f.t.Users().SetDisabled(ctx, alice, true); err != nil {
 		t.Fatal(err)
 	}
-	if got := rp.take(); len(got) != 2 {
+	if got := rp.take(); len(got) != 1 || jwtPart(t, got[0], 1)["sid"] != currentSID {
 		t.Errorf("disabling sent %d logout tokens", len(got))
 	}
 
@@ -171,5 +177,47 @@ func TestBackchannelLogoutOfOtherSessions(t *testing.T) {
 		ID: "bad", Secret: opSecret, RedirectURIs: []string{opRedirect}, BackchannelLogoutURI: "http://rp.example.com/logout",
 	}); CodeOf(err) != CodeInvalidRequest {
 		t.Errorf("insecure back-channel logout URI = %v", err)
+	}
+}
+
+func TestBackchannelLogoutAfterGrantCleanup(t *testing.T) {
+	f, rp := logoutFixture(t, func(c *Config) {
+		off := false
+		c.Tenant.Policy = &TenantPolicy{RefreshEnabled: &off}
+	})
+	alice, _ := f.createPasswordSession(t, "alice@example.com")
+	token, sid := signInToPortal(t, f, "alice@example.com")
+	f.clock.advance(10 * time.Minute)
+	grants, err := f.store.OAuthBySubject(ctx, f.t.ID(), "grant", alice)
+	if err != nil || len(grants) != 1 || grants[0].ExpiresAt.After(f.clock.now()) {
+		t.Fatalf("expired grants = %+v, %v", grants, err)
+	}
+	grant := grants[0]
+	grant.Data = nil
+	if err := f.store.WriteOAuth(ctx, f.t.ID(), grant); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.t.SignOut(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	if got := rp.take(); len(got) != 1 || jwtPart(t, got[0], 1)["sid"] != sid {
+		t.Fatalf("sign-out after grant cleanup sent %d tokens", len(got))
+	}
+}
+
+func TestBackchannelLogoutOnPasswordReset(t *testing.T) {
+	m := &testMailer{}
+	f, rp := logoutFixture(t, func(c *Config) { c.Mailer = m })
+	const email = "alice@example.com"
+	verifiedSession(t, f, m, email)
+	_, sid := signInToPortal(t, f, email)
+	if err := f.t.RequestPasswordReset(ctx, email); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.t.ResetPassword(ctx, lastMail(t, m, MailPasswordReset).Token, newPW); err != nil {
+		t.Fatal(err)
+	}
+	if got := rp.take(); len(got) != 1 || jwtPart(t, got[0], 1)["sid"] != sid {
+		t.Fatalf("reset sent %d logout tokens", len(got))
 	}
 }

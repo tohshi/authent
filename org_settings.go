@@ -47,6 +47,20 @@ const ssoProviderID = "sso"
 // organization's provider.
 const purposeOrgClientSecret = "organization_client_secret"
 
+type storedOrgPolicy struct {
+	JoinRole        string `json:"join_role,omitempty"`
+	RequireProvider bool   `json:"require_provider,omitempty"`
+	RequireMFA      bool   `json:"require_mfa,omitempty"`
+}
+
+func readOrgPolicy(org string, raw []byte) (storedOrgPolicy, error) {
+	var p storedOrgPolicy
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return p, fmt.Errorf("authent: settings of organization %q: %w", org, err)
+	}
+	return p, nil
+}
+
 type storedOrgSettings struct {
 	Provider        *storedProvider `json:"provider,omitempty"`
 	SAML            *storedSAML     `json:"saml,omitempty"`

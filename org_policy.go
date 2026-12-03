@@ -2,6 +2,7 @@ package authent
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"maps"
 	"slices"
@@ -25,15 +26,18 @@ func (e *OrganizationPolicyError) Error() string {
 // policyFailures returns, for each organization that user is related to
 // directly and whose policy session s does not meet, the error that
 // says why.
-func (t *Tenant) policyFailures(ctx context.Context, s *Session, user string) (map[string]error, error) {
+func (t *Tenant) policyFailures(ctx context.Context, s *Session, user string, rev rebac.Revision) (map[string]error, error) {
 	subject := rebac.Sub(core.UserType, user)
-	tuples, err := t.tuples(ctx, engine.Filter{ObjectType: OrganizationType, Subject: &subject})
+	tuples, err := readTuples(ctx, t.relationships.store, rev, engine.Filter{ObjectType: OrganizationType, Subject: &subject})
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]error{}
 	seen := map[string]bool{}
 	for _, tuple := range tuples {
+		if t.policy.orgs.roleRank(tuple.Relation) < 0 {
+			continue
+		}
 		org := tuple.Object.ID
 		if seen[org] {
 			continue
@@ -46,7 +50,7 @@ func (t *Tenant) policyFailures(ctx context.Context, s *Session, user string) (m
 		if err != nil {
 			return nil, err
 		}
-		settings, err := t.a.decodeOrgSettings(t.id, c.ID, c.Settings)
+		settings, err := readOrgPolicy(c.ID, c.Settings)
 		if err != nil {
 			return nil, err
 		}
@@ -61,54 +65,68 @@ func (t *Tenant) policyFailures(ctx context.Context, s *Session, user string) (m
 	return out, nil
 }
 
-// checkWithPolicies checks permission as if user had no direct
-// relationship to the organizations whose policy the session does not
-// meet. A check on such an organization, and a check that only those
-// relationships would allow, fail with the organization's error.
+// checkWithPolicies only permits access granted by the original graph and
+// by the graph with noncompliant organization memberships withheld.
 func (t *Tenant) checkWithPolicies(ctx context.Context, s *Session, user, permission string, object rebac.Object, opts []rebac.QueryOption) (bool, error) {
-	e := t.relationships.engine
+	source := t.relationships.store
+	rev, err := source.Revision(ctx)
+	if err != nil {
+		return false, fmt.Errorf("authent: reading relationships: %w", err)
+	}
 	subject := rebac.Sub(core.UserType, user)
-	failing, err := t.policyFailures(ctx, s, user)
+	failing, err := t.policyFailures(ctx, s, user, rev)
 	if err != nil {
 		return false, err
 	}
-	if len(failing) == 0 {
-		return e.Check(ctx, object, permission, subject, opts...)
+	if object.Type == OrganizationType && failing[object.ID] != nil {
+		return false, failing[object.ID]
 	}
-	if object.Type == OrganizationType {
-		if err := failing[object.ID]; err != nil {
-			return false, err
-		}
-	}
-	hidden, err := engine.NewEngine(t.a.schema, hidingStore{t.relationships.store, failing, subject})
+	snapshot := policySnapshot{TupleStore: source, rev: rev}
+	base, err := engine.NewEngine(t.a.schema, snapshot)
 	if err != nil {
 		return false, err
 	}
-	allowed, err := hidden.Check(ctx, object, permission, subject, opts...)
+	allowed, err := base.Check(ctx, object, permission, subject, opts...)
+	if err != nil || !allowed || len(failing) == 0 {
+		return allowed, err
+	}
+	filter := hidingStore{policySnapshot: snapshot, orgs: failing, subject: subject, roles: t.policy.orgs.Roles}
+	hidden, err := engine.NewEngine(t.a.schema, filter)
+	if err != nil {
+		return false, err
+	}
+	allowed, err = hidden.Check(ctx, object, permission, subject, opts...)
 	if err != nil || allowed {
 		return allowed, err
 	}
-	// Say which policy stands in the way, if any does.
-	if allowed, err := e.Check(ctx, object, permission, subject, opts...); err == nil && allowed {
-		for _, org := range slices.Sorted(maps.Keys(failing)) {
-			return false, failing[org]
-		}
+	for _, org := range slices.Sorted(maps.Keys(failing)) {
+		return false, failing[org]
 	}
 	return false, nil
 }
 
-// hidingStore hides the tuples that relate subject directly to the
-// organizations in orgs.
-type hidingStore struct {
+type policySnapshot struct {
 	engine.TupleStore
+	rev rebac.Revision
+}
+
+func (s policySnapshot) Revision(context.Context) (rebac.Revision, error) {
+	return s.rev, nil
+}
+
+// hidingStore withholds the direct membership roles of a noncompliant
+// session while retaining the other relations of the same organization.
+type hidingStore struct {
+	policySnapshot
 	orgs    map[string]error
 	subject rebac.Subject
+	roles   []string
 }
 
 func (h hidingStore) Read(ctx context.Context, rev rebac.Revision, f engine.Filter) iter.Seq2[rebac.Tuple, error] {
 	return func(yield func(rebac.Tuple, error) bool) {
 		for tuple, err := range h.TupleStore.Read(ctx, rev, f) {
-			if err == nil && tuple.Object.Type == OrganizationType && h.orgs[tuple.Object.ID] != nil && tuple.Subject == h.subject {
+			if err == nil && tuple.Object.Type == OrganizationType && h.orgs[tuple.Object.ID] != nil && tuple.Subject == h.subject && slices.Contains(h.roles, tuple.Relation) {
 				continue
 			}
 			if !yield(tuple, err) {

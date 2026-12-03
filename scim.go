@@ -468,16 +468,18 @@ func (d *Directory) createUser(ctx context.Context, u DirectoryUser) (*Directory
 	if err != nil {
 		return nil, err
 	}
+	org, ok, err := d.t.organizationByEmail(ctx, email)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || org.ID != d.conn.Organization {
+		return nil, reject(ErrForbidden, CodeSCIMUnverifiedDomain)
+	}
 	a := d.t.a
 	id, err := a.core.IdentityByEmail(ctx, d.t.id, email)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
-		org, ok, err := d.t.organizationByEmail(ctx, email)
-		if err != nil {
-			return nil, err
-		}
-		verified := ok && org.ID == d.conn.Organization
-		id, err = a.core.CreateIdentity(ctx, d.t.id, core.NewIdentity{Email: email, EmailVerified: verified}, "", a.coreHooks())
+		id, err = a.core.CreateIdentity(ctx, d.t.id, core.NewIdentity{Email: email, EmailVerified: true}, "", a.coreHooks())
 		if errors.Is(err, core.ErrExists) {
 			// Created meanwhile; the next attempt links it.
 			return nil, reject(ErrConflict, CodeSCIMUserExists)

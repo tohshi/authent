@@ -94,7 +94,7 @@ days ahead; authent keeps only its hash. authhttp limits registrations
 per IP address.
 
 A client posts its metadata as JSON: `redirect_uris`,
-`post_logout_redirect_uris`, `grant_types`, `response_types`,
+`post_logout_redirect_uris`, `backchannel_logout_uri`, `grant_types`, `response_types`,
 `token_endpoint_auth_method`, `client_name`, `scope`, `jwks` and
 `id_token_signed_response_alg`; other members are ignored. authent
 generates the client ID and, for `client_secret_basic`, the default, or
@@ -281,11 +281,14 @@ token, revocation, and introspection requests are form-encoded.
 Authorization requests are a GET with a query or a form POST. The
 authorization code requires a matching S256 PKCE verifier and is
 single-use. A code presented again revokes the grant it was exchanged for,
-as RFC 6749 recommends. Access tokens are signed RFC 9068 JWTs with a five-minute
-lifetime. Use the access token as a Bearer token at `/userinfo`. The
+as RFC 6749 recommends. Access tokens are signed RFC 9068 JWTs. The
+default lifetime is five minutes and can be changed with
+`TenantPolicy.AccessTokenTTL`. An exchanged token expires at or before
+its parent grant. Use the access token as a Bearer token at `/userinfo`. The
 `email` scope releases the normalized email and its verification status.
 
-Refresh tokens rotate within a grant with a 30-day lifetime. Reuse of a
+Refresh tokens rotate within a grant. The default grant lifetime is
+30 days and can be changed with `TenantPolicy.RefreshGrantTTL`. Reuse of a
 previously issued refresh token revokes the grant. `/revoke` invalidates a
 grant and `/introspect` reports whether an access token is active. A
 resource verifying JWTs locally can accept a revoked JWT until it expires.
@@ -309,17 +312,23 @@ A relying party with `OAuthClient.BackchannelLogoutURI`, or a
 a session that signed in to it ends (OpenID Connect Back-Channel Logout
 1.0): on sign-out, `EndSession`, the revocation of one, other or all
 sessions, a password reset, and when the user is disabled or deleted.
-For the last two, every session that signed in to the client counts.
+Relying-party membership is tracked for the lifetime of a session,
+independently of the access or refresh grant.
 The token is a JWT of type `logout+jwt`, signed like the client's ID
 tokens, with `iss`, `aud`, `iat`, `exp` two minutes later, `jti`, `sub`,
 the session's `sid` and the back-channel logout event. authent posts it
 as the `logout_token` form parameter and waits up to five seconds for
 all relying parties of a sign-out; a failure, or a status other than
 2xx, does not fail the sign-out, and the Observer gets an
-`OpBackchannelLogout` error. Redirects are not followed. Without
-`Config.HTTPClient`, only public addresses are reached, as for social
-login providers. The tokens of the client's grants stay valid; revoke
-them with `RevokeGrant` if the sign-out should end them too.
+`OpBackchannelLogout` error. Logout URIs require HTTPS and public
+addresses. Delivery uses a dedicated client with no proxy or redirects.
+The tokens of the client's grants stay valid. Revoke them with
+`RevokeGrant` if the sign-out should end them too.
+
+For deletion in an application-owned SQL transaction, authent records
+the logout job with the deletion. Call `Tenant.DeliverPendingLogouts`
+after commit or from a periodic worker. The worker claims each job before
+attempting delivery. Pending jobs expire after 24 hours.
 
 - [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
 - [RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
