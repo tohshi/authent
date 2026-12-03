@@ -42,6 +42,7 @@ func (s *Store) Check(ctx context.Context) error {
 	for _, t := range []struct{ name, cols string }{
 		{"tenants", "tenant_id, domain, disabled, settings, updated_at"},
 		{"passwords", "tenant_id, user_id, hash, updated_at"},
+		{"password_history", "tenant_id, user_id, hashes"},
 		{"totp", "tenant_id, user_id, secret, last_counter"},
 		{"recovery_codes", "tenant_id, user_id, hash"},
 		{"attempts", "tenant_id, counter_key, window_id, attempts, expires_at"},

@@ -96,6 +96,12 @@ const (
 	CodePasswordBlocked Code = "password_blocked"
 	// CodePasswordBreached is a new password found in breach data.
 	CodePasswordBreached Code = "password_breached"
+	// CodePasswordContextual advises against a context-specific password.
+	CodePasswordContextual Code = "password_contextual"
+	// CodePasswordReused rejects a current or recently used password.
+	CodePasswordReused Code = "password_reused"
+	// CodePasswordChanged asks the caller to retry a concurrent password change.
+	CodePasswordChanged Code = "password_changed"
 	// CodeAccountExists is a trusted provisioning request for an existing
 	// email, or a social login that cannot automatically link to its user.
 	CodeAccountExists Code = "account_exists"

@@ -36,6 +36,12 @@ func (s *Store) Schema() []string {
 			"updated_at " + s.pick("BIGINT", "BIGINT", "INTEGER") + " NOT NULL",
 			"PRIMARY KEY (tenant_id, user_id)",
 		}, nil)...)
+	out = append(out, s.createTable("password_history", []string{
+		"tenant_id " + s.tenantType() + " NOT NULL",
+		"user_id " + s.idRefType() + " NOT NULL",
+		"hashes " + s.pick("BYTEA", "BLOB", "BLOB") + " NOT NULL",
+		"PRIMARY KEY (tenant_id, user_id)",
+	}, nil)...)
 	out = append(out, s.createTable("totp", []string{
 		"tenant_id " + s.tenantType() + " NOT NULL",
 		"user_id " + s.idRefType() + " NOT NULL",

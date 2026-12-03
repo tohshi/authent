@@ -19,7 +19,7 @@ never stored, so a single-tenant application needs no tenant rows:
 ```go
 a, err := authent.New(authent.Config{
 	Store:    st,
-	Password: &authent.PasswordPolicy{},
+	Password: &authent.PasswordPolicy{Breaches: authent.PwnedPasswords(nil)},
 	Tenant: &authent.TenantSettings{
 		Name:    "Example",
 		Domain:  "example.com",

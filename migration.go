@@ -34,6 +34,9 @@ func (t *Tenant) migratePassword(ctx context.Context, in Password, code Code, re
 	if !account.Valid {
 		return "", code, rejected
 	}
+	if err := t.checkPasswordCompromise(ctx, "", "", in.Password); err != nil {
+		return "", code, err
+	}
 	a := t.a
 	hash, err := a.hasher.Hash(ctx, in.Password)
 	if err != nil {

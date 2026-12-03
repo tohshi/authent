@@ -475,12 +475,13 @@ func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) assessPassword(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
 	if !h.decode(w, r, &in) {
 		return
 	}
-	assessment, err := h.tenant(r).AssessPassword(r.Context(), in.Password)
+	assessment, err := h.tenant(r).AssessPasswordForEmail(r.Context(), in.Email, in.Password)
 	if err != nil {
 		h.fail(w, r, err)
 		return

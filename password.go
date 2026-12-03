@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/core"
@@ -16,33 +19,142 @@ type SignUp struct {
 	Password string
 }
 
+// PasswordContext supplies whole-password matches for a particular email.
+type PasswordContext struct {
+	Blocklist []string
+	Advisory  []string
+}
+
 // PasswordAssessment describes whether a prospective password passes the
 // effective tenant policy. It contains no password, hash, or account data.
 type PasswordAssessment struct {
 	Accepted bool `json:"accepted"`
 	Reason   Code `json:"reason,omitempty"`
+	Advisory Code `json:"advisory,omitempty"`
 }
 
 // AssessPassword checks a prospective password without storing or hashing it.
-// Password-setting flows run the same policy again when they commit a change.
 func (t *Tenant) AssessPassword(ctx context.Context, candidate string) (PasswordAssessment, error) {
+	return t.AssessPasswordForEmail(ctx, "", candidate)
+}
+
+// AssessPasswordForEmail also applies the configured context for email. An
+// empty email uses only the tenant-wide rules. It does not look up an account.
+func (t *Tenant) AssessPasswordForEmail(ctx context.Context, email, candidate string) (PasswordAssessment, error) {
 	if err := t.usable(); err != nil {
 		return PasswordAssessment{}, err
 	}
 	if !t.policy.passwordEnabled {
 		return PasswordAssessment{}, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	if len(candidate) > t.policy.newPasswordBytes {
-		return PasswordAssessment{Reason: CodePasswordTooLong}, nil
-	}
-	if err := t.policy.password.Check(ctx, candidate); err != nil {
-		mapped := policyError(err)
-		if code := CodeOf(mapped); code != "" {
-			return PasswordAssessment{Reason: code}, nil
+	if email != "" {
+		var err error
+		email, err = NormalizeEmail(email)
+		if err != nil {
+			return PasswordAssessment{}, err
 		}
-		return PasswordAssessment{}, mapped
 	}
-	return PasswordAssessment{Accepted: true}, nil
+	return t.screenPassword(ctx, email, candidate, true, func(ctx context.Context, candidate string) error {
+		return t.policy.password.Check(ctx, candidate)
+	})
+}
+
+// screenPassword shares policy and observation between assessment and writes.
+func (t *Tenant) screenPassword(ctx context.Context, email, candidate string, observe bool, check func(context.Context, string) error) (PasswordAssessment, error) {
+	result := PasswordAssessment{}
+	var err error
+	switch {
+	case len(candidate) > t.policy.newPasswordBytes:
+		result.Reason = CodePasswordTooLong
+	default:
+		err = check(ctx, candidate)
+		if err != nil {
+			err = policyError(err)
+			if code := CodeOf(err); code != "" {
+				result.Reason, err = code, nil
+			}
+		}
+		if err == nil && result.Reason == "" && email != "" && t.a.passwordRules.Context != nil {
+			result = assessPasswordContext(t.a.passwordRules.Context(email), candidate)
+		}
+	}
+	result.Accepted = err == nil && result.Reason == ""
+	if observe || result.Advisory != "" {
+		o := t.observe(OpAssessPassword)
+		o.advisory = result.Advisory
+		if result.Reason != "" {
+			_ = o.done(ctx, "", reject(ErrInvalidInput, result.Reason))
+		} else {
+			_ = o.done(ctx, "", err)
+		}
+	}
+	return result, err
+}
+
+func assessPasswordContext(rules PasswordContext, candidate string) PasswordAssessment {
+	normalized := norm.NFC.String(candidate)
+	matches := func(entry string) bool { return norm.NFC.String(entry) == normalized }
+	switch {
+	case slices.ContainsFunc(rules.Blocklist, matches):
+		return PasswordAssessment{Reason: CodePasswordBlocked}
+	case slices.ContainsFunc(rules.Advisory, matches):
+		return PasswordAssessment{Advisory: CodePasswordContextual}
+	default:
+		return PasswordAssessment{}
+	}
+}
+
+func (t *Tenant) passwordHistory(ctx context.Context, check func(string, []string) error) context.Context {
+	if keep := t.a.passwordRules.History; keep > 0 {
+		ctx = core.WithPasswordHistory(ctx, core.PasswordHistory{Keep: keep, Check: check})
+	}
+	return ctx
+}
+
+func (t *Tenant) checkPasswordReuse(ctx context.Context, subject, candidate string) (context.Context, error) {
+	keep := t.a.passwordRules.History
+	if keep == 0 {
+		return ctx, nil
+	}
+	current, previous, err := t.a.core.PasswordHistory(ctx, t.id, subject)
+	if err != nil {
+		return ctx, fmt.Errorf("authent: loading password history: %w", err)
+	}
+	previous = previous[:min(keep, len(previous))]
+	for _, hash := range append([]string{current}, previous...) {
+		if hash == "" {
+			continue
+		}
+		err := t.a.hasher.Verify(ctx, candidate, hash)
+		switch {
+		case err == nil:
+			return ctx, reject(ErrInvalidInput, CodePasswordReused)
+		case !errors.Is(err, password.ErrMismatch):
+			return ctx, fmt.Errorf("authent: verifying a previously used password: %w", err)
+		}
+	}
+	return t.passwordHistory(ctx, func(latest string, history []string) error {
+		if latest != current || !slices.Equal(history, previous) {
+			return reject(ErrConflict, CodePasswordChanged)
+		}
+		return nil
+	}), nil
+}
+
+func (t *Tenant) hashPassword(ctx context.Context, email, candidate string) (string, error) {
+	var hash string
+	result, err := t.screenPassword(ctx, email, candidate, false, func(ctx context.Context, candidate string) error {
+		var err error
+		hash, err = t.policy.password.Hash(ctx, t.a.hasher, candidate)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if result.Reason != "" {
+		return "", reject(ErrInvalidInput, result.Reason)
+	}
+	return hash, nil
 }
 
 // Credential is a closed set of authentication proofs.
@@ -149,18 +261,13 @@ func (t *Tenant) signUpExisting(ctx context.Context, email, hash string) error {
 // hashNewPassword normalizes the email of in and hashes its password
 // after checking it against the policy.
 func (t *Tenant) hashNewPassword(ctx context.Context, in SignUp) (email, hash string, err error) {
-	a := t.a
 	email, err = NormalizeEmail(in.Email)
 	if err != nil {
 		return "", "", err
 	}
-	if len(in.Password) > t.policy.newPasswordBytes {
-		// Bound the cost of normalizing new passwords.
-		return "", "", reject(ErrInvalidInput, CodePasswordTooLong)
-	}
-	hash, err = t.policy.password.Hash(ctx, a.hasher, in.Password)
+	hash, err = t.hashPassword(ctx, email, in.Password)
 	if err != nil {
-		return "", "", policyError(err)
+		return "", "", err
 	}
 	return email, hash, nil
 }
@@ -389,8 +496,34 @@ func (t *Tenant) enrolledFactors(ctx context.Context, subject string) ([]FactorK
 	return factors, nil
 }
 
-// authenticatePassword checks a password without issuing a session. It is
-// shared by sign-in and step-up, so a failed step-up never creates a session.
+func (t *Tenant) checkPasswordCompromise(ctx context.Context, subject, hash, candidate string) error {
+	rules := t.a.passwordRules
+	if !rules.ResetCompromised {
+		return nil
+	}
+	o := t.observe(OpCheckPasswordCompromise)
+	breached, err := rules.Breaches.Breached(ctx, norm.NFC.String(candidate))
+	if err != nil {
+		_ = o.done(ctx, "", err)
+		return reject(ErrUnauthenticated, CodeInvalidCredentials)
+	}
+	if !breached {
+		return o.done(ctx, "", nil)
+	}
+	if hash != "" {
+		removed, err := t.a.core.RemovePasswordIf(t.passwordHistory(ctx, nil), t.id, subject, hash)
+		if err == nil && removed {
+			err = t.revokeAll(ctx, subject)
+		}
+		if err != nil {
+			_ = o.done(ctx, "", err)
+			return reject(ErrUnauthenticated, CodeInvalidCredentials)
+		}
+	}
+	_ = o.done(ctx, "", reject(ErrInvalidInput, CodePasswordBreached))
+	return reject(ErrUnauthenticated, CodeInvalidCredentials)
+}
+
 func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, Code, error) {
 	return t.checkPassword(ctx, c, false)
 }
@@ -443,6 +576,9 @@ func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (s
 	}
 	if t.policy.verifiedEmail && !id.EmailVerified {
 		return "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
+	}
+	if err := t.checkPasswordCompromise(ctx, id.ID, hash, c.Password); err != nil {
+		return "", "", err
 	}
 	if rehash != "" {
 		if _, err := a.core.ReplacePassword(core.WithPasswordRehash(ctx), t.id, id.ID, hash, rehash); err != nil {

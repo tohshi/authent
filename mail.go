@@ -238,14 +238,19 @@ func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (
 	// Check the token before the costly hash and breach check, so that
 	// guessed tokens cost little. ResetWithToken checks it again.
 	tokenHash := pendingHash(token)
-	if err := t.flowTokenUsable(ctx, tokenHash, "reset"); err != nil {
+	owner, err := t.flowTokenOwner(ctx, tokenHash, "reset")
+	if err != nil {
 		return nil, "", err
 	}
-	hash, err := t.policy.password.Hash(ctx, a.hasher, newPassword)
+	hash, err := t.hashPassword(ctx, owner.Email, newPassword)
 	if err != nil {
-		return nil, "", policyError(err)
+		return nil, "", err
 	}
-	id, err := a.core.ResetWithToken(ctx, t.id, tokenHash, hash, a.now())
+	writeCtx, err := t.checkPasswordReuse(ctx, owner.ID, newPassword)
+	if err != nil {
+		return nil, "", err
+	}
+	id, err := a.core.ResetWithToken(writeCtx, t.id, tokenHash, hash, a.now())
 	if errors.Is(err, core.ErrNotFound) {
 		return nil, "", reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
@@ -274,28 +279,28 @@ func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (
 	return res, id, err
 }
 
-// flowTokenUsable checks that the token with hash is an unexpired token
+// flowTokenOwner checks that the token with hash is an unexpired token
 // of kind whose user exists and is not disabled. Users.SetDisabled
 // deletes the tokens of the user it disables; this check also covers a
 // token issued concurrently with it.
-func (t *Tenant) flowTokenUsable(ctx context.Context, hash, kind string) error {
+func (t *Tenant) flowTokenOwner(ctx context.Context, hash, kind string) (core.Identity, error) {
 	id, err := t.a.core.FlowToken(ctx, t.id, hash, kind, t.a.now())
 	switch {
 	case errors.Is(err, core.ErrNotFound):
-		return reject(ErrUnauthenticated, CodeInvalidFlowToken)
+		return core.Identity{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	case err != nil:
-		return fmt.Errorf("authent: reading %s token: %w", kind, err)
+		return core.Identity{}, fmt.Errorf("authent: reading %s token: %w", kind, err)
 	}
 	user, err := t.a.core.Identity(ctx, t.id, id)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
-		return reject(ErrUnauthenticated, CodeInvalidFlowToken)
+		return core.Identity{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	case err != nil:
-		return fmt.Errorf("authent: loading user of %s token: %w", kind, err)
+		return core.Identity{}, fmt.Errorf("authent: loading user of %s token: %w", kind, err)
 	case user.Disabled:
-		return reject(ErrUnauthenticated, CodeInvalidFlowToken)
+		return core.Identity{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
-	return nil
+	return user, nil
 }
 
 // VerifyEmail consumes a verification token once. The first token that
@@ -318,10 +323,10 @@ func (t *Tenant) verifyEmail(ctx context.Context, token string) error {
 	if len(token) != 43 {
 		return reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
-	if err := t.flowTokenUsable(ctx, pendingHash(token), "verify"); err != nil {
+	if _, err := t.flowTokenOwner(ctx, pendingHash(token), "verify"); err != nil {
 		return err
 	}
-	err := t.a.core.VerifyWithToken(ctx, t.id, pendingHash(token), t.a.now())
+	err := t.a.core.VerifyWithToken(t.passwordHistory(ctx, nil), t.id, pendingHash(token), t.a.now())
 	if errors.Is(err, core.ErrNotFound) {
 		return reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
