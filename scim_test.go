@@ -109,22 +109,18 @@ func TestSCIMUsers(t *testing.T) {
 	_, err = d.CreateUser(ctx, DirectoryUser{Active: true})
 	wantReject(t, err, ErrInvalidInput, CodeInvalidRequest)
 
-	// An address outside the verified domains is not verified; an
-	// existing user is linked, not changed.
-	bob, err := d.CreateUser(ctx, DirectoryUser{UserName: "bob", Email: "bob@elsewhere.example", Active: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if u, err := f.t.Users().Get(ctx, bob.ID); err != nil || u.EmailVerified {
-		t.Errorf("provisioned user outside the domains = %+v, %v", u, err)
-	}
+	_, err = d.CreateUser(ctx, DirectoryUser{UserName: "bob", Email: "bob@elsewhere.example", Active: true})
+	wantReject(t, err, ErrForbidden, CodeSCIMUnverifiedDomain)
 	carolID, _ := f.createPasswordSession(t, "carol@other.example")
-	carol, err := d.CreateUser(ctx, DirectoryUser{UserName: "carol@other.example", Active: false})
-	if err != nil || carol.ID != carolID {
-		t.Fatalf("CreateUser(existing user) = %+v, %v, want %s", carol, err, carolID)
-	}
+	_, err = d.CreateUser(ctx, DirectoryUser{UserName: "carol@other.example", Active: true})
+	wantReject(t, err, ErrForbidden, CodeSCIMUnverifiedDomain)
 	if r := role(t, f, carolID); r != "" {
-		t.Errorf("role of an inactive user = %q", r)
+		t.Errorf("role of an unrelated user = %q", r)
+	}
+	daveID, _ := f.createPasswordSession(t, "dave@example.com")
+	dave, err := d.CreateUser(ctx, DirectoryUser{UserName: "dave@example.com", Active: false})
+	if err != nil || dave.ID != daveID {
+		t.Fatalf("CreateUser(existing user) = %+v, %v, want %s", dave, err, daveID)
 	}
 
 	// Filters and pages.
@@ -134,7 +130,7 @@ func TestSCIMUsers(t *testing.T) {
 	if list, total, err := d.Users(ctx, DirectoryQuery{ExternalID: "okta-1"}); err != nil || total != 1 || list[0].ID != alice.ID {
 		t.Errorf("Users(externalId) = %+v, %d, %v", list, total, err)
 	}
-	if list, total, err := d.Users(ctx, DirectoryQuery{Offset: 1, Limit: 1}); err != nil || total != 3 || len(list) != 1 {
+	if list, total, err := d.Users(ctx, DirectoryQuery{Offset: 1, Limit: 1}); err != nil || total != 2 || len(list) != 1 {
 		t.Errorf("Users(page) = %+v, %d, %v", list, total, err)
 	}
 	_, _, err = d.Users(ctx, DirectoryQuery{Limit: 1001})
@@ -177,9 +173,9 @@ func TestSCIMUsers(t *testing.T) {
 	if alice, err = d.UpdateUser(ctx, *alice); err != nil || alice.Email != "alice@example.org" {
 		t.Errorf("UpdateUser(new address in a verified domain) = %+v, %v", alice, err)
 	}
-	carol.Email = "carol@example.com"
-	if carol, err = d.UpdateUser(ctx, *carol); err != nil || carol.Email != "carol@other.example" {
-		t.Errorf("UpdateUser(address of a user outside the domains) = %+v, %v", carol, err)
+	dave.Email = "dave@other.example"
+	if dave, err = d.UpdateUser(ctx, *dave); err != nil || dave.Email != "dave@example.com" {
+		t.Errorf("UpdateUser(address outside the domains) = %+v, %v", dave, err)
 	}
 
 	// Deleting stops provisioning and ends the membership, but keeps the
@@ -197,10 +193,10 @@ func TestSCIMUsers(t *testing.T) {
 	wantReject(t, err, ErrNotFound, CodeUserNotFound)
 	wantReject(t, d.DeleteUser(ctx, alice.ID), ErrNotFound, CodeUserNotFound)
 	// Deleting the user in authent removes it from the directory.
-	if err := f.t.Users().Delete(ctx, bob.ID); err != nil {
+	if err := f.t.Users().Delete(ctx, dave.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = d.User(ctx, bob.ID)
+	_, err = d.User(ctx, dave.ID)
 	wantReject(t, err, ErrNotFound, CodeUserNotFound)
 }
 

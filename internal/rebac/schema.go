@@ -259,6 +259,24 @@ func (s *Schema) Admits(t Tuple) bool {
 	return ok && info.admits(t)
 }
 
+// DirectObjectsOnly reports whether a relation is a direct relation to
+// concrete objects of one type, without computed grants or wildcards.
+func (s *Schema) DirectObjectsOnly(typ, rel, subjectType string) bool {
+	info, ok := s.relation(typ, rel)
+	if !ok {
+		return false
+	}
+	if _, ok := info.rewrite.(direct); !ok || len(info.allowed) == 0 {
+		return false
+	}
+	for _, subject := range info.allowed {
+		if subject.typ != subjectType || subject.relation != "" || subject.wildcard {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Schema) hasType(typ string) bool {
 	_, ok := s.types[typ]
 	return ok
