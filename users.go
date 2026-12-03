@@ -25,12 +25,13 @@ func (t *Tenant) Users() *Users { return &Users{t} }
 // Call this from trusted application code only. An address in use returns
 // CodeAccountExists. Use Tenant.SignUp for self-service registration.
 func (u *Users) CreatePassword(ctx context.Context, in SignUp) (string, error) {
+	ctx = adminOperation(ctx, "support")
 	t := u.t
 	o := t.observe(OpCreatePasswordUser)
 	if err := t.usable(); err != nil {
 		return "", o.done(ctx, "", err)
 	}
-	id, err := t.provisionUser(ctx, ProvisionUser{Email: in.Email, Password: in.Password}, true)
+	id, err := t.provisionUser(adminWrite(ctx, AdminProvisionUser, ""), ProvisionUser{Email: in.Email, Password: in.Password}, true)
 	if errors.Is(err, core.ErrExists) {
 		err = reject(ErrConflict, CodeAccountExists)
 	}
@@ -49,12 +50,13 @@ type ProvisionUser struct {
 // Provision creates an account regardless of public enrollment settings.
 // It runs the user creation hooks without sending mail or issuing a session.
 func (u *Users) Provision(ctx context.Context, in ProvisionUser) (string, error) {
+	ctx = adminOperation(ctx, "support")
 	t := u.t
 	o := t.observe(OpProvisionUser)
 	if err := t.usable(); err != nil {
 		return "", o.done(ctx, "", err)
 	}
-	id, err := t.provisionUser(ctx, in, false)
+	id, err := t.provisionUser(adminWrite(ctx, AdminProvisionUser, ""), in, false)
 	if errors.Is(err, core.ErrExists) {
 		err = reject(ErrConflict, CodeAccountExists)
 	}
@@ -66,6 +68,7 @@ func (u *Users) Provision(ctx context.Context, in ProvisionUser) (string, error)
 // has yet to enroll. Only trusted application code should call it.
 // Deliver the proof privately to the verified user, without logging it.
 func (u *Users) CreateMFAEnrollmentToken(ctx context.Context, id string) (string, time.Time, error) {
+	ctx = adminOperation(ctx, "support")
 	t := u.t
 	o := t.observe(OpCreateMFAEnrollmentToken)
 	if err := t.usable(); err != nil {
@@ -91,7 +94,7 @@ func (u *Users) CreateMFAEnrollmentToken(ctx context.Context, id string) (string
 	if enrolled {
 		return "", time.Time{}, o.done(ctx, "", reject(ErrConflict, CodeFactorAlreadyEnrolled))
 	}
-	token, expires, err := t.newEnrollmentProof(ctx, user)
+	token, expires, err := t.newEnrollmentProof(adminWrite(ctx, AdminIssueMFAEnrollmentProof, id), user)
 	return token, expires, o.done(ctx, id, err)
 }
 
@@ -102,6 +105,7 @@ func (u *Users) CreateMFAEnrollmentToken(ctx context.Context, id string) (string
 // before; while the user is disabled, no new ones are mailed.
 // With sqlstore, the users mapping must have a Disabled flag.
 func (u *Users) SetDisabled(ctx context.Context, id string, disabled bool) error {
+	ctx = adminOperation(ctx, "support")
 	o := u.t.observe(OpSetUserDisabled)
 	var targets []logoutTarget
 	if disabled {
@@ -112,7 +116,7 @@ func (u *Users) SetDisabled(ctx context.Context, id string, disabled bool) error
 	}
 	err := u.t.a.core.SetIdentityDisabled(ctx, u.t.id, id, disabled)
 	if err == nil {
-		u.t.sendLogouts(ctx, id, targets)
+		err = u.t.sendAdminLogouts(ctx, id, targets)
 	}
 	switch {
 	case errors.Is(err, core.ErrNotFound):
@@ -147,10 +151,11 @@ func (u *Users) ListSessions(ctx context.Context, id string) ([]Session, error) 
 // RevokeSession ends the user's session with the supplied Session.ID.
 // If the user exists, an unknown or foreign session ID has no effect.
 func (u *Users) RevokeSession(ctx context.Context, id, sessionID string) error {
+	ctx = adminOperation(ctx, "support")
 	o := u.t.observe(OpRevokeUserSession)
 	subject, err := u.sessionSubject(ctx, id)
 	if err == nil {
-		err = u.revokeSession(ctx, subject, sessionID)
+		err = u.revokeSession(adminWrite(ctx, AdminRevokeUserSession, sessionID), subject, sessionID)
 	}
 	return o.done(ctx, subject, err)
 }
@@ -176,12 +181,17 @@ func (u *Users) revokeSession(ctx context.Context, subject, sessionID string) er
 	if err := u.t.sessions.RevokeDevice(ctx, subject, sessionID); err != nil {
 		return err
 	}
-	u.t.backchannelLogout(ctx, subject, []string{sessionID})
-	return nil
+	targets, err := u.t.logoutTargets(ctx, subject, []string{sessionID})
+	if err != nil {
+		_ = u.t.observe(OpBackchannelLogout).done(ctx, subject, err)
+		return nil
+	}
+	return u.t.sendAdminLogouts(ctx, subject, targets)
 }
 
 // RevokeSessions ends all sessions of the user in this tenant.
 func (u *Users) RevokeSessions(ctx context.Context, id string) error {
+	ctx = adminOperation(ctx, "support")
 	o := u.t.observe(OpRevokeUserSessions)
 	subject, err := u.sessionSubject(ctx, id)
 	if err == nil {
@@ -249,15 +259,25 @@ func (u *Users) importPasswordHash(ctx context.Context, id, hash string) error {
 // that refer to them. With sqlstore.WithTx, the deletion commits with the
 // application's writes. An unknown user fails with CodeUserNotFound.
 func (u *Users) Delete(ctx context.Context, id string) error {
+	ctx = adminOperation(ctx, "support")
 	o := u.t.observe(OpDeleteUser)
 	// The grants that name the relying parties go with the user.
+	ctx = adminWrite(ctx, AdminDeleteUser, id)
+	if p := u.t.policy.orgs; p != nil {
+		ctx = membershipAudit(ctx, p.Roles, "")
+	}
 	writeCtx, targets, err := u.t.prepareUserDeletion(ctx, id)
 	if err != nil {
 		return o.done(ctx, id, err)
 	}
 	err = u.t.a.core.DeleteIdentity(writeCtx, u.t.id, id)
 	if err == nil {
-		u.t.sendLogouts(ctx, id, targets)
+		if _, separate := u.t.a.sessionStore.(auditedSessions); separate {
+			err = u.t.sessions.RevokeAll(core.WithSessionEvent(ctx, core.AccountSessionRevoked), id)
+		}
+		if err == nil {
+			err = u.t.sendAdminLogouts(ctx, id, targets)
+		}
 	}
 	switch {
 	case errors.Is(err, core.ErrNotFound):

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 )
 
@@ -74,7 +75,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, tenant string, k core.APIKey) 
 			k.CreatedAt.UnixNano(), k.ExpiresAt.UnixNano()); err != nil {
 			return fmt.Errorf("sqlstore: creating API key: %w", err)
 		}
-		return nil
+		return s.auditChange(ctx, tx, authent.AdminIssueAPIKey, tenant, apiKeyOrganization(k), k.ID, authent.AdminAuditDetails{RelatedID: k.OwnerID})
 	})
 }
 
@@ -116,14 +117,21 @@ func (s *Store) APIKeys(ctx context.Context, tenant, ownerType, ownerID string) 
 }
 
 func (s *Store) RevokeAPIKey(ctx context.Context, tenant, id string, at time.Time) error {
-	if _, err := s.APIKey(ctx, tenant, id); err != nil {
-		return err
-	}
-	q := s.rebind("UPDATE " + s.table("api_keys") + " SET revoked_at = ? WHERE tenant_id = ? AND key_id = ? AND revoked_at = 0")
-	if _, err := s.conn(ctx).ExecContext(ctx, q, at.UnixNano(), tenant, id); err != nil {
-		return fmt.Errorf("sqlstore: revoking API key: %w", err)
-	}
-	return nil
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		k, err := s.apiKey(ctx, tx, tenant, id)
+		if err != nil {
+			return err
+		}
+		q := s.rebind("UPDATE " + s.table("api_keys") + " SET revoked_at = ? WHERE tenant_id = ? AND key_id = ? AND revoked_at = 0")
+		result, err := tx.ExecContext(ctx, q, at.UnixNano(), tenant, id)
+		if err != nil {
+			return fmt.Errorf("sqlstore: revoking API key: %w", err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		return s.auditChange(ctx, tx, authent.AdminRevokeAPIKey, tenant, apiKeyOrganization(k), k.ID, authent.AdminAuditDetails{RelatedID: k.OwnerID})
+	})
 }
 
 // deleteAPIKeys deletes the keys of an owner in tx.
@@ -133,4 +141,11 @@ func (s *Store) deleteAPIKeys(ctx context.Context, tx Connection, tenant, ownerT
 		return fmt.Errorf("sqlstore: deleting API keys: %w", err)
 	}
 	return nil
+}
+
+func apiKeyOrganization(k core.APIKey) string {
+	if k.OwnerType == core.OrganizationType {
+		return k.OwnerID
+	}
+	return ""
 }

@@ -3,10 +3,12 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 )
 
@@ -77,7 +79,7 @@ func (s *Store) CreateSCIMConnection(ctx context.Context, tenant string, c core.
 		if _, err := tx.ExecContext(ctx, q, tenant, c.ID, c.Organization, c.TokenHash, nonNil(c.Settings), c.CreatedAt.UnixNano()); err != nil {
 			return fmt.Errorf("sqlstore: creating SCIM connection: %w", err)
 		}
-		return nil
+		return s.auditChange(ctx, tx, authent.AdminCreateSCIMConnection, tenant, c.Organization, c.ID, authent.AdminAuditDetails{ConnectionID: c.ID, ChangedPolicyFields: scimPolicyFields(nil, c.Settings)})
 	})
 }
 
@@ -142,8 +144,17 @@ func (s *Store) SCIMConnections(ctx context.Context, tenant, org string) ([]core
 
 func (s *Store) UpdateSCIMConnection(ctx context.Context, tenant string, c core.SCIMConnection) error {
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if _, err := s.lockSCIMConnection(ctx, tx, tenant, c.ID, true); err != nil {
+		previous, err := s.lockSCIMConnection(ctx, tx, tenant, c.ID, true)
+		if err != nil {
 			return err
+		}
+		action := authent.AdminUpdateSCIMConnection
+		switch authent.AdminAuditAction(core.AdminOperationFrom(ctx).Action) {
+		case authent.AdminUpdateSCIMConnection:
+			c.TokenHash = previous.TokenHash
+		case authent.AdminRotateSCIMToken:
+			action = authent.AdminRotateSCIMToken
+			c.Settings = previous.Settings
 		}
 		q := s.rebind("SELECT conn_id FROM " + s.table("scim_connections") + " WHERE tenant_id = ? AND token_hash = ? AND conn_id <> ?")
 		var other string
@@ -157,16 +168,20 @@ func (s *Store) UpdateSCIMConnection(ctx context.Context, tenant string, c core.
 		if _, err := tx.ExecContext(ctx, q, c.TokenHash, nonNil(c.Settings), tenant, c.ID); err != nil {
 			return fmt.Errorf("sqlstore: updating SCIM connection: %w", err)
 		}
-		return nil
+		return s.auditChange(ctx, tx, action, tenant, previous.Organization, c.ID, authent.AdminAuditDetails{ConnectionID: c.ID, ChangedPolicyFields: scimPolicyFields(previous.Settings, c.Settings)})
 	})
 }
 
 func (s *Store) DeleteSCIMConnection(ctx context.Context, tenant, id string) error {
 	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if _, err := s.lockSCIMConnection(ctx, tx, tenant, id, true); err != nil {
+		c, err := s.lockSCIMConnection(ctx, tx, tenant, id, true)
+		if err != nil {
 			return err
 		}
-		return s.deleteSCIMConnection(ctx, tx, tenant, "conn_id", id)
+		if err := s.deleteSCIMConnection(ctx, tx, tenant, "conn_id", id); err != nil {
+			return err
+		}
+		return s.auditChange(ctx, tx, authent.AdminDeleteSCIMConnection, tenant, c.Organization, id, authent.AdminAuditDetails{ConnectionID: id})
 	})
 }
 
@@ -203,7 +218,8 @@ func scanSCIMResource(row Row) (core.SCIMResource, error) {
 
 func (s *Store) PutSCIMResource(ctx context.Context, tenant string, r core.SCIMResource) (int64, error) {
 	err := s.inTx(ctx, func(ctx context.Context, tx Connection) error {
-		if _, err := s.lockSCIMConnection(ctx, tx, tenant, r.Connection, false); err != nil {
+		c, err := s.lockSCIMConnection(ctx, tx, tenant, r.Connection, false)
+		if err != nil {
 			return err
 		}
 		if r.Type == core.SCIMUser {
@@ -238,7 +254,18 @@ func (s *Store) PutSCIMResource(ctx context.Context, tenant string, r core.SCIMR
 		if err != nil {
 			return fmt.Errorf("sqlstore: writing SCIM resource: %w", err)
 		}
-		return nil
+		action := authent.AdminUpdateSCIMGroup
+		switch {
+		case r.Type == core.SCIMUser && r.Version == 0:
+			action = authent.AdminCreateSCIMUser
+		case r.Type == core.SCIMUser && scimActive(old.Data) && !scimActive(r.Data):
+			action = authent.AdminDeactivateSCIMUser
+		case r.Type == core.SCIMUser:
+			action = authent.AdminUpdateSCIMUser
+		case r.Version == 0:
+			action = authent.AdminCreateSCIMGroup
+		}
+		return s.auditChange(ctx, tx, action, tenant, c.Organization, r.ID, authent.AdminAuditDetails{ConnectionID: c.ID})
 	})
 	if err != nil {
 		if r.Version == 0 && !errors.Is(err, core.ErrNotFound) && !errors.Is(err, core.ErrExists) {
@@ -299,16 +326,35 @@ func (s *Store) SCIMResources(ctx context.Context, tenant, conn, typ string, f c
 }
 
 func (s *Store) DeleteSCIMResource(ctx context.Context, tenant, conn, typ, id string) error {
-	if _, err := s.SCIMResource(ctx, tenant, conn, typ, id); err != nil {
-		return err
-	}
-	q := s.rebind("DELETE FROM " + s.table("scim_resources") + " WHERE tenant_id = ? AND conn_id = ? AND resource_type = ? AND resource_id = ?")
-	res, err := s.conn(ctx).ExecContext(ctx, q, tenant, conn, typ, id)
-	if err != nil {
-		return fmt.Errorf("sqlstore: deleting SCIM resource: %w", err)
-	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return core.ErrNotFound
-	}
-	return nil
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		c, err := s.lockSCIMConnection(ctx, tx, tenant, conn, false)
+		if err != nil {
+			return err
+		}
+		if _, err := s.SCIMResource(ctx, tenant, conn, typ, id); err != nil {
+			return err
+		}
+		q := s.rebind("DELETE FROM " + s.table("scim_resources") + " WHERE tenant_id = ? AND conn_id = ? AND resource_type = ? AND resource_id = ?")
+		res, err := tx.ExecContext(ctx, q, tenant, conn, typ, id)
+		if err != nil {
+			return fmt.Errorf("sqlstore: deleting SCIM resource: %w", err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return core.ErrNotFound
+		}
+		action := authent.AdminDeleteSCIMGroup
+		if typ == core.SCIMUser {
+			action = authent.AdminDeleteSCIMUser
+		}
+		return s.auditChange(ctx, tx, action, tenant, c.Organization, id, authent.AdminAuditDetails{ConnectionID: conn})
+	})
+}
+
+func scimPolicyFields(old, next []byte) []string {
+	return changedAuditFields(auditSettings(old), auditSettings(next), "DefaultRole", "GroupRoles")
+}
+
+func scimActive(data []byte) bool {
+	var user struct{ Active bool }
+	return json.Unmarshal(data, &user) == nil && user.Active
 }

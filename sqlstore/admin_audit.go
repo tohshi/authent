@@ -3,14 +3,17 @@ package sqlstore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
+	"github.com/tohshi/authent/rebac"
 )
 
 const adminAuditCols = "tenant_id, event_id, version, occurred_at, action, actor_kind, actor_id, organization_id, resource_id, outcome, request_id, details"
@@ -57,20 +60,69 @@ func (s *Store) RecordAdminAuditAttempt(ctx context.Context, action authent.Admi
 	default:
 		return fmt.Errorf("sqlstore: invalid admin audit attempt outcome")
 	}
-	switch action {
-	case authent.AdminUpdateTenantSettings:
-		if target.ResourceID != target.Tenant {
-			return fmt.Errorf("sqlstore: invalid tenant audit target")
-		}
-	case authent.AdminRemoveUserFactors:
-	default:
+	if !validAdminAction(action) {
 		return fmt.Errorf("sqlstore: invalid admin audit action")
+	}
+	return s.recordAdminBoundary(ctx, action, target, outcome)
+}
+
+// RecordAdminAuditRead records a completed privileged read at the application
+// boundary. Call it after applying authorization and before disclosing data.
+func (s *Store) RecordAdminAuditRead(ctx context.Context, action authent.AdminAuditAction, target authent.AdminAuditTarget) error {
+	switch action {
+	case authent.AdminReadUser, authent.AdminReadUserSessions, authent.AdminReadOrganization, authent.AdminReadOAuthClient, authent.AdminReadAPIKey, authent.AdminReadSCIMConnection:
+		return s.recordAdminBoundary(ctx, action, target, authent.AdminAuditSucceeded)
+	default:
+		return fmt.Errorf("sqlstore: invalid admin audit read action")
+	}
+}
+
+func (s *Store) recordAdminBoundary(ctx context.Context, action authent.AdminAuditAction, target authent.AdminAuditTarget, outcome authent.AdminAuditOutcome) error {
+	if action == authent.AdminUpdateTenantSettings && target.ResourceID != target.Tenant {
+		return fmt.Errorf("sqlstore: invalid tenant audit target")
 	}
 	if !validAuditTargetID(target.Tenant, 64) || !validAuditTargetID(target.ResourceID, 255) ||
 		target.Organization != "" && !validAuditTargetID(target.Organization, 255) {
 		return fmt.Errorf("sqlstore: invalid admin audit target ID")
 	}
 	return s.writeAdminAudit(ctx, s.db, action, target, outcome, nil)
+}
+
+func validAdminAction(action authent.AdminAuditAction) bool {
+	switch action {
+	case authent.AdminUpdateTenantSettings, authent.AdminRemoveUserFactors,
+		authent.AdminCreateOrganization, authent.AdminRenameOrganization, authent.AdminUpdateOrganizationSettings,
+		authent.AdminDeleteOrganization, authent.AdminAddDomain, authent.AdminVerifyDomain,
+		authent.AdminRemoveDomain, authent.AdminCreateInvitation, authent.AdminRenewInvitation,
+		authent.AdminRevokeInvitation, authent.AdminAcceptInvitation, authent.AdminChangeMembership,
+		authent.AdminCreateSCIMConnection, authent.AdminUpdateSCIMConnection, authent.AdminRotateSCIMToken,
+		authent.AdminDeleteSCIMConnection, authent.AdminCreateSCIMUser, authent.AdminUpdateSCIMUser,
+		authent.AdminDeactivateSCIMUser, authent.AdminDeleteSCIMUser, authent.AdminCreateSCIMGroup,
+		authent.AdminUpdateSCIMGroup, authent.AdminDeleteSCIMGroup, authent.AdminCreateOAuthClient,
+		authent.AdminReplaceOAuthClient, authent.AdminDeleteOAuthClient, authent.AdminIssueRegistrationToken, authent.AdminConsumeRegistrationToken,
+		authent.AdminStageSigningKey, authent.AdminActivateSigningKey, authent.AdminRetireSigningKey,
+		authent.AdminRemoveSigningKey, authent.AdminIssueAPIKey, authent.AdminRevokeAPIKey,
+		authent.AdminProvisionUser, authent.AdminSuspendUser, authent.AdminEnableUser,
+		authent.AdminDeleteUser, authent.AdminRequirePasswordReset, authent.AdminIssueMFAEnrollmentProof,
+		authent.AdminRevokeUserSession, authent.AdminRevokeUserSessions, authent.AdminQueueLogout,
+		authent.AdminNotifyLogout, authent.AdminUpdateUserEmail, authent.AdminReadUser,
+		authent.AdminReadUserSessions, authent.AdminReadOrganization, authent.AdminReadOAuthClient,
+		authent.AdminReadAPIKey, authent.AdminReadSCIMConnection:
+		return true
+	}
+	return false
+}
+
+func (s *Store) auditChange(ctx context.Context, tx Connection, action authent.AdminAuditAction, tenant, org, id string, details authent.AdminAuditDetails) error {
+	op := core.AdminOperationFrom(ctx)
+	details.OperationID, details.Origin = op.ID, op.Origin
+	if details.ConnectionID == "" {
+		details.ConnectionID = op.ConnectionID
+	}
+	if org == "" {
+		org = op.Organization
+	}
+	return s.writeAdminAudit(ctx, tx, action, authent.AdminAuditTarget{Tenant: tenant, Organization: org, ResourceID: id}, authent.AdminAuditSucceeded, &details)
 }
 
 func validAuditTargetID(id string, maxBytes int) bool {
@@ -137,4 +189,116 @@ func changedTenantPolicyFields(old, next []byte) []string {
 		}
 	}
 	return fields
+}
+
+func changedAuditFields(before, after map[string]json.RawMessage, allowlist ...string) []string {
+	var fields []string
+	for _, name := range allowlist {
+		if !bytes.Equal(before[name], after[name]) {
+			fields = append(fields, name)
+		}
+	}
+	return fields
+}
+
+func organizationAuditDetails(old, next []byte) authent.AdminAuditDetails {
+	before, after := auditSettings(old), auditSettings(next)
+	details := authent.AdminAuditDetails{ChangedPolicyFields: changedAuditFields(before, after, "join_role", "provider", "require_mfa", "require_provider", "saml")}
+	oldCertificates := certificateFingerprints(before["saml"])
+	newCertificates := certificateFingerprints(after["saml"])
+	if !slices.Equal(oldCertificates, newCertificates) {
+		details.OldCertificateFingerprints, details.NewCertificateFingerprints = oldCertificates, newCertificates
+	}
+	return details
+}
+
+func auditSettings(data []byte) map[string]json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return nil
+	}
+	return fields
+}
+
+func certificateFingerprints(data []byte) []string {
+	var cfg struct {
+		Certificates [][]byte `json:"certificates"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return nil
+	}
+	var hashes []string
+	for _, der := range cfg.Certificates {
+		hashes = append(hashes, fmt.Sprintf("%x", sha256.Sum256(der)))
+	}
+	slices.Sort(hashes)
+	return hashes
+}
+
+func auditRole(tuples []rebac.Tuple, ranks []string) string {
+	if role := core.BestRole(tuples, ranks); role != "" {
+		return role
+	}
+	// Keep a role that was removed from the policy but is still stored.
+	var role string
+	for _, tuple := range tuples {
+		if role == "" || tuple.Relation < role {
+			role = tuple.Relation
+		}
+	}
+	return role
+}
+
+func (s *Store) auditMembership(ctx context.Context, tx Connection, tenant, org, user string, before, after []rebac.Tuple, rev rebac.Revision) error {
+	ranks := core.AdminOperationFrom(ctx).Roles
+	oldRole, newRole := auditRole(before, ranks), auditRole(after, ranks)
+	oldRoles, newRoles := membershipRoles(before), membershipRoles(after)
+	if oldRole == newRole && slices.Equal(oldRoles, newRoles) {
+		return nil
+	}
+	return s.auditChange(ctx, tx, authent.AdminChangeMembership, tenant, org, user, authent.AdminAuditDetails{
+		OldRole: oldRole, NewRole: newRole, OldRoles: oldRoles, NewRoles: newRoles, Revision: rev,
+	})
+}
+
+func membershipRoles(tuples []rebac.Tuple) []string {
+	roles := make([]string, 0, len(tuples))
+	for _, tuple := range tuples {
+		roles = append(roles, tuple.Relation)
+	}
+	slices.Sort(roles)
+	return slices.Compact(roles)
+}
+
+// RecordAdminLogoutDelivery records the result of an administrative notification
+// attempt after the local write committed. The relying party's HTTP response
+// indicates delivery only.
+func (s *Store) RecordAdminLogoutDelivery(ctx context.Context, tenant, subject, client string, delivered bool) error {
+	op := core.AdminOperationFrom(ctx)
+	if op.ID == "" || op.Origin != "support" {
+		return fmt.Errorf("sqlstore: missing admin logout attribution")
+	}
+	outcome := authent.AdminAuditFailed
+	if delivered {
+		outcome = authent.AdminAuditSucceeded
+	}
+	return s.writeAdminAudit(ctx, s.db, authent.AdminNotifyLogout,
+		authent.AdminAuditTarget{Tenant: tenant, ResourceID: subject}, outcome,
+		&authent.AdminAuditDetails{OperationID: op.ID, Origin: op.Origin, RelatedID: client, LogoutJobID: op.RelatedID})
+}
+
+// RecordAdminSessionRevocation records a revocation observed in a separate
+// session store. There is no shared transaction across the two stores.
+func (s *Store) RecordAdminSessionRevocation(ctx context.Context, tenant, subject string) error {
+	op := core.AdminOperationFrom(ctx)
+	if op.ID == "" || op.Origin != "support" {
+		return fmt.Errorf("sqlstore: missing admin session revocation attribution")
+	}
+	action := authent.AdminRevokeUserSessions
+	if op.Action == string(authent.AdminRevokeUserSession) {
+		action = authent.AdminRevokeUserSession
+	} else {
+		op.ResourceID = ""
+	}
+	return s.auditChange(ctx, s.conn(ctx), action, tenant, "", subject, authent.AdminAuditDetails{RelatedID: op.ResourceID})
 }

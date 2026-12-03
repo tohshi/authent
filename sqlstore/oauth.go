@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 )
 
@@ -38,12 +39,13 @@ func (s *Store) OAuth(ctx context.Context, tenant, kind, key string) (core.OAuth
 
 func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecord) error {
 	change := core.ProviderTokenChangeFrom(ctx)
+	admin := oauthAdminOperation(ctx, r.Kind)
 	kind := oauthAccountEvent(ctx, r)
 	eventSubject := r.Subject
 	if r.Kind == "device" && core.DeviceConsent(ctx) != "" {
 		kind, eventSubject = core.AccountOAuthConsented, core.DeviceConsent(ctx)
 	}
-	if kind == "" && change.Link == nil && change.Legacy == nil && (r.Version != 0 || r.Subject == "" && s.dialect != MySQL) {
+	if admin.Action == "" && kind == "" && change.Link == nil && change.Legacy == nil && (r.Version != 0 || r.Subject == "" && s.dialect != MySQL) {
 		return s.writeOAuth(ctx, s.conn(ctx), tenant, r)
 	}
 	// Serialize new subject-owned rows against deletion of the identity.
@@ -78,7 +80,24 @@ func (s *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecor
 			}
 		}
 		if kind != "" {
-			return s.writeAccountEvent(ctx, tx, tenant, eventSubject, kind, "")
+			if err := s.writeAccountEvent(ctx, tx, tenant, eventSubject, kind, ""); err != nil {
+				return err
+			}
+		}
+		if admin.Action == "" {
+			return nil
+		}
+		action := authent.AdminAuditAction(admin.Action)
+		details := authent.AdminAuditDetails{ChangedPolicyFields: admin.PolicyFields, RelatedID: admin.RelatedID,
+			GrantsAndConsentInvalidated: action == authent.AdminReplaceOAuthClient || action == authent.AdminDeleteOAuthClient}
+		if action == authent.AdminQueueLogout {
+			details.LogoutJobID = r.Key
+		}
+		if err := s.auditChange(ctx, tx, action, tenant, "", admin.ResourceID, details); err != nil {
+			return err
+		}
+		if action == authent.AdminActivateSigningKey && admin.RelatedID != "" {
+			return s.auditChange(ctx, tx, authent.AdminRetireSigningKey, tenant, "", admin.RelatedID, authent.AdminAuditDetails{RelatedID: admin.ResourceID})
 		}
 		return nil
 	})
@@ -143,4 +162,21 @@ func (s *Store) writeOAuth(ctx context.Context, tx Connection, tenant string, r 
 		return core.ErrOAuthChanged
 	}
 	return err
+}
+
+func oauthAdminOperation(ctx context.Context, kind string) core.AdminOperation {
+	op := core.AdminOperationFrom(ctx)
+	action := authent.AdminAuditAction(op.Action)
+	switch {
+	case kind == "client" && (action == authent.AdminCreateOAuthClient || action == authent.AdminReplaceOAuthClient || action == authent.AdminDeleteOAuthClient):
+		return op
+	case kind == "logout_job" && action == authent.AdminQueueLogout:
+		op.RelatedID = ""
+		return op
+	case kind == "keys" && (action == authent.AdminStageSigningKey || action == authent.AdminActivateSigningKey || action == authent.AdminRemoveSigningKey):
+		return op
+	case kind == "initial_token" && (action == authent.AdminIssueRegistrationToken || action == authent.AdminConsumeRegistrationToken):
+		return op
+	}
+	return core.AdminOperation{}
 }

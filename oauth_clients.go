@@ -138,6 +138,7 @@ func (t *Tenant) Clients() *OAuthClients { return &OAuthClients{t} }
 // Set registers or replaces an OAuth client. Replacing a
 // registration invalidates grants and consents from that registration.
 func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
+	ctx = adminOperation(ctx, "admin")
 	if !validClient(c) {
 		return reject(ErrInvalidInput, CodeInvalidRequest)
 	}
@@ -158,7 +159,7 @@ func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
 		sum := sha256.Sum256([]byte(c.Secret))
 		reg.SecretHash = sum[:]
 	}
-	return keyChange(oauthWrite(ctx, m.t, r, reg))
+	return keyChange(writeOAuthRegistration(ctx, m.t, r, reg))
 }
 
 func validClient(c OAuthClient) bool {
@@ -194,6 +195,7 @@ func validClient(c OAuthClient) bool {
 
 // Delete removes a registered OAuth client.
 func (m *OAuthClients) Delete(ctx context.Context, id string) error {
+	ctx = adminOperation(ctx, "admin")
 	r, err := m.t.a.core.OAuth(ctx, m.t.id, "client", pendingHash(id))
 	if errors.Is(err, core.ErrNotFound) {
 		return reject(ErrNotFound, CodeInvalidClient)
@@ -202,7 +204,7 @@ func (m *OAuthClients) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	r.Data = nil
-	return keyChange(m.t.a.core.WriteOAuth(ctx, m.t.id, r))
+	return keyChange(m.t.a.core.WriteOAuth(adminWrite(ctx, AdminDeleteOAuthClient, id), m.t.id, r))
 }
 
 func (t *Tenant) oauthClient(ctx context.Context, id string) (registeredClient, error) {
@@ -334,4 +336,36 @@ func (c registeredClient) redirectURI(raw string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func writeOAuthRegistration(ctx context.Context, t *Tenant, row core.OAuthRecord, next registeredClient) error {
+	action := AdminCreateOAuthClient
+	var previous registeredClient
+	if row.Version != 0 {
+		action = AdminReplaceOAuthClient
+		// Set can replace any existing record, including a legacy registration.
+		_ = json.Unmarshal(row.Data, &previous)
+	}
+	var fields []string
+	for _, field := range []struct {
+		name    string
+		changed bool
+	}{
+		{"Public", previous.Public != next.Public},
+		{"GrantTypes", !slices.Equal(previous.grantTypes(), next.grantTypes())},
+		{"Scopes", !slices.Equal(previous.Scopes, next.Scopes)},
+		{"RedirectURIs", !slices.Equal(previous.RedirectURIs, next.RedirectURIs)},
+		{"PostLogoutRedirectURIs", !slices.Equal(previous.PostLogoutRedirectURIs, next.PostLogoutRedirectURIs)},
+		{"IDTokenSigningAlg", previous.idTokenAlg() != next.idTokenAlg()},
+		{"DPoPBoundAccessTokens", previous.DPoPBoundAccessTokens != next.DPoPBoundAccessTokens},
+		{"BackchannelLogoutURI", previous.BackchannelLogoutURI != next.BackchannelLogoutURI},
+		{"ClientAuthentication", !slices.Equal(previous.SecretHash, next.SecretHash) || !slices.Equal(previous.JWKS, next.JWKS)},
+	} {
+		if field.changed {
+			fields = append(fields, field.name)
+		}
+	}
+	op := core.AdminOperationFrom(adminWrite(ctx, action, next.ID))
+	op.PolicyFields = fields
+	return oauthWrite(core.WithAdminOperation(ctx, op), t, row, next)
 }

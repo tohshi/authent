@@ -227,6 +227,7 @@ func (a *Auth) CreateTenant(ctx context.Context, id string, s TenantSettings) (*
 // Session use is subject to the updated policy. Use Users.RevokeSessions
 // to permanently end a user's sessions.
 func (t *Tenant) UpdateSettings(ctx context.Context, s TenantSettings) (*Tenant, error) {
+	ctx = adminOperation(ctx, "admin")
 	a := t.a
 	if t.id == DefaultTenantID {
 		return nil, reject(ErrInvalidInput, CodeDefaultTenant)

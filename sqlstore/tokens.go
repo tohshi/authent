@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tohshi/authent"
 	"github.com/tohshi/authent/internal/core"
 )
 
@@ -33,11 +34,25 @@ func (s *Store) issueToken(ctx context.Context, tenant, id, kind, hash, password
 		return err
 	}
 	q := s.rebind("INSERT INTO " + s.table("flow_tokens") + " (tenant_id, token_hash, user_id, kind, password_hash, expires_at) VALUES (?,?,?,?,?,?)")
-	_, err = s.conn(ctx).ExecContext(ctx, q, tenant, hash, arg, kind, passwordHash, expires.UnixNano())
-	if err != nil {
-		return fmt.Errorf("sqlstore: issuing flow token: %w", err)
+	write := func(ctx context.Context, conn Connection) error {
+		_, err := conn.ExecContext(ctx, q, tenant, hash, arg, kind, passwordHash, expires.UnixNano())
+		if err != nil {
+			return fmt.Errorf("sqlstore: issuing flow token: %w", err)
+		}
+		return nil
 	}
-	return nil
+	if core.AdminOperationFrom(ctx).Action != string(authent.AdminIssueMFAEnrollmentProof) {
+		return write(ctx, s.conn(ctx))
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx Connection) error {
+		if _, err := s.lockIdentity(ctx, tx, tenant, id); err != nil {
+			return err
+		}
+		if err := write(ctx, tx); err != nil {
+			return err
+		}
+		return s.auditChange(ctx, tx, authent.AdminIssueMFAEnrollmentProof, tenant, "", id, authent.AdminAuditDetails{})
+	})
 }
 
 // FlowToken returns the user ID of an unexpired token of kind without

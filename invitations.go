@@ -55,6 +55,7 @@ func invitation(c core.Invitation) *Invitation {
 // address and the invitation has not expired; ResendInvitation sends it
 // again. If the Mailer fails, no invitation is kept.
 func (o *Organizations) Invite(ctx context.Context, org string, in Invite) (*Invitation, error) {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpInvite)
 	inv, err := o.invite(ctx, org, in)
 	return inv, obs.done(ctx, "", err)
@@ -112,7 +113,9 @@ func (o *Organizations) invite(ctx context.Context, org string, in Invite) (*Inv
 		return nil, fmt.Errorf("authent: creating invitation: %w", err)
 	}
 	if err := o.sendInvitation(ctx, c, token); err != nil {
-		if delErr := a.core.DeleteInvitation(ctx, o.t.id, c.ID); delErr != nil && !errors.Is(delErr, core.ErrNotFound) {
+		operation := core.AdminOperationFrom(ctx)
+		operation.Origin = "invitation_delivery"
+		if delErr := a.core.DeleteInvitation(core.WithAdminOperation(ctx, operation), o.t.id, c.ID); delErr != nil && !errors.Is(delErr, core.ErrNotFound) {
 			err = errors.Join(err, fmt.Errorf("authent: deleting unsent invitation: %w", delErr))
 		}
 		return nil, err
@@ -176,6 +179,7 @@ func (o *Organizations) loadInvitation(ctx context.Context, org, id string) (cor
 // token of the earlier mail stops working. An unknown invitation, or one
 // of another organization, fails with CodeInvitationNotFound.
 func (o *Organizations) ResendInvitation(ctx context.Context, org, id string) (*Invitation, error) {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpResendInvitation)
 	inv, err := o.resendInvitation(ctx, org, id)
 	return inv, obs.done(ctx, "", err)
@@ -211,6 +215,7 @@ func (o *Organizations) resendInvitation(ctx context.Context, org, id string) (*
 // its token no longer works. An unknown invitation, or one of another
 // organization, fails with CodeInvitationNotFound.
 func (o *Organizations) RevokeInvitation(ctx context.Context, org, id string) error {
+	ctx = adminOperation(ctx, "admin")
 	obs := o.t.observe(OpRevokeInvitation)
 	err := o.revokeInvitation(ctx, org, id)
 	return obs.done(ctx, "", err)
@@ -256,6 +261,7 @@ type InvitationAcceptance struct {
 // address that has no user fails with CodeUserNotFound, and the
 // invitation stays, so that the user can sign up and accept it.
 func (t *Tenant) AcceptInvitation(ctx context.Context, in InvitationAcceptance) (*Membership, error) {
+	ctx = adminOperation(ctx, "invitation")
 	o := t.observe(OpAcceptInvitation)
 	m, err := t.acceptInvitation(ctx, in)
 	subject := ""

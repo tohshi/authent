@@ -179,6 +179,17 @@ func (t *Tenant) sendLogouts(ctx context.Context, subject string, targets []logo
 		wg.Go(func() {
 			err := t.sendLogout(ctx, subject, target)
 			_ = t.observe(OpBackchannelLogout).done(ctx, subject, err)
+			if core.AdminOperationFrom(ctx).Origin == "support" {
+				if audit, ok := t.a.core.(interface {
+					RecordAdminLogoutDelivery(context.Context, string, string, string, bool) error
+				}); ok {
+					auditCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), logoutTimeout)
+					defer stop()
+					if auditErr := audit.RecordAdminLogoutDelivery(auditCtx, t.id, subject, target.client.ID, err == nil); auditErr != nil {
+						_ = t.observe(OpRecordAdminAudit).done(ctx, subject, auditErr)
+					}
+				}
+			}
 		})
 	}
 	wg.Wait()
@@ -252,6 +263,5 @@ func (t *Tenant) revokeAll(ctx context.Context, subject string) error {
 	if targetErr != nil {
 		_ = t.observe(OpBackchannelLogout).done(ctx, subject, targetErr)
 	}
-	t.sendLogouts(ctx, subject, targets)
-	return nil
+	return t.sendAdminLogouts(ctx, subject, targets)
 }

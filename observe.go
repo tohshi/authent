@@ -52,6 +52,7 @@ type Event struct {
 type Op string
 
 const (
+	OpRecordAdminAudit        Op = "record_admin_audit"
 	OpRecordAccountEvent      Op = "record_account_event"
 	OpSignUp                  Op = "sign_up"
 	OpAssessPassword          Op = "assess_password"

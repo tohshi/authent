@@ -66,8 +66,8 @@ application code can use `tenant.Users()` to create, list, suspend and
 delete users and revoke their sessions. [Getting started](docs/getting-started.md)
 Use `TenantSettings.Policy` for tenant-specific enrollment, password rules,
 MFA, and token lifetimes. [Tenant policy guide](docs/tenants.md#account-and-authentication-policy)
-With SQL storage, tenant settings updates and administrator-initiated MFA
-removal have a durable audit history. [Admin audit](docs/observability.md#durable-admin-audit-events)
+With SQL storage, management operations have a durable audit history that
+covers tenant, organization, SCIM, OAuth, API key and user support changes. [Admin audit](docs/observability.md#durable-admin-audit-events)
 
 ## Guides
 

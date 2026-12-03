@@ -83,7 +83,7 @@ func (s auditedSessions) DeleteSession(ctx context.Context, tenant, key string, 
 		return err
 	}
 	if r.Subject != "" {
-		return s.audit.RecordAccountEvent(ctx, tenant, r.Subject, core.AccountSessionRevoked, "")
+		return s.recordRevocation(ctx, tenant, r.Subject)
 	}
 	return nil
 }
@@ -100,7 +100,19 @@ func (s auditedSessions) DeleteSessions(ctx context.Context, tenant, subject str
 		return err
 	}
 	if len(sessions) != 0 {
-		return s.audit.RecordAccountEvent(ctx, tenant, subject, core.AccountSessionRevoked, "")
+		return s.recordRevocation(ctx, tenant, subject)
 	}
 	return nil
+}
+
+func (s auditedSessions) recordRevocation(ctx context.Context, tenant, subject string) error {
+	err := s.audit.RecordAccountEvent(ctx, tenant, subject, core.AccountSessionRevoked, "")
+	if core.AdminOperationFrom(ctx).Origin == "support" {
+		if audit, ok := s.audit.(interface {
+			RecordAdminSessionRevocation(context.Context, string, string) error
+		}); ok {
+			return errors.Join(err, audit.RecordAdminSessionRevocation(ctx, tenant, subject))
+		}
+	}
+	return err
 }
