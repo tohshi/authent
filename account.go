@@ -92,8 +92,11 @@ func (t *Tenant) changePassword(ctx context.Context, token string, in PasswordCh
 	if !t.policy.passwordEnabled {
 		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, err := t.recentSession(ctx, token, ReauthenticatePassword)
+	s, state, err := t.observedSessionState(ctx, token)
 	if err != nil {
+		return "", err
+	}
+	if err := t.checkReauthentication(ctx, state, ReauthenticatePassword); err != nil {
 		return "", err
 	}
 	current, err := a.core.Password(ctx, t.id, s.Subject)

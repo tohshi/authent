@@ -184,45 +184,57 @@ func (t *Tenant) recentSession(ctx context.Context, token string, operation Reau
 // recentSessionState is recentSession that also returns the stored
 // session, whose handle an enrollment records.
 func (t *Tenant) recentSessionState(ctx context.Context, token string, operation ReauthenticationOperation) (*Session, *session.Session, error) {
+	out, s, err := t.observedSessionState(ctx, token)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := t.checkReauthentication(ctx, s, operation); err != nil {
+		return nil, nil, err
+	}
+	return out, s, nil
+}
+
+func (t *Tenant) observedSessionState(ctx context.Context, token string) (*Session, *session.Session, error) {
 	o := t.observe(OpSession)
 	out, s, err := t.sessionState(ctx, token, o)
 	subject := ""
 	if out != nil {
 		subject = out.Subject
 	}
-	if err := o.done(ctx, subject, err); err != nil {
-		return nil, nil, err
-	}
+	return out, s, o.done(ctx, subject, err)
+}
+
+func (t *Tenant) checkReauthentication(ctx context.Context, s *session.Session, operation ReauthenticationOperation) error {
 	rule := t.policy.reauthenticationRule(operation)
 	cutoff := t.a.now().Add(-cmp.Or(rule.Window, t.policy.ReauthenticationWindow))
 	if len(rule.Factors) != 0 {
 		for _, factor := range s.Factors() {
 			if t.reauthenticationFactorAllowed(factor) && !factor.Time.Before(cutoff) && slices.Contains(rule.Factors, string(factor.Method)) {
-				return out, s, nil
+				return nil
 			}
 		}
-		return nil, nil, reject(ErrForbidden, CodeReauthenticationRequired)
+		return reject(ErrForbidden, CodeReauthenticationRequired)
 	}
 	if t.policy.requireMFA {
 		if t.recentMFA(s.Factors(), cutoff) {
-			return out, s, nil
+			return nil
 		}
-		return nil, nil, reject(ErrForbidden, CodeReauthenticationRequired)
+		return reject(ErrForbidden, CodeReauthenticationRequired)
 	}
 	var methods []authn.Method
-	enrolled, err := t.hasSecondFactor(ctx, out.Subject)
+	enrolled, err := t.hasSecondFactor(ctx, s.Subject())
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	if enrolled {
 		methods = secondFactors
 	}
 	for _, f := range s.Factors() {
 		if t.reauthenticationFactorAllowed(f) && !f.Time.Before(cutoff) && (methods == nil || slices.Contains(methods, f.Method)) {
-			return out, s, nil
+			return nil
 		}
 	}
-	return nil, nil, reject(ErrForbidden, CodeReauthenticationRequired)
+	return reject(ErrForbidden, CodeReauthenticationRequired)
 }
 
 func (t *Tenant) reauthenticationFactorAllowed(f session.Factor) bool {
