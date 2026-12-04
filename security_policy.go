@@ -108,7 +108,6 @@ func (p *TenantPolicy) inheritSecurity(d TenantPolicy) {
 	p.PasswordFailures = cmp.Or(p.PasswordFailures, d.PasswordFailures)
 	p.PasswordFailureWindow = cmp.Or(p.PasswordFailureWindow, d.PasswordFailureWindow)
 	p.RequireBreachCheck = cmp.Or(p.RequireBreachCheck, d.RequireBreachCheck)
-	p.ResetCompromised = cmp.Or(p.ResetCompromised, d.ResetCompromised)
 	p.BreachFailure = cmp.Or(p.BreachFailure, d.BreachFailure)
 	p.ReauthenticationWindow = cmp.Or(p.ReauthenticationWindow, d.ReauthenticationWindow)
 	p.StepUpAttempts = cmp.Or(p.StepUpAttempts, d.StepUpAttempts)

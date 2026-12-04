@@ -328,3 +328,27 @@ func TestPasswordWebAuthnKeepsUserVerificationScoped(t *testing.T) {
 	_, err = a.Session(ctx, weak.Session.Token)
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidSession)
 }
+
+func TestTenantBreachCheckerDeploymentDefaultsRequirePermissionToOptOut(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		f := newFixture(t, func(c *Config) {
+			c.Mailer = &testMailer{}
+			c.PasswordBreachChecker = breaches{}
+			c.SecurityPolicy = SecurityPolicy{
+				AllowBreachCheckOptOut: allow,
+				Defaults:               TenantPolicy{RequireBreachCheck: new(true), ResetCompromised: new(true)},
+			}
+		})
+		for id, policy := range map[string]*TenantPolicy{
+			"disable-checker": {RequireBreachCheck: new(false)},
+			"disable-reset":   {ResetCompromised: new(false)},
+		} {
+			tenant, err := f.a.CreateTenant(ctx, id, TenantSettings{Policy: policy})
+			if !allow {
+				wantReject(t, err, ErrInvalidInput, CodeInvalidTenantSettings)
+			} else if err != nil || tenant.policy.resetCompromised {
+				t.Fatalf("%s should disable compromise reset: %v", id, err)
+			}
+		}
+	}
+}

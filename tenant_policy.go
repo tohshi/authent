@@ -264,9 +264,10 @@ func (a *Auth) resolvePasswordPolicy(p *tenantPolicy) error {
 	p.password = a.policy
 	p.newPasswordBytes = 4 * base.MaxLength
 	p.breachChecker = base.Breaches
+	inheritedReset := boolOverride(bounds.Defaults.ResetCompromised, base.ResetCompromised)
 	if a.hasher == nil {
 		if p.PasswordMinLength != 0 || p.PasswordMaxLength != 0 || len(p.PasswordBlocklist) != 0 ||
-			(p.RequireBreachCheck != nil && *p.RequireBreachCheck) || boolOverride(p.ResetCompromised, false) || p.Argon2id != (Argon2idPolicy{}) {
+			(p.RequireBreachCheck != nil && *p.RequireBreachCheck) || boolOverride(p.ResetCompromised, inheritedReset) || p.Argon2id != (Argon2idPolicy{}) {
 			return errors.New("authent: tenant password rules require Config.Password")
 		}
 		return nil
@@ -287,19 +288,20 @@ func (a *Auth) resolvePasswordPolicy(p *tenantPolicy) error {
 			if p.breachChecker == nil {
 				return errors.New("authent: breach checks require an operator-configured checker")
 			}
-		} else if base.Breaches != nil {
+		} else if base.Breaches != nil || boolOverride(bounds.Defaults.RequireBreachCheck, false) {
 			if !bounds.AllowBreachCheckOptOut {
 				return errors.New("authent: disabling the inherited breach checker requires operator permission")
 			}
 			p.breachChecker = nil
 		}
 	}
-	p.resetCompromised = boolOverride(p.ResetCompromised, base.ResetCompromised && p.breachChecker != nil)
+	if p.ResetCompromised != nil && !*p.ResetCompromised && inheritedReset && !bounds.AllowBreachCheckOptOut {
+		return errors.New("authent: disabling inherited compromise checks requires operator permission")
+	}
+	checkerDisabled := !boolOverride(p.RequireBreachCheck, true)
+	p.resetCompromised = boolOverride(p.ResetCompromised, inheritedReset && !checkerDisabled)
 	if p.resetCompromised && (p.breachChecker == nil || a.mailer == nil) {
 		return errors.New("authent: compromised password reset requires a breach checker and a Mailer")
-	}
-	if p.ResetCompromised != nil && !*p.ResetCompromised && base.ResetCompromised && !bounds.AllowBreachCheckOptOut {
-		return errors.New("authent: disabling inherited compromise checks requires operator permission")
 	}
 
 	blocklist := append(slices.Clone(base.Blocklist), p.PasswordBlocklist...)
