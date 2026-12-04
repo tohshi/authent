@@ -457,7 +457,7 @@ func (t *Tenant) issueCode(ctx context.Context, r authorizationRequest, s *Sessi
 	if err != nil {
 		return nil, err
 	}
-	row := core.OAuthRecord{Kind: "code", Key: pendingHash(raw), Subject: s.Subject, ExpiresAt: t.a.now().Add(oauthCodeTTL)}
+	row := core.OAuthRecord{Kind: "code", Key: pendingHash(raw), Subject: s.Subject, ExpiresAt: t.a.now().Add(t.policy.AuthorizationCodeTTL)}
 	if err := oauthWrite(ctx, t, row, oauthCode{Request: r, Session: grantSession(s), Issuer: t.settings.Issuer}); err != nil {
 		return nil, err
 	}

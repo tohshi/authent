@@ -46,8 +46,13 @@ func (t *Tenant) applySessionPolicy(s *Session) bool {
 	if len(s.SSO) != 0 && t.policy.orgs == nil && p.OrganizationsEnabled != nil {
 		return false
 	}
+	if s.UnverifiedWebAuthn && (!t.methodAllowed(authn.MethodWebAuthn) ||
+		!t.methodAllowed(authn.MethodPassword) || boolOverride(p.PasswordWebAuthnUserVerification, true)) {
+		s.AMR = slices.DeleteFunc(slices.Clone(s.AMR), func(v string) bool { return v == amrValues[authn.MethodWebAuthn] })
+		s.ACR = acrSingle
+	}
 	emailDisabled := !t.settings.Passwordless && slices.Contains(s.AMR, amrValues[authn.MethodEmail])
-	if !emailDisabled && !t.policy.requireMFA && boolOverride(p.PasswordEnabled, true) &&
+	if !s.UnverifiedWebAuthn && !emailDisabled && !t.policy.requireMFA && boolOverride(p.PasswordEnabled, true) &&
 		boolOverride(p.PasskeyEnabled, true) && boolOverride(p.TOTPEnabled, true) {
 		return true
 	}
@@ -55,7 +60,11 @@ func (t *Tenant) applySessionPolicy(s *Session) bool {
 	var methods int
 	for m, amr := range amrValues {
 		if m != authn.MethodRememberedDevice && t.methodAllowed(m) && slices.Contains(s.AMR, amr) {
-			a.add(m)
+			if m == authn.MethodWebAuthn && s.UnverifiedWebAuthn {
+				a.second = true
+			} else {
+				a.add(m)
+			}
 			methods++
 		}
 	}
@@ -171,7 +180,7 @@ func (t *Tenant) enrollmentStillAllowed(ctx context.Context, subject, email stri
 func (t *Tenant) recentMFA(factors []session.Factor, cutoff time.Time) bool {
 	var a assurance
 	for _, f := range factors {
-		if !f.Time.Before(cutoff) {
+		if !f.Time.Before(cutoff) && t.reauthenticationFactorAllowed(f) {
 			t.addAssurance(&a, f.Method, f.Via)
 		}
 	}

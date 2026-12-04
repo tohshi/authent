@@ -120,11 +120,11 @@ func (p *Policy) check(ctx context.Context, password string) (string, error) {
 		}
 	}
 	breached, err := p.checker.Breached(ctx, password)
-	if err != nil {
-		return "", fmt.Errorf("password: breach check: %w", err)
-	}
 	if breached {
 		return "", ErrBreached
+	}
+	if err != nil {
+		return "", fmt.Errorf("password: breach check: %w", err)
 	}
 	return password, nil
 }

@@ -92,7 +92,7 @@ func (t *Tenant) changePassword(ctx context.Context, token string, in PasswordCh
 	if !t.policy.passwordEnabled {
 		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, err := t.recentSession(ctx, token)
+	s, err := t.recentSession(ctx, token, ReauthenticatePassword)
 	if err != nil {
 		return "", err
 	}
@@ -148,7 +148,7 @@ func (t *Tenant) verifyCurrentPassword(ctx context.Context, token, hash, given s
 		if len(given) > a.verificationBytes {
 			return reject(ErrUnauthenticated, CodeInvalidCredentials)
 		}
-		switch err := a.hasher.Verify(ctx, given, hash); {
+		switch err := t.policy.hasher.Verify(ctx, given, hash); {
 		case errors.Is(err, password.ErrMismatch):
 			return reject(ErrUnauthenticated, CodeInvalidCredentials)
 		case err != nil:
@@ -199,7 +199,7 @@ func (t *Tenant) addPassword(ctx context.Context, token, newPassword string) (st
 	if !t.policy.passwordEnabled {
 		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, err := t.recentSession(ctx, token)
+	s, err := t.recentSession(ctx, token, ReauthenticateAddPassword)
 	if err != nil {
 		return "", err
 	}
@@ -280,7 +280,7 @@ func (t *Tenant) requestEmailChange(ctx context.Context, token string, in EmailC
 	if t.a.mailer == nil {
 		return "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, err := t.recentSession(ctx, token)
+	s, err := t.recentSession(ctx, token, ReauthenticateEmail)
 	if err != nil {
 		return "", err
 	}
@@ -421,7 +421,7 @@ func (t *Tenant) deleteAccount(ctx context.Context, token string) (string, error
 	if err := t.usable(); err != nil {
 		return "", err
 	}
-	s, err := t.recentSession(ctx, token)
+	s, err := t.recentSession(ctx, token, ReauthenticateDeleteAccount)
 	if err != nil {
 		return "", err
 	}

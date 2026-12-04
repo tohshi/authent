@@ -54,6 +54,8 @@ type Principal struct {
 	// subject, such as the organization whose identity provider signed
 	// the subject in. Sessions record it with the factor.
 	Via string
+	// UnverifiedWebAuthn records an assertion without user verification.
+	UnverifiedWebAuthn bool
 	// Claims carries method-specific attributes, such as the JWT claims.
 	Claims map[string]any
 }

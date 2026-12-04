@@ -120,7 +120,7 @@ func (t *Tenant) issueServiceGrant(ctx context.Context, c registeredClient, g oa
 	if err != nil {
 		return nil, err
 	}
-	expires := g.CreatedAt.Add(t.policy.AccessTokenTTL)
+	expires := g.CreatedAt.Add(t.oauthClientLifetimes(c).AccessTokenTTL)
 	if !parentExpires.IsZero() && parentExpires.Before(expires) {
 		expires = parentExpires
 	}

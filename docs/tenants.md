@@ -151,12 +151,12 @@ invitation even when public enrollment is closed.
   the operator enabled. Disabling TOTP also disables its recovery codes.
   Password sign-up, add, change, reset, and trusted password provisioning
   enforce the effective new-password rules. The operator's explicit
-  minimum is a floor and its maximum is a ceiling. Tenant blocklist
+  minimum is the default floor and its maximum is a ceiling. Tenant blocklist
   entries are added to the operator's entries. `RequireBreachCheck`
   uses `Config.PasswordBreachChecker` if the operator has not already
   required a checker in `Config.Password.Breaches`.
 - `RequireMFA` accepts a user-verified passkey or a primary sign-in
-  followed by TOTP or a single-use recovery code. Remembered devices
+  followed by an allowed second factor. Remembered devices
   cannot satisfy it. See [mandatory MFA](mfa.md#mandatory-mfa) for enrollment
   and recovery.
 - `PasskeyAttestation` selects a profile from `Config.Passkey.Attestation`.
@@ -170,14 +170,18 @@ invitation even when public enrollment is closed.
   and organization operations is disabled until the feature is enabled
   again. Roles come from the operator's ReBAC schema.
 
+The [tenant security guide](tenant-security.md) covers deployment defaults
+and bounds, per-operation reauthentication, rate limits, compromise
+checks, Argon2id, WebAuthn, and per-client OAuth lifetimes.
+
 ### Flow and token lifetimes
 
 Durations below use whole seconds, except for `InvitationTTL`, which
 accepts any positive duration up to 30 days. A zero value inherits the
-default. `StepUpAttempts` can lower the five-attempt cap to as few as
-one attempt per session.
+default. The security guide lists the operator bounds for
+reauthentication and OAuth.
 
-| Field | Default | Maximum |
+| Field | Default | Default maximum |
 | --- | --- | --- |
 | `ReauthenticationWindow` | 10 minutes | 10 minutes |
 | `PasswordResetTTL`, `EmailVerificationTTL`, `EmailChangeTTL` | 30 minutes each | 1 hour |
@@ -189,8 +193,7 @@ one attempt per session.
 
 MFA covers second-factor prompts, enrollment proofs, and TOTP enrollment. Passkey
 challenges, browser options, and pending records share the passkey
-lifetime. OpenID interactions and authorization codes retain independent
-bounds. Invitation resends issue a replacement token with the current
+lifetime. OpenID interactions and authorization codes use separate lifetimes. Invitation resends issue a replacement token with the current
 invitation lifetime. `RefreshEnabled` controls whether the tenant issues
 and rotates refresh tokens. Rotating a refresh token preserves the
 original grant expiry. Access tokens cannot outlive their grants.

@@ -26,19 +26,22 @@ func (t *Tenant) passwordAttempt(ctx context.Context, c Password) (string, Code,
 	if err != nil || !t.policy.passwordEnabled {
 		return t.authenticatePassword(ctx, c)
 	}
+	if !boolOverride(t.policy.PasswordLockout, true) {
+		return t.checkPassword(ctx, c, true)
+	}
 	key := t.lockKey(email)
 	window, err := t.a.core.ReadAttempt(ctx, t.id, key, t.a.now())
 	if err != nil {
 		return "", "", err
 	}
-	if window.Count >= passwordFailureLimit {
+	if window.Count >= int64(t.policy.PasswordFailures) {
 		return "", "", reject(ErrRateLimited, CodeAccountLocked)
 	}
-	window, err = t.a.incrementAttempt(ctx, t.id, key, passwordFailureWindow)
+	window, err = t.a.incrementAttempt(ctx, t.id, key, t.policy.PasswordFailureWindow)
 	if err != nil {
 		return "", "", err
 	}
-	if window.Count > passwordFailureLimit {
+	if window.Count > int64(t.policy.PasswordFailures) {
 		if err := t.a.core.ReleaseAttempt(ctx, t.id, key, window.ID, t.a.now()); err != nil {
 			return "", "", err
 		}
@@ -78,8 +81,11 @@ func (t *Tenant) requestAccountUnlock(ctx context.Context, email string) (string
 	if err != nil {
 		return "", err
 	}
+	if !boolOverride(t.policy.PasswordLockout, true) {
+		return "", nil
+	}
 	window, err := t.a.core.ReadAttempt(ctx, t.id, t.lockKey(email), t.a.now())
-	if err != nil || window.Count < passwordFailureLimit {
+	if err != nil || window.Count < int64(t.policy.PasswordFailures) {
 		return "", err
 	}
 	id, err := t.a.core.IdentityByEmail(ctx, t.id, email)
@@ -136,6 +142,16 @@ func (t *Tenant) unlockAccount(ctx context.Context, token string) error {
 	case err != nil:
 		return err
 	case id.Disabled || !id.EmailVerified || id.Email != state.Email:
+		return invalid
+	}
+	if !boolOverride(t.policy.PasswordLockout, true) {
+		return invalid
+	}
+	window, err := t.a.core.ReadAttempt(ctx, t.id, t.lockKey(state.Email), t.a.now())
+	if err != nil {
+		return err
+	}
+	if window.Count < int64(t.policy.PasswordFailures) || window.ID != state.Window {
 		return invalid
 	}
 	cleared, err := t.a.core.ClearAttempt(ctx, t.id, t.lockKey(state.Email), state.Window, t.a.now())

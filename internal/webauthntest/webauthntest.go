@@ -25,6 +25,8 @@ type Authenticator struct {
 	origin     string
 	userHandle []byte
 	signCount  uint32
+	// SkipUserVerification produces responses with user presence only.
+	SkipUserVerification bool
 }
 
 // New returns an authenticator for rpID that reports origin.
@@ -62,7 +64,7 @@ func (a *Authenticator) Create(opts webauthn.CreationOptions) []byte {
 		cborInt(-2), cborBytes(pt[1:33]),
 		cborInt(-3), cborBytes(pt[33:]),
 	)
-	ad := a.authData(flagUP | flagUV | flagAT)
+	ad := a.authData(a.presenceFlags() | flagAT)
 	ad = append(ad, make([]byte, 16)...) // AAGUID
 	ad = binary.BigEndian.AppendUint16(ad, uint16(len(a.id)))
 	ad = append(ad, a.id...)
@@ -79,11 +81,18 @@ func (a *Authenticator) Create(opts webauthn.CreationOptions) []byte {
 	})
 }
 
+func (a *Authenticator) presenceFlags() byte {
+	if a.SkipUserVerification {
+		return flagUP
+	}
+	return flagUP | flagUV
+}
+
 // Get returns the JSON of an assertion response to opts.
 func (a *Authenticator) Get(opts webauthn.RequestOptions) []byte {
 	a.signCount++
 	cd := a.clientData("webauthn.get", opts.Challenge)
-	ad := a.authData(flagUP | flagUV)
+	ad := a.authData(a.presenceFlags())
 	cdh := sha256.Sum256(cd)
 	h := sha256.Sum256(slices.Concat(ad, cdh[:]))
 	sig, err := ecdsa.SignASN1(rand.Reader, a.key, h[:])

@@ -1,6 +1,7 @@
 package authent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,8 @@ type Session struct {
 	// session, as the values of RFC 8176, such as "pwd", and "fed" for
 	// a social login provider.
 	AMR []string
+	// UnverifiedWebAuthn identifies WebAuthn used as a possession factor only.
+	UnverifiedWebAuthn bool `json:"unverified_webauthn,omitempty"`
 	// ACR is "urn:authent:acr:mfa" for MFA assurance and
 	// "urn:authent:acr:single" otherwise. A user-verified passkey
 	// satisfies MFA on tenants that require it.
@@ -135,7 +138,15 @@ func (t *Tenant) describeSession(s *session.Session) Session {
 	var methods int
 	var a assurance
 	for _, f := range s.Factors() {
-		t.addAssurance(&a, f.Method, f.Via)
+		if f.UnverifiedWebAuthn {
+			if t.methodAllowed(f.Method) && t.methodAllowed(authn.MethodPassword) &&
+				!boolOverride(t.policy.PasswordWebAuthnUserVerification, true) {
+				a.second = true
+			}
+			out.UnverifiedWebAuthn = true
+		} else {
+			t.addAssurance(&a, f.Method, f.Via)
+		}
 		if v, ok := amrValues[f.Method]; ok {
 			out.AMR = append(out.AMR, v)
 			if f.Method != authn.MethodRememberedDevice {
@@ -165,14 +176,14 @@ var secondFactors = []authn.Method{authn.MethodTOTP, authn.MethodRecovery, authn
 // have used one of them, not only a password, so that a stolen session or
 // a stolen password alone cannot add a factor. Otherwise it fails with
 // CodeReauthenticationRequired, and StepUp makes the session recent.
-func (t *Tenant) recentSession(ctx context.Context, token string) (*Session, error) {
-	out, _, err := t.recentSessionState(ctx, token)
+func (t *Tenant) recentSession(ctx context.Context, token string, operation ReauthenticationOperation) (*Session, error) {
+	out, _, err := t.recentSessionState(ctx, token, operation)
 	return out, err
 }
 
 // recentSessionState is recentSession that also returns the stored
 // session, whose handle an enrollment records.
-func (t *Tenant) recentSessionState(ctx context.Context, token string) (*Session, *session.Session, error) {
+func (t *Tenant) recentSessionState(ctx context.Context, token string, operation ReauthenticationOperation) (*Session, *session.Session, error) {
 	o := t.observe(OpSession)
 	out, s, err := t.sessionState(ctx, token, o)
 	subject := ""
@@ -182,7 +193,16 @@ func (t *Tenant) recentSessionState(ctx context.Context, token string) (*Session
 	if err := o.done(ctx, subject, err); err != nil {
 		return nil, nil, err
 	}
-	cutoff := t.a.now().Add(-t.policy.ReauthenticationWindow)
+	rule := t.policy.reauthenticationRule(operation)
+	cutoff := t.a.now().Add(-cmp.Or(rule.Window, t.policy.ReauthenticationWindow))
+	if len(rule.Factors) != 0 {
+		for _, factor := range s.Factors() {
+			if t.reauthenticationFactorAllowed(factor) && !factor.Time.Before(cutoff) && slices.Contains(rule.Factors, string(factor.Method)) {
+				return out, s, nil
+			}
+		}
+		return nil, nil, reject(ErrForbidden, CodeReauthenticationRequired)
+	}
 	if t.policy.requireMFA {
 		if t.recentMFA(s.Factors(), cutoff) {
 			return out, s, nil
@@ -198,11 +218,15 @@ func (t *Tenant) recentSessionState(ctx context.Context, token string) (*Session
 		methods = secondFactors
 	}
 	for _, f := range s.Factors() {
-		if t.methodAllowed(f.Method) && !f.Time.Before(cutoff) && (methods == nil || slices.Contains(methods, f.Method)) {
+		if t.reauthenticationFactorAllowed(f) && !f.Time.Before(cutoff) && (methods == nil || slices.Contains(methods, f.Method)) {
 			return out, s, nil
 		}
 	}
 	return nil, nil, reject(ErrForbidden, CodeReauthenticationRequired)
+}
+
+func (t *Tenant) reauthenticationFactorAllowed(f session.Factor) bool {
+	return t.methodAllowed(f.Method) && !f.UnverifiedWebAuthn
 }
 
 // hasSecondFactor reports whether subject has a TOTP key or a passkey.

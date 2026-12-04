@@ -38,7 +38,7 @@ func (t *Tenant) migratePassword(ctx context.Context, in Password, code Code, re
 		return "", code, err
 	}
 	a := t.a
-	hash, err := a.hasher.Hash(ctx, in.Password)
+	hash, err := t.policy.hasher.Hash(ctx, in.Password)
 	if err != nil {
 		return "", "", fmt.Errorf("authent: hashing migrated password: %w", err)
 	}

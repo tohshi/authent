@@ -18,23 +18,25 @@ import (
 const rememberedDeviceTTL = 30 * 24 * time.Hour
 
 // RememberDevice issues a device token after recent password and
-// second-factor authentication. It expires within 30 days and is
+// second-factor authentication. It expires after the tenant lifetime and is
 // revoked with the originating session or by revoking all sessions.
 func (t *Tenant) RememberDevice(ctx context.Context, sessionToken string) (token string, expiresAt time.Time, err error) {
 	if !t.settings.RememberDevice || len(t.a.deviceKey) == 0 || t.policy.requireMFA {
 		return "", time.Time{}, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	_, s, err := t.recentSessionState(ctx, sessionToken)
+	_, s, err := t.recentSessionState(ctx, sessionToken, ReauthenticateRememberDevice)
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	factors := s.Factors()
 	hasPassword := slices.ContainsFunc(factors, func(f session.Factor) bool { return f.Method == authn.MethodPassword })
-	hasSecond := slices.ContainsFunc(factors, func(f session.Factor) bool { return slices.Contains(secondFactors, f.Method) })
+	hasSecond := slices.ContainsFunc(factors, func(f session.Factor) bool {
+		return t.reauthenticationFactorAllowed(f) && slices.Contains(secondFactors, f.Method)
+	})
 	if !hasPassword || !hasSecond {
 		return "", time.Time{}, reject(ErrForbidden, CodeReauthenticationRequired)
 	}
-	expiresAt, err = t.sessions.Remember(ctx, s, t.a.now().Add(rememberedDeviceTTL).Truncate(time.Second))
+	expiresAt, err = t.sessions.Remember(ctx, s, t.a.now().Add(t.policy.RememberedDeviceTTL).Truncate(time.Second))
 	if errors.Is(err, session.ErrInvalidSession) {
 		return "", time.Time{}, reject(ErrUnauthenticated, CodeInvalidSession)
 	}

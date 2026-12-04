@@ -29,6 +29,7 @@
 package authent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -60,9 +61,11 @@ type Auth struct {
 	// hasher and policy are nil when passwords are disabled.
 	hasher                *password.Hasher
 	policy                *password.Policy
-	dummyHash             string
+	argon2Defaults        Argon2idPolicy
+	argon2Max             Argon2idPolicy
 	verificationBytes     int
 	passwordRules         PasswordPolicy
+	securityPolicy        SecurityPolicy
 	passwordFloor         int
 	passwordBreachChecker BreachChecker
 	attestation           map[string]PasskeyAttestation
@@ -107,6 +110,7 @@ func New(c Config) (*Auth, error) {
 		deviceKey:             slices.Clone(c.RememberDeviceKey),
 		passkey:               c.Passkey,
 		passwordBreachChecker: c.PasswordBreachChecker,
+		securityPolicy:        c.SecurityPolicy,
 		secrets:               c.Secrets,
 		now:                   c.now,
 		schema:                c.ReBAC,
@@ -117,6 +121,7 @@ func New(c Config) (*Auth, error) {
 		githubWeb:       c.githubWeb,
 		githubAPI:       c.githubAPI,
 	}
+	a.securityPolicy.Defaults = *c.SecurityPolicy.Defaults.clone()
 	if c.Passkey != nil {
 		var err error
 		if a.attestation, err = cloneAttestation(c.Passkey.Attestation); err != nil {
@@ -225,7 +230,11 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 	}
 	// Each Argon2id hash holds 64 MiB while it runs; more hashes than
 	// processors would not finish sooner, only take more memory.
-	opts := []password.HasherOption{password.WithConcurrency(runtime.GOMAXPROCS(0))}
+	concurrency := cmp.Or(a.securityPolicy.MaxArgon2id.Concurrency, runtime.GOMAXPROCS(0))
+	if concurrency < 1 || concurrency > 65536 {
+		return errors.New("authent: deployment hashing concurrency must be between 1 and 65536")
+	}
+	opts := []password.HasherOption{password.WithConcurrency(concurrency)}
 	if p.Pepper != nil {
 		opts = append(opts, password.WithPepper(p.Pepper.ID, p.Pepper.Key))
 	}
@@ -246,14 +255,22 @@ func (a *Auth) setPassword(p *PasswordPolicy, params *password.Params) error {
 	if err != nil {
 		return err
 	}
-	// Unknown users are verified against this hash to equalize sign-in cost.
-	dummy, err := h.Hash(context.Background(), "authent-dummy-password")
-	if err != nil {
-		return fmt.Errorf("authent: %w", err)
+	a.hasher, a.policy = h, policy
+	a.argon2Defaults = Argon2idPolicy{
+		Memory: params.Memory, Iterations: params.Iterations, Parallelism: params.Parallelism,
+		SaltLength: params.SaltLength, KeyLength: params.KeyLength,
+		Concurrency: min(runtime.GOMAXPROCS(0), concurrency),
 	}
-	a.hasher, a.policy, a.dummyHash = h, policy, dummy
+	a.argon2Max = a.securityPolicy.MaxArgon2id.inherit(a.argon2Defaults)
+
 	a.passwordRules = PasswordPolicy{MinLength: minLen, MaxLength: maxLen, Breaches: p.Breaches, Blocklist: slices.Clone(p.Blocklist), Context: p.Context, ResetCompromised: p.ResetCompromised, History: p.History}
 	a.passwordFloor = max(8, p.MinLength)
+	if a.securityPolicy.MinPasswordLength != 0 {
+		a.passwordFloor = a.securityPolicy.MinPasswordLength
+		if a.passwordFloor < 8 || a.passwordFloor > maxLen {
+			return errors.New("authent: invalid deployment minimum password length")
+		}
+	}
 	a.verificationBytes = verifyBytes
 	return nil
 }

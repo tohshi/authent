@@ -117,6 +117,7 @@ type Tenant struct {
 	sessions      *session.Manager
 	absolute      time.Duration
 	rp            *webauthn.RelyingParty
+	passwordRP    *webauthn.RelyingParty
 	relationships Relationships
 	// totpIssuer is shown in authenticator apps.
 	totpIssuer string
@@ -320,6 +321,13 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 		return nil, fmt.Errorf("authent: %w", err)
 	}
 	t := &Tenant{a: a, id: id, settings: s, policy: policy, sessions: m, absolute: absolute}
+	if a.hasher != nil {
+		t.policy.hasher, err = a.tenantHasher(id, policy.Argon2id)
+		if err != nil {
+			return nil, err
+		}
+		t.policy.dummyHash = t.policy.hasher.DummyHash()
+	}
 	if a.schema != nil {
 		t.relationships, err = t.newRelationships()
 		if err != nil {
@@ -331,20 +339,34 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 		t.totpIssuer = "authent"
 	}
 	if policy.passkeyEnabled {
-		t.rp, err = newRelyingParty(s, passkeyAdapter{t}, a.now, policy.PasskeyTTL, a.attestation[policy.PasskeyAttestation])
+		t.rp, err = newRelyingParty(s, passkeyAdapter{t}, a.now, policy.PasskeyTTL, a.attestation[policy.PasskeyAttestation], nil, nil)
 		if err != nil {
 			return nil, err
+		}
+		if policy.passwordEnabled && (!boolOverride(policy.PasswordWebAuthnUserVerification, true) ||
+			!boolOverride(policy.PasswordWebAuthnDiscoverable, true)) {
+			t.passwordRP, err = newRelyingParty(s, passkeyAdapter{t}, a.now, policy.PasskeyTTL,
+				a.attestation[policy.PasskeyAttestation], policy.PasswordWebAuthnUserVerification, policy.PasswordWebAuthnDiscoverable)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return t, nil
 }
 
-func newRelyingParty(s TenantSettings, store webauthn.CredentialStore, now func() time.Time, timeout time.Duration, profile PasskeyAttestation) (*webauthn.RelyingParty, error) {
+func newRelyingParty(s TenantSettings, store webauthn.CredentialStore, now func() time.Time, timeout time.Duration, profile PasskeyAttestation, verifyUser, discoverable *bool) (*webauthn.RelyingParty, error) {
 	c := webauthn.Config{
 		RPID: s.RPID, RPName: s.Name, Origins: s.Origins,
 		UserVerification: webauthn.UserVerificationRequired,
 		ResidentKey:      webauthn.ResidentKeyRequired,
 		Timeout:          timeout,
+	}
+	if !boolOverride(verifyUser, true) {
+		c.UserVerification = webauthn.UserVerificationDiscouraged
+	}
+	if !boolOverride(discoverable, true) {
+		c.ResidentKey = webauthn.ResidentKeyPreferred
 	}
 	if profile.Roots != nil || profile.Metadata != nil {
 		c.Attestation = webauthn.ConveyanceDirect
@@ -420,7 +442,7 @@ func normalizeSettings(s TenantSettings) (TenantSettings, error) {
 		}
 	}
 	// The relying party checks the origins against the RP ID.
-	if _, err := newRelyingParty(s, nopCredentials{}, time.Now, 0, PasskeyAttestation{}); err != nil {
+	if _, err := newRelyingParty(s, nopCredentials{}, time.Now, 0, PasskeyAttestation{}, nil, nil); err != nil {
 		return s, err
 	}
 	return s, nil

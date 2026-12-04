@@ -17,7 +17,8 @@ import (
 // session.
 //
 // A session may fail a step-up with a password, TOTP code or recovery
-// code at most MaxStepUpFailures times between successful step-ups; the
+// code at most the tenant's StepUpAttempts between successful step-ups
+// (MaxStepUpFailures by default). The
 // last failure ends the session and fails with CodeInvalidSession, so
 // that a stolen session cannot guess a TOTP code. Each attempt is counted
 // in the session before its credential is checked, so concurrent requests

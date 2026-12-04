@@ -19,6 +19,11 @@ import (
 )
 
 // EmailPurpose distinguishes sign-in, email account creation and passkey account creation.
+const (
+	emailProofAttempts   = 5
+	emailAddressAttempts = 25
+)
+
 type EmailPurpose string
 
 const (
@@ -116,7 +121,7 @@ func (t *Tenant) startEmail(ctx context.Context, email string, purpose EmailPurp
 	if err != nil {
 		return nil, err
 	}
-	expires := t.a.now().Add(pendingTTL)
+	expires := t.a.now().Add(t.policy.EmailProofTTL)
 	digest := emailProofDigest(pending, proof)
 	data, err := json.Marshal(emailFlowState{Email: email, Purpose: purpose, Digest: digest})
 	if err != nil {
@@ -169,12 +174,13 @@ func (t *Tenant) takeEmailProof(ctx context.Context, in EmailProof, purpose Emai
 	}
 	key := pendingHash(in.Pending)
 	p, err := t.a.pending.PeekPending(ctx, t.id, key)
+	now := t.a.now()
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return state, invalid
 	case err != nil:
 		return state, err
-	case p.Kind != emailFlowKind || !p.ExpiresAt.After(t.a.now()):
+	case p.Kind != emailFlowKind || !p.ExpiresAt.After(now):
 		return state, invalid
 	}
 	if err := json.Unmarshal(p.Data, &state); err != nil {
@@ -183,18 +189,18 @@ func (t *Tenant) takeEmailProof(ctx context.Context, in EmailProof, purpose Emai
 	if state.Purpose != purpose {
 		return state, invalid
 	}
-	attempts, err := t.a.incrementAttempt(ctx, t.id, pendingHash("email-proof:"+key), pendingTTL)
+	attempts, err := t.a.core.IncrementAttempt(ctx, t.id, pendingHash("email-proof:"+key), now, core.AttemptWindow{ID: core.NewUUIDv7(), ExpiresAt: p.ExpiresAt})
 	if err != nil {
 		return state, err
 	}
-	if attempts.Count > 5 {
+	if attempts.Count > int64(t.policy.EmailProofAttempts) {
 		return state, invalid
 	}
-	n, err := t.a.counters.Increment(ctx, t.id, "email-account:"+pendingHash(state.Email), pendingTTL)
+	n, err := t.a.counters.Increment(ctx, t.id, "email-account:"+pendingHash(state.Email), t.policy.EmailAddressWindow)
 	if err != nil {
 		return state, err
 	}
-	if n > 25 {
+	if n > int64(t.policy.EmailAddressAttempts) {
 		return state, reject(ErrRateLimited, CodeRateLimited)
 	}
 	if (len(in.Proof) != 8 && len(in.Proof) != 43) || !hmac.Equal([]byte(state.Digest), []byte(emailProofDigest(in.Pending, in.Proof))) {

@@ -4,6 +4,11 @@
 
 ## Accounts and passwords
 
+Tenant-specific authentication settings include password rules and lockout,
+HTTP rate limits, reauthentication, email proof and device lifetimes, OAuth
+client lifetimes, Argon2id costs and password-plus-WebAuthn requirements.
+[Tenant security policies](docs/tenant-security.md)
+
 | Feature | Details |
 |---|---|
 | Self-service sign-up | `Tenant.SignUp` requires a `Mailer`. New and existing addresses receive the same `verify_email` response. An optional `Hooks.BeforeSignUp` can deny registration while preserving that response. |
@@ -12,7 +17,7 @@
 | Password sign-in | `Tenant.SignIn` verifies a dummy hash for unknown users. Disabled users get the same error as an incorrect password. |
 | Passwordless email | Verified accounts without passkeys can sign in with an eight-digit code or a magic link. The same proofs can verify a new account before creation. Proofs expire after five minutes, allow five attempts and can be used once. HTTP magic links are bound to the initiating browser. |
 | Passkey-only sign-up | After email verification, a discoverable passkey is registered before the first session and saved in the same transaction as the account. |
-| Password lockout | Password sign-ins reserve a slot before verification. Ten failures lock the normalized address until its 15-minute window expires. A verified account can clear that window with a single-use token submitted by POST. |
+| Password lockout | Password sign-ins reserve a slot before verification. By default, ten failures lock the normalized address until its 15-minute window expires. A verified account can clear that window with a single-use token submitted by POST. |
 | Email normalization | WHATWG email syntax with an ASCII local part, A-label domains, lowercase, and a 254-byte limit. `NormalizeEmail` is available for migrations. |
 | Password policy | Defaults to 15–1024 Unicode code points after NFC normalization. Supports an exact-match blocklist and Pwned Passwords range queries. Includes non-mutating assessment, contextual whole-password checks, optional bounded history and reset on verified compromise. Operators supply and maintain screening. [Password guide](docs/passwords.md) |
 | Password hashing | Argon2id PHC hashes use bounded parameters. Hashing waits for one of `GOMAXPROCS` slots, and a request that is abandoned while waiting is not hashed. The defaults follow the RFC 9106 second recommendation of 64 MiB, three passes, and four lanes. Optional HMAC-SHA-256 peppers carry a key ID, and hashes using retired peppers are upgraded on sign-in. |
@@ -22,7 +27,7 @@
 | Email verification and password reset | Single-use tokens expire after 30 minutes. A sign-up password takes effect only when its verification token is used. Password reset revokes existing sessions. A failing Mailer does not change the response. |
 | TOTP and recovery codes | Confirmed enrollment, encrypted TOTP secrets, and single-use recovery codes. An enrollment ends with the session that began it. |
 | Passkeys | WebAuthn registration, discoverable sign-in, and use as a second factor. A registration ends with the session that began it. |
-| Step-up authentication | Password, TOTP, recovery code, or passkey reauthentication rotates the session token. Five failed password, TOTP, or recovery code attempts end the session; each attempt is counted before it is checked. |
+| Step-up authentication | Password, TOTP, recovery code, or passkey reauthentication rotates the session token. By default, five failed password, TOTP, or recovery code attempts end the session; each attempt is counted before it is checked. |
 | Password change | `Tenant.ChangePassword` checks the current password from a recent session, applies the policy, and can end the user's other sessions. Wrong current passwords count as failed step-ups. `AddPassword` sets a first password for an account without one. |
 | Email change | `Tenant.RequestEmailChange` mails a token to the new address without revealing whether it has an account; `ConfirmEmailChange` makes it the verified address, ends tokens mailed to the old one, keeps sessions and links, and notifies the old address. |
 | Factor management | `Tenant.Factors` lists the password, TOTP key, remaining recovery codes, named passkeys and links. From a recent session, users remove passkeys and TOTP and regenerate recovery codes; removing the last password, passkey or link is refused atomically. |
@@ -50,7 +55,7 @@
 | Authentication context | Sessions carry `auth_time`, RFC 8176 `amr` values, and an `acr` for single-factor or multifactor authentication. |
 | Session validation | Every use checks the tenant policy and whether the user still exists and is enabled. |
 | Session management | `Users.ListSessions` lists unexpired sessions. `RevokeSession` ends one by ID, and `RevokeSessions` ends all of the user's sessions in that tenant. Users list and end their own sessions with `Tenant.Sessions`, `RevokeSession` and `RevokeOtherSessions`. |
-| Remembered devices | An optional signed, tenant-bound cookie lets a browser skip the second factor on later password sign-ins for up to 30 days. It shares session revocation and records single-factor assurance. |
+| Remembered devices | An optional signed, tenant-bound cookie lets a browser skip the second factor on later password sign-ins for 30 days by default. It shares session revocation and records single-factor assurance. |
 | Devices | Sessions record the client IP and user agent of `authent.WithClientInfo` and when they were last used, written at most once a minute with the idle timeout. |
 
 ## Storage

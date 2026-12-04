@@ -154,7 +154,13 @@ func (t *Tenant) renamePasskey(ctx context.Context, token, passkey, name string)
 	if err := checkPasskeyName(name); err != nil {
 		return "", err
 	}
-	s, err := t.session(ctx, token, t.observe(OpSession))
+	var s *Session
+	var err error
+	if _, configured := t.policy.Reauthentication[ReauthenticateRenamePasskey]; configured {
+		s, err = t.recentSession(ctx, token, ReauthenticateRenamePasskey)
+	} else {
+		s, err = t.session(ctx, token, t.observe(OpSession))
+	}
 	if err != nil {
 		return "", err
 	}
@@ -186,7 +192,7 @@ func (t *Tenant) removePasskey(ctx context.Context, token, passkey string) (stri
 	if err := t.usable(); err != nil {
 		return "", err
 	}
-	s, err := t.recentSession(ctx, token)
+	s, err := t.recentSession(ctx, token, ReauthenticateRemovePasskey)
 	if err != nil {
 		return "", err
 	}
@@ -221,7 +227,7 @@ func (t *Tenant) removeTOTP(ctx context.Context, token string) (string, error) {
 	if err := t.usable(); err != nil {
 		return "", err
 	}
-	s, err := t.recentSession(ctx, token)
+	s, err := t.recentSession(ctx, token, ReauthenticateRemoveTOTP)
 	if err != nil {
 		return "", err
 	}
@@ -253,7 +259,7 @@ func (t *Tenant) regenerateRecoveryCodes(ctx context.Context, token string) ([]s
 	if !t.policy.totpEnabled {
 		return nil, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, err := t.recentSession(ctx, token)
+	s, err := t.recentSession(ctx, token, ReauthenticateRegenerateRecoveryCodes)
 	if err != nil {
 		return nil, "", err
 	}

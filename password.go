@@ -125,7 +125,7 @@ func (t *Tenant) checkPasswordReuse(ctx context.Context, subject, candidate stri
 		if hash == "" {
 			continue
 		}
-		err := t.a.hasher.Verify(ctx, candidate, hash)
+		err := t.policy.hasher.Verify(ctx, candidate, hash)
 		switch {
 		case err == nil:
 			return ctx, reject(ErrInvalidInput, CodePasswordReused)
@@ -145,7 +145,7 @@ func (t *Tenant) hashPassword(ctx context.Context, email, candidate string) (str
 	var hash string
 	result, err := t.screenPassword(ctx, email, candidate, false, func(ctx context.Context, candidate string) error {
 		var err error
-		hash, err = t.policy.password.Hash(ctx, t.a.hasher, candidate)
+		hash, err = t.policy.password.Hash(ctx, t.policy.hasher, candidate)
 		return err
 	})
 	if err != nil {
@@ -415,7 +415,7 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password, deviceToken str
 	if err := t.beforeSignIn(ctx, subject, authn.MethodPassword); err != nil {
 		return nil, "", "", err
 	}
-	mfa, err := t.secondFactorResultWithDevice(ctx, subject, mfaState{Method: authn.MethodPassword}, deviceToken)
+	mfa, err := t.secondFactorResultWithDevice(ctx, subject, mfaState{Method: authn.MethodPassword, PasswordSignIn: true}, deviceToken)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -497,14 +497,20 @@ func (t *Tenant) enrolledFactors(ctx context.Context, subject string) ([]FactorK
 }
 
 func (t *Tenant) checkPasswordCompromise(ctx context.Context, subject, hash, candidate string) error {
-	rules := t.a.passwordRules
-	if !rules.ResetCompromised {
+	if !t.policy.resetCompromised {
 		return nil
 	}
 	o := t.observe(OpCheckPasswordCompromise)
-	breached, err := rules.Breaches.Breached(ctx, norm.NFC.String(candidate))
-	if err != nil {
+	candidate = norm.NFC.String(candidate)
+	breached, err := t.policy.breachChecker.Breached(ctx, candidate)
+	if !breached && err != nil {
 		_ = o.done(ctx, "", err)
+		if t.policy.breachBlocklist != nil && ctx.Err() == nil {
+			blocked, err := t.policy.breachBlocklist.Blocked(ctx, candidate)
+			if err == nil && !blocked {
+				return nil
+			}
+		}
 		return reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	if !breached {
@@ -539,7 +545,7 @@ func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (s
 		return "", "", invalid
 	}
 	unknown := func() (string, Code, error) {
-		_ = a.hasher.Verify(ctx, c.Password, a.dummyHash)
+		_ = t.policy.hasher.Verify(ctx, c.Password, t.policy.dummyHash)
 		return "", CodeUnknownUser, invalid
 	}
 	email, err := NormalizeEmail(c.Email)
@@ -588,7 +594,7 @@ func (t *Tenant) authenticateSubjectPassword(ctx context.Context, subject, candi
 func (t *Tenant) verifyStoredPassword(ctx context.Context, id core.Identity, hash, candidate string, migrate bool) (string, Code, error) {
 	a := t.a
 	invalid := reject(ErrUnauthenticated, CodeInvalidCredentials)
-	rehash, err := a.hasher.Upgrade(ctx, candidate, hash)
+	rehash, err := t.policy.hasher.Upgrade(ctx, candidate, hash)
 	switch {
 	case errors.Is(err, password.ErrMismatch):
 		if migrate && a.hooks.MigratePassword != nil {

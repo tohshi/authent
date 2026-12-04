@@ -119,7 +119,7 @@ func (t *Tenant) startFlow(ctx context.Context, kind string, p Provider, org str
 	}
 	var subject string
 	if in.SessionToken != "" {
-		s, err := t.recentSession(ctx, in.SessionToken)
+		s, err := t.recentSession(ctx, in.SessionToken, ReauthenticateLinkIdentity)
 		if err != nil {
 			return nil, err
 		}
@@ -481,7 +481,7 @@ func (t *Tenant) linkSocial(ctx context.Context, subject, token string, link cor
 	if token == "" {
 		return nil, reject(ErrUnauthenticated, CodeUnauthenticated)
 	}
-	s, err := t.recentSession(ctx, token)
+	s, err := t.recentSession(ctx, token, ReauthenticateLinkIdentity)
 	if err != nil {
 		return nil, err
 	}

@@ -100,7 +100,7 @@ func (t *Tenant) AuthorizeDevice(ctx context.Context, client OAuthClientAuth, sc
 		return nil, err
 	}
 	r.Device = pendingHash(deviceCode)
-	expires := t.a.now().Add(deviceTTL)
+	expires := t.a.now().Add(t.policy.DeviceCodeTTL)
 	// A code that another device has drawn fails to be written; draw
 	// another.
 	for range 3 {
@@ -125,7 +125,7 @@ func (t *Tenant) AuthorizeDevice(ctx context.Context, client OAuthClientAuth, sc
 		return &DeviceAuthorization{
 			DeviceCode: deviceCode, UserCode: shown, VerificationURI: verify,
 			VerificationURIComplete: verify + sep(verify) + "user_code=" + url.QueryEscape(shown),
-			ExpiresIn:               int(deviceTTL.Seconds()), Interval: deviceInterval,
+			ExpiresIn:               int(t.policy.DeviceCodeTTL.Seconds()), Interval: deviceInterval,
 		}, nil
 	}
 	return nil, errors.New("authent: no free user code")

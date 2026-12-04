@@ -194,9 +194,10 @@ func (rp *RelyingParty) finishLogin(ctx context.Context, ch Challenge, response 
 	}
 	ext.Authenticator = ad.extensions
 	return Login{Principal: authn.Principal{
-		Subject:  cred.Subject,
-		Method:   authn.MethodWebAuthn,
-		AuthTime: rp.now(),
+		Subject:            cred.Subject,
+		Method:             authn.MethodWebAuthn,
+		AuthTime:           rp.now(),
+		UnverifiedWebAuthn: !ad.has(flagUV),
 		Claims: map[string]any{
 			"credential_id": b64.EncodeToString(cred.ID),
 			"user_verified": ad.has(flagUV),

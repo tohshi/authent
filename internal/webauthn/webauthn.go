@@ -192,6 +192,9 @@ type Credential struct {
 	BackupState bool
 	// UserVerified reports whether the user was verified at registration.
 	UserVerified bool
+	// DiscoverabilityOptional marks a credential enrolled without the
+	// relying party requesting a discoverable credential.
+	DiscoverabilityOptional bool `json:",omitempty"`
 	// AttestationFormat and AttestationType describe the attestation.
 	AttestationFormat string
 	AttestationType   AttestationType
