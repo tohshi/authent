@@ -212,12 +212,17 @@ func changedTenantPolicyFields(old, next []byte) []string {
 	}
 	var fields []string
 	for _, field := range []string{
-		"access_token_ttl", "email_change_ttl", "email_verification_ttl", "id_token_ttl",
-		"invitation_ttl", "mfa_ttl", "organizations_enabled", "passkey_attestation",
-		"passkey_enabled", "passkey_ttl", "password_enabled", "password_max_length",
-		"password_min_length", "password_reset_ttl", "password_sign_up", "reauthentication_window",
-		"refresh_enabled", "refresh_grant_ttl", "require_breach_check", "require_mfa",
-		"require_verified_email", "social_sign_up", "social_ttl", "step_up_attempts", "totp_enabled",
+		"access_token_ttl", "argon2id", "authorization_code_ttl", "breach_failure",
+		"device_code_ttl", "email_address_attempts", "email_address_window", "email_change_ttl",
+		"email_proof_attempts", "email_proof_ttl", "email_verification_ttl", "http_rate_limits",
+		"id_token_ttl", "invitation_ttl", "mfa_ttl", "oauth_client_max_lifetimes",
+		"organizations_enabled", "passkey_attestation", "passkey_enabled", "passkey_ttl",
+		"password_enabled", "password_failure_window", "password_failures", "password_lockout",
+		"password_max_length", "password_min_length", "password_reset_ttl", "password_sign_up",
+		"password_webauthn_discoverable", "password_webauthn_user_verification", "reauthentication", "reauthentication_window",
+		"refresh_enabled", "refresh_grant_ttl", "remembered_device_ttl", "require_breach_check",
+		"require_mfa", "require_verified_email", "reset_compromised", "social_sign_up",
+		"social_ttl", "step_up_attempts", "totp_enabled",
 	} {
 		if !bytes.Equal(before.Policy[field], after.Policy[field]) {
 			fields = append(fields, field)

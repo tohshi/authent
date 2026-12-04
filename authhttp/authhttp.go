@@ -318,11 +318,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.allow(r.Context(), Attempt{Request: r, Endpoint: endpoint}); err != nil {
-		fail(w, r, err)
-		return
+	attempt := Attempt{Request: r, Endpoint: endpoint}
+	_, builtin := h.limiter.(defaultLimiter)
+	if !builtin {
+		if err := h.allow(r.Context(), attempt); err != nil {
+			fail(w, r, err)
+			return
+		}
 	}
 	r, err := h.resolveTenant(r)
+	if builtin {
+		attempt.Request = r
+		if err == nil {
+			attempt.Tenant = h.tenant(r).ID()
+		}
+		if limitErr := h.allow(r.Context(), attempt); limitErr != nil {
+			fail(w, r, limitErr)
+			return
+		}
+	}
 	if err != nil {
 		fail(w, r, err)
 		return

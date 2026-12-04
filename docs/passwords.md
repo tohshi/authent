@@ -25,11 +25,10 @@ authent.Config{
 ```
 
 Existing `PasswordPolicy{}` deployments must configure a maintained blocklist
-or breach checker before upgrading; an empty policy fails at startup. This
-change includes no data backfill. A minimum of eight is permitted only
-when every password authentication path has mandatory MFA through the
-effective tenant policy (`RequireMFA: true`); tenants using passwords without
-mandatory MFA need at least 15 code points.
+or breach checker before upgrading; an empty policy fails at startup. Mandatory MFA permits a password minimum of eight code points.
+Password-only sign-in requires 15 by default. See
+[tenant security policies](tenant-security.md#password-minimum-length-and-lockout)
+for configuring the minimum and the operator opt-in for shorter passwords.
 
 `Tenant.AssessPassword(ctx, candidate)` returns `accepted` and a hard
 rejection `reason` without changing state. `POST /password/assess` accepts
@@ -44,12 +43,13 @@ authorization. The response contains no password or derived value.
 - A blocklist entry rejects only the whole password, not passwords that
   contain it.
 - `PwnedPasswords` sends only the first five hex digits of the SHA-1 of a
-  password. If the check fails, the sign-up fails; it is never treated as
-  a clean result.
+  password. Checker failures reject sign-up by default. Tenants can use
+  [local blocklist fallback](tenant-security.md#breach-screening) with operator permission.
 - Passwords are hashed with Argon2id (64 MiB, 3 passes, 4 lanes, the
   second recommended option of RFC 9106) in the PHC string format. At most
-  `GOMAXPROCS` hashes run at once, so concurrent sign-ins wait instead of
-  taking unbounded memory.
+  `GOMAXPROCS` hashes run at once by default. See
+  [tenant Argon2id settings](tenant-security.md#argon2id) for configuring
+  cost parameters and the tenant and deployment concurrency limits.
 - A pepper is a secret of at least 32 bytes kept outside the database. New
   hashes are keyed with `Pepper`; `RetiredPeppers` only verify. The ID is
   stored in each hash, so peppers can be rotated.

@@ -1,10 +1,12 @@
 package authhttp
 
 import (
+	"cmp"
 	"context"
 	"net/netip"
 	"time"
 
+	"github.com/tohshi/authent/internal/httprate"
 	"github.com/tohshi/authent/store"
 )
 
@@ -16,54 +18,24 @@ type defaultLimiter struct {
 	clientIP func(a Attempt) string
 }
 
-type rateClass struct {
-	scope       string
-	ip, account int64
-}
-
-var rateClasses = map[string]rateClass{
-	"POST /password/assess":             {"password-assess", 20, 0},
-	"POST /sign-in":                     {"password", 40, 20},
-	"POST /sign-up":                     {"sign-up", 20, 5},
-	"POST /email/start":                 {"email-send", 20, 5},
-	"POST /email/sign-in":               {"email-proof", 40, 10},
-	"POST /email/sign-up":               {"email-proof", 40, 10},
-	"POST /passkey/sign-up/begin":       {"email-proof", 40, 10},
-	"POST /passkey/sign-up/finish":      {"passkey", 40, 10},
-	"POST /passkey/options":             {"passkey", 40, 10},
-	"POST /passkey/sign-in":             {"passkey", 40, 10},
-	"POST /continue":                    {"mfa", 40, 10},
-	"POST /step-up":                     {"mfa", 40, 10},
-	"POST /passkey/step-up":             {"mfa", 40, 10},
-	"POST /totp/confirm":                {"mfa", 40, 10},
-	"POST /password-reset/request":      {"recovery-send", 20, 5},
-	"POST /email-verification/request":  {"recovery-send", 20, 5},
-	"POST /account-unlock/request":      {"unlock-send", 20, 5},
-	"POST /password-reset/complete":     {"recovery-proof", 40, 10},
-	"POST /email-verification/complete": {"recovery-proof", 40, 10},
-	"POST /account-unlock/complete":     {"recovery-proof", 40, 10},
-	"POST /password/change":             {"password-change", 40, 10},
-	"POST /email/change":                {"email-change", 20, 5},
-	"POST /invitations/accept":          {"invitation-proof", 40, 10},
-	"POST /email/change/confirm":        {"recovery-proof", 40, 10},
-	"GET /social/{provider}/start":      {"social-start", 40, 10},
-	"POST /social/{provider}/start":     {"social-start", 40, 10},
-	// User codes are short, so guesses are limited per address.
-	"POST /device/verify": {"device-code", 20, 10},
-	// Open registration writes a client for anyone who asks.
-	"POST /register": {"register", 20, 10},
-}
-
 func (l defaultLimiter) Allow(ctx context.Context, a Attempt) (bool, error) {
-	class, ok := rateClasses[a.Endpoint]
+	class, ok := httprate.Rules[a.Endpoint]
 	if !ok {
 		return true, nil
 	}
-	key, limit := a.Account, class.account
-	if a.Tenant == "" {
-		key, limit = "ip:"+ipBucket(l.clientIP(a)), class.ip
+	key, limit := a.Account, class.Account
+	if key == "" {
+		key, limit = "ip:"+ipBucket(l.clientIP(a)), class.IP
 	}
-	key = class.scope + ":" + secretAccount("key", key)
+	if t, ok := TenantFrom(ctx); ok {
+		override := t.HTTPRateLimits(class.Name)
+		if a.Account == "" {
+			limit = cmp.Or(override.IP, limit)
+		} else {
+			limit = cmp.Or(override.Account, limit)
+		}
+	}
+	key = class.Name + ":" + secretAccount("key", key)
 	// Count even burst rejections towards the sustained limit. Repeated
 	// bursts therefore hit the five-minute boundary.
 	sustained, err := l.counters.Increment(ctx, a.Tenant, "http:5m:"+key, 5*time.Minute)

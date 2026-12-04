@@ -200,7 +200,8 @@ func (t *Tenant) issueGrant(ctx context.Context, c registeredClient, code oauthC
 	}
 	var seed string
 	grant := oauthGrant{oauthCode: code, CreatedAt: t.a.now()}
-	grantTTL := t.policy.AccessTokenTTL
+	lifetimes := t.oauthClientLifetimes(c)
+	grantTTL := lifetimes.AccessTokenTTL
 	if t.policy.refreshEnabled && c.allows(GrantRefreshToken) {
 		if t.a.secrets == nil {
 			return nil, "", errors.New("authent: refresh tokens require Config.Secrets")
@@ -214,7 +215,7 @@ func (t *Tenant) issueGrant(ctx context.Context, c registeredClient, code oauthC
 			return nil, "", err
 		}
 		grant.Generation = 1
-		grantTTL = t.policy.RefreshGrantTTL
+		grantTTL = lifetimes.RefreshGrantTTL
 		if c.Public {
 			// A public client's refresh token is bound to its DPoP key.
 			grant.JKT = jkt
@@ -291,7 +292,8 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 	if err != nil {
 		return nil, err
 	}
-	accessExpiry := now.Truncate(time.Second).Add(t.policy.AccessTokenTTL)
+	lifetimes := t.oauthClientLifetimes(c)
+	accessExpiry := now.Truncate(time.Second).Add(lifetimes.AccessTokenTTL)
 	if grantExpires.Before(accessExpiry) {
 		accessExpiry = grantExpires.Truncate(time.Second)
 	}
@@ -343,7 +345,7 @@ func (t *Tenant) signOAuthTokens(ctx context.Context, c registeredClient, id str
 		sum := sha256.Sum256([]byte(access))
 		claims.ID = ""
 		claims.Audience = jwt.Audience{r.ClientID}
-		claims.ExpiresAt = jwt.NewNumericDate(now.Add(t.policy.IDTokenTTL))
+		claims.ExpiresAt = jwt.NewNumericDate(now.Add(lifetimes.IDTokenTTL))
 		claims.Extra = map[string]any{
 			"auth_time": s.AuthTime.Unix(), "amr": s.AMR, "acr": s.ACR, "sid": s.ID,
 			"at_hash": base64.RawURLEncoding.EncodeToString(sum[:len(sum)/2]),

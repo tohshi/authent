@@ -48,6 +48,8 @@ type OAuthClient struct {
 	// signed in to the client ends (OpenID Connect Back-Channel Logout).
 	// It is https, or http on a loopback host, without a fragment.
 	BackchannelLogoutURI string `json:",omitempty"`
+	// Lifetimes overrides the tenant defaults within its client bounds.
+	Lifetimes OAuthLifetimes `json:",omitzero"`
 }
 
 // idTokenAlg returns the algorithm of the client's ID tokens.
@@ -139,7 +141,7 @@ func (t *Tenant) Clients() *OAuthClients { return &OAuthClients{t} }
 // registration invalidates grants and consents from that registration.
 func (m *OAuthClients) Set(ctx context.Context, c OAuthClient) error {
 	ctx = adminOperation(ctx, "admin")
-	if !validClient(c) {
+	if !validClient(c) || !validOAuthLifetimes(c.Lifetimes, m.t.policy.OAuthClientMaxLifetimes) {
 		return reject(ErrInvalidInput, CodeInvalidRequest)
 	}
 	r, err := m.t.a.core.OAuth(ctx, m.t.id, "client", pendingHash(c.ID))
@@ -379,6 +381,7 @@ func changedOAuthClientFields(previous, next registeredClient) []string {
 		{"IDTokenSigningAlg", previous.idTokenAlg() != next.idTokenAlg()},
 		{"DPoPBoundAccessTokens", previous.DPoPBoundAccessTokens != next.DPoPBoundAccessTokens},
 		{"BackchannelLogoutURI", previous.BackchannelLogoutURI != next.BackchannelLogoutURI},
+		{"Lifetimes", previous.Lifetimes != next.Lifetimes},
 		{"ClientAuthentication", !slices.Equal(previous.SecretHash, next.SecretHash) || !slices.Equal(previous.JWKS, next.JWKS)},
 	} {
 		if field.changed {

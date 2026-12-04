@@ -54,8 +54,9 @@ func (t *Tenant) takePending(ctx context.Context, token, kind string) (store.Pen
 }
 
 type mfaState struct {
-	Method   authn.Method `json:"method"`
-	ReturnTo string       `json:"return_to,omitempty"`
+	Method         authn.Method `json:"method"`
+	ReturnTo       string       `json:"return_to,omitempty"`
+	PasswordSignIn bool         `json:"password_sign_in,omitempty"`
 	// Link is an account that a social login links to the subject
 	// once the second factor succeeds.
 	Link *mfaLink `json:"link,omitempty"`
@@ -75,7 +76,7 @@ type mfaLink struct {
 func (t *Tenant) newMFAPending(ctx context.Context, subject string, state mfaState) (string, error) {
 	// Keep the method-only format for requests without a return URL.
 	data := []byte(state.Method)
-	if state.ReturnTo != "" || state.Link != nil || state.Via != "" || state.Tokens != nil {
+	if state.PasswordSignIn || state.ReturnTo != "" || state.Link != nil || state.Via != "" || state.Tokens != nil {
 		var err error
 		data, err = json.Marshal(state)
 		if err != nil {
@@ -90,6 +91,10 @@ func (t *Tenant) takeMFA(ctx context.Context, pending string) (string, mfaState,
 	if err != nil {
 		return "", mfaState{}, err
 	}
+	return t.decodeMFA(p)
+}
+
+func (t *Tenant) decodeMFA(p store.Pending) (string, mfaState, error) {
 	method := authn.Method(p.Data)
 	if method == authn.MethodPassword || method == authn.MethodSocial || method == authn.MethodEmail {
 		if !t.methodAllowed(method) {
@@ -101,10 +106,14 @@ func (t *Tenant) takeMFA(ctx context.Context, pending string) (string, mfaState,
 	if err := json.Unmarshal(p.Data, &state); err != nil {
 		return "", mfaState{}, fmt.Errorf("authent: decoding MFA state: %w", err)
 	}
-	if state.Method != authn.MethodSocial || state.Link != nil && (state.Link.Issuer == "" || state.Link.Subject == "") {
+	valid := state.Method == authn.MethodSocial && !state.PasswordSignIn &&
+		(state.Link == nil || state.Link.Issuer != "" && state.Link.Subject != "") ||
+		state.Method == authn.MethodPassword && state.PasswordSignIn &&
+			state.Link == nil && state.Tokens == nil && state.Via == ""
+	if !valid {
 		return "", mfaState{}, errors.New("authent: invalid MFA state")
 	}
-	if state.Via != "" && t.policy.orgs == nil {
+	if !t.methodAllowed(state.Method) || state.Via != "" && t.policy.orgs == nil {
 		return "", mfaState{}, reject(ErrUnauthenticated, CodeInvalidPending)
 	}
 	if _, err := t.checkReturnTo(state.ReturnTo); err != nil {
@@ -134,7 +143,7 @@ func (t *Tenant) beginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 	if !t.policy.totpEnabled {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, st, err := t.recentSessionState(ctx, sessionToken)
+	s, st, err := t.recentSessionState(ctx, sessionToken, ReauthenticateEnrollTOTP)
 	if err != nil {
 		return nil, err
 	}

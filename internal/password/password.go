@@ -123,7 +123,10 @@ type Hasher struct {
 	pepperID string
 	peppers  map[string][]byte
 	// slots, if not nil, bounds how many hashes run at once.
-	slots chan struct{}
+	slots       chan struct{}
+	tenants     *tenantSlots
+	tenant      string
+	concurrency int
 }
 
 // WithConcurrency lets at most n hashes, of any algorithm, run at once;
@@ -135,6 +138,7 @@ func WithConcurrency(n int) HasherOption {
 			return errors.New("password: concurrency must be at least 1")
 		}
 		h.slots = make(chan struct{}, n)
+		h.tenants = &tenantSlots{active: make(map[string]*tenantUsage)}
 		return nil
 	}
 }
@@ -143,6 +147,12 @@ func WithConcurrency(n int) HasherOption {
 // ctx's error without calling fn, so that the hash of an abandoned
 // request takes neither a slot nor memory.
 func (h *Hasher) run(ctx context.Context, fn func()) error {
+	if h.concurrency != 0 {
+		if err := h.tenants.acquire(ctx, h.tenant, h.concurrency); err != nil {
+			return err
+		}
+		defer h.tenants.release(h.tenant)
+	}
 	if h.slots != nil {
 		select {
 		case h.slots <- struct{}{}:

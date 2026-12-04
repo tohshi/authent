@@ -50,7 +50,8 @@ type Factor struct {
 	Method authn.Method `json:"method"`
 	Time   time.Time    `json:"time"`
 	// Via is Principal.Via of the factor's last use.
-	Via string `json:"via,omitempty"`
+	Via                string `json:"via,omitempty"`
+	UnverifiedWebAuthn bool   `json:"unverified_webauthn,omitempty"`
 }
 
 // Session is the state stored for a session. Its authentication state
@@ -384,10 +385,11 @@ func (m *Manager) assignToken(s *Session) (string, error) {
 // future, or none, counts as now.
 func (m *Manager) factor(p authn.Principal) Factor {
 	now := m.now()
-	if p.AuthTime.IsZero() || p.AuthTime.After(now) {
-		return Factor{Method: p.Method, Time: now, Via: p.Via}
+	at := p.AuthTime
+	if at.IsZero() || at.After(now) {
+		at = now
 	}
-	return Factor{Method: p.Method, Time: p.AuthTime, Via: p.Via}
+	return Factor{Method: p.Method, Time: at, Via: p.Via, UnverifiedWebAuthn: p.UnverifiedWebAuthn}
 }
 
 // Get returns the session for token. It returns ErrInvalidSession if the

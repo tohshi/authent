@@ -127,3 +127,73 @@ func TestTenantOAuthRejectsOldAssurance(t *testing.T) {
 		t.Fatalf("revoked token after relaxing policy = %+v, %v", out, err)
 	}
 }
+
+func TestOAuthClientLifetimesAndIssuedFlowExpiry(t *testing.T) {
+	f := newFixture(t, nil)
+	a := f.createTenant(t, "custom", TenantSettings{
+		Issuer: opIssuer, ConsentURL: "/consent", DeviceURL: "/device",
+		Policy: &TenantPolicy{AuthorizationCodeTTL: 5 * time.Second, DeviceCodeTTL: 10 * time.Second},
+	})
+	activateKey(t, a, "ES256")
+	setOPClient(t, a, "ES256")
+	if err := a.Clients().Set(ctx, OAuthClient{ID: "cli", Public: true, GrantTypes: []string{GrantDeviceCode}, Scopes: []string{"openid", "email"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, s := provisionPasswordSession(t, a, "alice@example.com")
+	lifetimes := OAuthLifetimes{AccessTokenTTL: 40 * time.Second, IDTokenTTL: 50 * time.Second, RefreshGrantTTL: 60 * time.Second}
+	if err := a.Clients().Update(ctx, opClient, OAuthClientPatch{Lifetimes: &lifetimes}); err != nil {
+		t.Fatal(err)
+	}
+	registration, err := a.Clients().Get(ctx, opClient)
+	if err != nil || registration.Lifetimes != lifetimes {
+		t.Fatalf("client lifetimes = %+v, %v", registration.Lifetimes, err)
+	}
+	out, err := opExchange(a, opCode(t, a, s.Token))
+	if err != nil || out.ExpiresIn != 40 {
+		t.Fatalf("code exchange = %+v, %v", out, err)
+	}
+	claims := jwtPart(t, out.IDToken, 1)
+	if ttl := claims["exp"].(float64) - claims["iat"].(float64); ttl != 50 {
+		t.Fatalf("ID token lifetime = %v seconds", ttl)
+	}
+
+	code := opCode(t, a, s.Token)
+	device := startDevice(t, a)
+	if device.ExpiresIn != 10 {
+		t.Fatalf("device code expiry = %d", device.ExpiresIn)
+	}
+	settings := a.Settings()
+	settings.Policy.AuthorizationCodeTTL = oauthCodeTTL
+	settings.Policy.DeviceCodeTTL = deviceTTL
+	settings.Policy.OAuthClientMaxLifetimes = OAuthLifetimes{AccessTokenTTL: 20 * time.Second}
+	a, err = a.UpdateSettings(ctx, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReject(t, a.Clients().Update(ctx, opClient, OAuthClientPatch{Lifetimes: &lifetimes}), ErrInvalidInput, CodeInvalidRequest)
+	f.clock.advance(11 * time.Second)
+	if _, err := opExchange(a, code); CodeOf(err) != CodeInvalidGrant {
+		t.Fatalf("old code after its original expiry = %v", err)
+	}
+	if _, err := pollDevice(a, "cli", device.DeviceCode); CodeOf(err) != CodeExpiredToken {
+		t.Fatalf("old device code after original expiry = %v", err)
+	}
+
+	refresh := OAuthTokenRequest{Client: OAuthClientAuth{ID: opClient, Secret: opSecret}, GrantType: GrantRefreshToken, RefreshToken: out.RefreshToken}
+	next, err := a.Token(ctx, refresh)
+	if err != nil || next.ExpiresIn != 20 {
+		t.Fatalf("refresh under tightened client bounds = %+v, %v", next, err)
+	}
+	if active, err := a.Introspect(ctx, refresh.Client, out.AccessToken); err != nil || !active.Active {
+		t.Fatalf("previously issued access token = %+v, %v", active, err)
+	}
+	lifetimes = OAuthLifetimes{}
+	if err := a.Clients().Update(ctx, opClient, OAuthClientPatch{Lifetimes: &lifetimes}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.advance(49 * time.Second)
+	refresh.RefreshToken = next.RefreshToken
+	if _, err := a.Token(ctx, refresh); CodeOf(err) != CodeInvalidGrant {
+		t.Fatalf("refresh grant under lifetime change = %v", err)
+	}
+}

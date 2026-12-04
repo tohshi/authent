@@ -28,6 +28,7 @@ type OAuthClientRegistration struct {
 	JWKS                   json.RawMessage `json:",omitempty"`
 	IDTokenSigningAlg      string
 	DPoPBoundAccessTokens  bool
+	Lifetimes              OAuthLifetimes `json:"lifetimes,omitzero"`
 	BackchannelLogoutURI   string
 }
 
@@ -49,6 +50,7 @@ type OAuthClientPatch struct {
 	IDTokenSigningAlg      *string
 	DPoPBoundAccessTokens  *bool
 	BackchannelLogoutURI   *string
+	Lifetimes              *OAuthLifetimes
 }
 
 // Get returns a saved OAuth client registration in the manager's tenant.
@@ -100,6 +102,9 @@ func (m *OAuthClients) Update(ctx context.Context, id string, patch OAuthClientP
 	if err != nil {
 		return err
 	}
+	if patch.Lifetimes != nil && !validOAuthLifetimes(next.Lifetimes, m.t.policy.OAuthClientMaxLifetimes) {
+		return reject(ErrInvalidInput, CodeInvalidRequest)
+	}
 	if len(changedOAuthClientFields(previous, next)) == 0 {
 		return nil
 	}
@@ -135,7 +140,7 @@ func (c registeredClient) registration() (OAuthClientRegistration, error) {
 		GrantTypes: c.grantTypes(), RedirectURIs: c.RedirectURIs,
 		PostLogoutRedirectURIs: c.PostLogoutRedirectURIs, Scopes: oauthScopes(c.Scopes),
 		JWKS: keys, IDTokenSigningAlg: c.idTokenAlg(), DPoPBoundAccessTokens: c.DPoPBoundAccessTokens,
-		BackchannelLogoutURI: c.BackchannelLogoutURI,
+		BackchannelLogoutURI: c.BackchannelLogoutURI, Lifetimes: c.Lifetimes,
 	}, nil
 }
 
@@ -205,6 +210,9 @@ func (p OAuthClientPatch) apply(c registeredClient) (registeredClient, error) {
 	}
 	if p.BackchannelLogoutURI != nil {
 		c.BackchannelLogoutURI = *p.BackchannelLogoutURI
+	}
+	if p.Lifetimes != nil {
+		c.Lifetimes = *p.Lifetimes
 	}
 	if !validOAuthClientName(c.DisplayName) || !validClientWithSecret(c.OAuthClient, len(c.SecretHash) != 0) {
 		return c, reject(ErrInvalidInput, CodeInvalidRequest)

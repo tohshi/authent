@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/core"
@@ -33,8 +34,7 @@ type PasskeyRegistration struct {
 }
 
 // BeginPasskeyRegistration starts enrollment for a signed-in user. The
-// session must have authenticated within the last 10 minutes, with a
-// second factor if the user has one; otherwise it fails with
+// session must meet the tenant recency and factor requirements; otherwise it fails with
 // CodeReauthenticationRequired.
 func (t *Tenant) BeginPasskeyRegistration(ctx context.Context, sessionToken string) (*PasskeyRegistration, error) {
 	o := t.observe(OpBeginPasskeyRegistration)
@@ -46,7 +46,7 @@ func (t *Tenant) beginPasskeyRegistration(ctx context.Context, sessionToken stri
 	if t.rp == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
-	s, st, err := t.recentSessionState(ctx, sessionToken)
+	s, st, err := t.recentSessionState(ctx, sessionToken, ReauthenticateEnrollPasskey)
 	if err != nil {
 		return nil, err
 	}
@@ -86,11 +86,25 @@ func (t *Tenant) startPasskeyRegistration(ctx context.Context, subject, sessionH
 			return nil, err
 		}
 	}
-	opts, ch, err := t.rp.BeginRegistration(webauthn.User{Subject: subject, Handle: handle, Name: user.Email, DisplayName: user.Email}, creds)
+	rp := t.rp
+	if t.passwordRP != nil {
+		_, err := t.a.core.Password(ctx, t.id, subject)
+		switch {
+		case err == nil:
+			rp = t.passwordRP
+		case !errors.Is(err, core.ErrNotFound):
+			return nil, err
+		}
+	}
+	opts, ch, err := rp.BeginRegistration(webauthn.User{Subject: subject, Handle: handle, Name: user.Email, DisplayName: user.Email}, creds)
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(passkeyRegistrationState{Challenge: ch, Session: sessionHandle, Email: proofEmail})
+	data, err := json.Marshal(passkeyRegistrationState{
+		Challenge: ch, Session: sessionHandle, Email: proofEmail,
+		OptionalDiscovery:    !opts.AuthenticatorSelection.RequireResidentKey,
+		OptionalVerification: opts.AuthenticatorSelection.UserVerification != webauthn.UserVerificationRequired,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -105,8 +119,10 @@ func (t *Tenant) startPasskeyRegistration(ctx context.Context, subject, sessionH
 type passkeyRegistrationState struct {
 	Challenge webauthn.Challenge `json:"challenge"`
 	// Session is the handle of the session that began the registration.
-	Session string `json:"session"`
-	Email   string `json:"email,omitempty"`
+	Session              string `json:"session"`
+	Email                string `json:"email,omitempty"`
+	OptionalDiscovery    bool   `json:"optional_discovery,omitempty"`
+	OptionalVerification bool   `json:"optional_verification,omitempty"`
 }
 
 // FinishPasskeyRegistration verifies the browser response and stores the
@@ -153,7 +169,14 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 	case id.Disabled || t.requireVerifiedSession() && !id.EmailVerified:
 		return reject(ErrUnauthenticated, CodeInvalidSession)
 	}
-	reg, err := t.rp.FinishRegistration(ctx, ch, response)
+	rp := t.rp
+	if state.OptionalDiscovery && (t.passwordRP == nil || boolOverride(t.policy.PasswordWebAuthnDiscoverable, true)) {
+		return reject(ErrUnauthenticated, CodeInvalidPending)
+	}
+	if state.OptionalVerification && t.passwordRP != nil {
+		rp = t.passwordRP
+	}
+	reg, err := rp.FinishRegistration(ctx, ch, response)
 	switch {
 	case errors.Is(err, webauthn.ErrCredentialExists):
 		return reject(ErrConflict, CodeFactorAlreadyEnrolled)
@@ -162,6 +185,7 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 	case err != nil:
 		return err
 	}
+	reg.Credential.DiscoverabilityOptional = state.OptionalDiscovery
 	reg.Credential.Name, reg.Credential.CreatedAt = name, t.a.now()
 	switch err := t.a.core.SavePasskey(ctx, t.id, reg.Credential); {
 	case errors.Is(err, core.ErrExists):
@@ -193,9 +217,11 @@ type PasskeyOptions struct {
 	Options webauthn.RequestOptions `json:"options"`
 }
 type passkeyLoginState struct {
-	Challenge webauthn.Challenge
-	MFA       string
-	StepUp    bool
+	Challenge            webauthn.Challenge
+	MFA                  string
+	StepUp               bool
+	PasswordSignIn       bool `json:",omitempty"`
+	OptionalVerification bool `json:",omitempty"`
 }
 
 func (t *Tenant) PasskeyOptions(ctx context.Context, in PasskeyOptionsRequest) (*PasskeyOptions, error) {
@@ -206,6 +232,7 @@ func (t *Tenant) PasskeyOptions(ctx context.Context, in PasskeyOptionsRequest) (
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	var opts webauthn.RequestOptions
+	var passwordSignIn bool
 	var ch webauthn.Challenge
 	var err error
 	switch {
@@ -239,21 +266,39 @@ func (t *Tenant) PasskeyOptions(ctx context.Context, in PasskeyOptionsRequest) (
 		if p.Kind != "mfa" || !p.ExpiresAt.After(t.a.now()) {
 			return nil, reject(ErrUnauthenticated, CodeInvalidPending)
 		}
+		_, mfa, e := t.decodeMFA(p)
+		if e != nil {
+			return nil, e
+		}
+		passwordSignIn = mfa.PasswordSignIn
 		creds, e := t.a.core.ListPasskeys(ctx, t.id, p.Subject)
 		if e != nil {
 			return nil, e
 		}
+		rp := t.rp
+		if passwordSignIn {
+			if boolOverride(t.policy.PasswordWebAuthnDiscoverable, true) {
+				creds = slices.DeleteFunc(creds, func(c webauthn.Credential) bool { return c.DiscoverabilityOptional })
+			}
+			if t.passwordRP != nil {
+				rp = t.passwordRP
+			}
+		}
 		if len(creds) == 0 {
 			return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 		}
-		opts, ch, err = t.rp.BeginLogin(creds)
+		opts, ch, err = rp.BeginLogin(creds)
 	default:
 		opts, ch, err = t.rp.BeginDiscoverableLogin()
 	}
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(passkeyLoginState{Challenge: ch, MFA: in.Pending, StepUp: in.SessionToken != ""})
+	raw, err := json.Marshal(passkeyLoginState{
+		Challenge: ch, MFA: in.Pending, StepUp: in.SessionToken != "",
+		PasswordSignIn:       passwordSignIn,
+		OptionalVerification: opts.UserVerification != webauthn.UserVerificationRequired,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -298,12 +343,19 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 			return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 		}
 	}
-	login, err := t.rp.FinishLogin(ctx, state.Challenge, c.Response)
+	rp := t.rp
+	if state.PasswordSignIn && state.OptionalVerification && t.passwordRP != nil {
+		rp = t.passwordRP
+	}
+	login, err := rp.FinishLogin(ctx, state.Challenge, c.Response)
 	if errors.Is(err, webauthn.ErrVerificationFailed) {
 		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	if err != nil {
 		return nil, "", err
+	}
+	if state.PasswordSignIn && login.Credential.DiscoverabilityOptional && boolOverride(t.policy.PasswordWebAuthnDiscoverable, true) {
+		return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
 	id, err := t.a.core.Identity(ctx, t.id, login.Principal.Subject)
 	if errors.Is(err, core.ErrNotFound) {
@@ -330,14 +382,14 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 			return nil, "", err
 		}
 	}
-	principals := []authn.Principal{{Subject: id.ID, Method: authn.MethodWebAuthn, AuthTime: t.a.now()}}
+	principals := []authn.Principal{login.Principal}
 	var returnTo string
 	if expectedMFA != "" {
 		subject, mfa, err := t.takeMFA(ctx, expectedMFA)
 		if err != nil {
 			return nil, "", err
 		}
-		if subject != id.ID {
+		if subject != id.ID || state.PasswordSignIn != mfa.PasswordSignIn {
 			return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 		}
 		if err := t.finishMFA(ctx, id.ID, mfa); err != nil {

@@ -239,3 +239,42 @@ func TestDefaultLimiterCoversAccountCredentialRoutes(t *testing.T) {
 		c.do("POST", route, "{}").want(t, http.StatusTooManyRequests, authent.CodeRateLimited)
 	}
 }
+
+func TestTenantHTTPRateRulesAndUnknownTenantBaseline(t *testing.T) {
+	a := newAuth(t, nil)
+	for _, tc := range []struct {
+		id     string
+		policy *authent.TenantPolicy
+	}{
+		{"low", &authent.TenantPolicy{HTTPRateLimits: map[string]authent.HTTPRateLimit{
+			"password":        {IP: 2, Account: 1},
+			"password-assess": {IP: 1},
+		}}},
+		{"inherited", nil},
+	} {
+		if _, err := a.CreateTenant(t.Context(), tc.id, authent.TenantSettings{Domain: tc.id + ".example", Policy: tc.policy}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &client{t: t, h: authhttp.New(a, authhttp.Options{})}
+	check := func(host, ip, path, body string, status int, code authent.Code) {
+		t.Helper()
+		c.do("POST", path, body, func(r *http.Request) {
+			r.Host, r.RemoteAddr = host+".example", ip
+		}).want(t, status, code)
+	}
+	const ip = "192.0.2.7:1234"
+	// Unknown hosts share a separate baseline, even when the host varies.
+	for range 40 {
+		check("unknown", ip, "/sign-in", "{}", http.StatusNotFound, authent.CodeTenantNotFound)
+	}
+	check("also-unknown", ip, "/sign-in", "{}", http.StatusTooManyRequests, authent.CodeRateLimited)
+
+	const signIn = `{"email":"alice@example.com","password":"wrong"}`
+	check("low", ip, "/sign-in", signIn, http.StatusUnauthorized, authent.CodeInvalidCredentials)
+	check("low", "192.0.2.8:1234", "/sign-in", signIn, http.StatusTooManyRequests, authent.CodeRateLimited)
+	check("inherited", ip, "/sign-in", signIn, http.StatusUnauthorized, authent.CodeInvalidCredentials)
+	check("low", ip, "/password/assess", `{"password":"test candidate password"}`, http.StatusOK, "")
+	check("low", ip, "/password/assess", `{"password":"test candidate password"}`, http.StatusTooManyRequests, authent.CodeRateLimited)
+	check("inherited", ip, "/password/assess", `{"password":"test candidate password"}`, http.StatusOK, "")
+}

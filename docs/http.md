@@ -151,7 +151,7 @@ these endpoints.
 
 ## Lockout and bot challenges
 
-After ten failed password sign-ins for an address within 15 minutes,
+By default, after ten failed password sign-ins for an address within 15 minutes,
 password sign-in returns 429 `account_locked` until the window expires.
 Attempts against unknown addresses use the same rules. With a Mailer,
 `POST /account-unlock/request` sends `MailAccountUnlock` to the verified
@@ -159,7 +159,9 @@ address of a locked account. Point the link to a page with an explicit
 confirmation button. Submit its token as JSON to
 `POST /account-unlock/complete`. Loading the page has no effect, including
 when it is loaded by a mail scanner. Completion clears just the lock that
-sent the mail and gives no session.
+sent the mail and gives no session. See
+[tenant lockout settings](tenant-security.md#password-minimum-length-and-lockout)
+for changing the threshold and window.
 
 Set `TenantSettings.RequireChallenge` and provide
 `Options.ChallengeVerifier` to integrate CAPTCHA or another bot check.
@@ -177,7 +179,9 @@ Configure `Config.RememberDeviceKey` and set
 `TenantSettings.RememberDevice`. With the cookie carrier, include
 `"remember_device": true` when completing a password sign-in with its
 second factor on `POST /continue`. The handler sets a Secure, HttpOnly,
-host-only cookie lasting up to 30 days. Keep the signing key shared
+host-only cookie lasting 30 days by default.
+[`RememberedDeviceTTL`](tenant-security.md#email-authentication-and-remembered-devices)
+sets the tenant lifetime. Keep the signing key shared
 between instances. Rotating it ends existing trust.
 
 The browser can skip the second factor on later password sign-ins.
@@ -191,8 +195,10 @@ grants.
 ## Rate limiting
 
 The default limiter uses `Auth.CounterStore()`, or the counters set in
-`Options.CounterStore`. It counts requests by client IP before tenant
-resolution and by tenant and account after decoding credentials. It uses
+`Options.CounterStore`. It counts by client IP within the resolved tenant and uses a separate IP
+baseline if the tenant is unknown. It also counts by tenant and account
+after decoding credentials. See [tenant rate rules](tenant-security.md#built-in-http-rate-limits)
+for override names and bounds. It uses
 a one-minute burst window and a five-minute window with three times the
 burst budget. Recovery mail and sign-up default to 20 requests per
 minute per IP and five per address. Password sign-in allows 40 per IP

@@ -25,7 +25,7 @@ type Config struct {
 	// Password enables passwords. Self-service sign-up also needs Mailer.
 	Password *PasswordPolicy
 	// PasswordBreachChecker is the checker for tenants that opt in with
-	// TenantPolicy.RequireBreachCheck. Password.Breaches applies to all tenants.
+	// TenantPolicy.RequireBreachCheck. Password.Breaches is inherited by default.
 	PasswordBreachChecker BreachChecker
 	// Secrets encrypts the secrets that authent stores, such as TOTP
 	// keys. It is required with TOTP. Use AESGCM.
@@ -71,6 +71,8 @@ type Config struct {
 	// Resolver looks up the TXT records that verify the domains of
 	// organizations. The default is net.DefaultResolver.
 	Resolver Resolver
+	// SecurityPolicy controls defaults and bounds for tenant authentication policy.
+	SecurityPolicy SecurityPolicy
 	// Tenant holds the settings of the default tenant. Nil uses the
 	// defaults. They are not stored, and Tenant.UpdateSettings cannot
 	// change them.
@@ -113,8 +115,7 @@ type PasswordPolicy struct {
 	// NFC normalization. Substrings are not rejected.
 	Blocklist []string
 	// Breaches, if set, rejects new passwords found in breach data, such
-	// as with PwnedPasswords. A failed check fails the request; it is
-	// never taken as a clean result.
+	// as with PwnedPasswords. A failed check rejects the request by default.
 	Breaches BreachChecker
 	// Context, if set, supplies whole-password candidates for a normalized
 	// email. It receives only the address supplied for the operation, which
@@ -124,7 +125,7 @@ type PasswordPolicy struct {
 	// ResetCompromised checks Breaches after successful password verification
 	// at sign-in and step-up. A confirmed match removes that credential and
 	// revokes sessions. An unavailable checker rejects password sign-in and
-	// step-up without removing the credential.
+	// step-up without removing the credential by default.
 	ResetCompromised bool
 	// History retains this many previous password hashes and rejects reuse
 	// of them or the current password. Zero disables history. The maximum is 5.
