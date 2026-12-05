@@ -36,8 +36,11 @@ type AdminAuditQuery struct {
 	Organization *string
 	ActorKind    authent.AdminActorKind
 	ActorID      string
-	Action       authent.AdminAuditAction
-	ResourceID   string
+	// ActorTenant matches the human actor's tenant. An event with no explicit
+	// actor tenant matches its target tenant. An empty filter includes all actors.
+	ActorTenant string
+	Action      authent.AdminAuditAction
+	ResourceID  string
 }
 
 // AdminAuditPage contains one page in increasing event ID order.
@@ -87,7 +90,8 @@ func (s *Store) QueryAdminAuditEvents(ctx context.Context, tenant string, query 
 	// The left joins also return a row with the boundary for an empty page.
 	q := "SELECT COALESCE(r.pruned_through_id, ''), COALESCE(c.event_id, '')," +
 		" COALESCE(e.tenant_id, ''), COALESCE(e.event_id, ''), COALESCE(e.version, 0), COALESCE(e.occurred_at, 0)," +
-		" COALESCE(e.action, ''), COALESCE(e.actor_kind, ''), COALESCE(e.actor_id, ''), COALESCE(e.organization_id, '')," +
+		" COALESCE(e.action, ''), COALESCE(e.actor_kind, ''), COALESCE(e.actor_id, '')," +
+		" COALESCE(e.actor_tenant, ''), COALESCE(e.organization_id, '')," +
 		" e.resource_id, COALESCE(e.outcome, ''), COALESCE(e.request_id, ''), e.details" +
 		" FROM (SELECT 1) AS seed LEFT JOIN " + s.table("admin_audit_state") + " AS r ON r.tenant_id = ?" +
 		" LEFT JOIN " + events + " AS c ON c.tenant_id = ? AND c.event_id = ?" +
@@ -112,6 +116,10 @@ func (s *Store) QueryAdminAuditEvents(ctx context.Context, tenant string, query 
 	if query.ActorID != "" {
 		q += " AND e.actor_id = ?"
 		args = append(args, query.ActorID)
+	}
+	if query.ActorTenant != "" {
+		q += " AND e.actor_kind = 'human' AND COALESCE(NULLIF(e.actor_tenant, ''), e.tenant_id) = ?"
+		args = append(args, query.ActorTenant)
 	}
 	if query.Action != "" {
 		q += " AND e.action = ?"

@@ -16,7 +16,7 @@ import (
 	"github.com/tohshi/authent/rebac"
 )
 
-const adminAuditCols = "tenant_id, event_id, version, occurred_at, action, actor_kind, actor_id, organization_id, resource_id, outcome, request_id, details"
+const adminAuditCols = "tenant_id, event_id, version, occurred_at, action, actor_kind, actor_id, actor_tenant, organization_id, resource_id, outcome, request_id, details"
 
 func (s *Store) adminAuditSchema() []string {
 	events := s.createTable("admin_audit_events", []string{
@@ -27,6 +27,7 @@ func (s *Store) adminAuditSchema() []string {
 		"action " + s.pick("TEXT", "VARBINARY(32)", "TEXT") + " NOT NULL",
 		"actor_kind " + s.pick("TEXT", "VARBINARY(16)", "TEXT") + " NOT NULL",
 		"actor_id " + s.pick("TEXT", "VARBINARY(255)", "TEXT") + " NOT NULL",
+		"actor_tenant " + s.tenantType() + " NOT NULL DEFAULT ''",
 		"organization_id " + s.pick("TEXT", "VARBINARY(255)", "TEXT") + " NOT NULL",
 		"resource_id " + s.pick("BYTEA", "VARBINARY(255)", "BLOB") + " NOT NULL",
 		"outcome " + s.pick("TEXT", "VARBINARY(16)", "TEXT") + " NOT NULL",
@@ -63,9 +64,9 @@ func (s *Store) writeAdminAudit(ctx context.Context, conn Connection, action aut
 	if err := s.saveAdminAuditState(ctx, conn, target.Tenant, state); err != nil {
 		return err
 	}
-	q := s.rebind("INSERT INTO " + s.table("admin_audit_events") + " (" + adminAuditCols + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+	q := s.rebind("INSERT INTO " + s.table("admin_audit_events") + " (" + adminAuditCols + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 	if _, err := conn.ExecContext(ctx, q, target.Tenant, state.last, 1, s.now().UnixNano(), string(action),
-		string(actor.Kind), actor.ID, target.Organization, []byte(target.ResourceID), string(outcome), requestID, data); err != nil {
+		string(actor.Kind), actor.ID, actor.Tenant, target.Organization, []byte(target.ResourceID), string(outcome), requestID, data); err != nil {
 		return fmt.Errorf("sqlstore: inserting admin audit event: %w", err)
 	}
 	return nil
@@ -183,7 +184,7 @@ func scanAdminAuditEvent(row Row, prefix ...any) (authent.AdminAuditEvent, error
 	var e authent.AdminAuditEvent
 	var at int64
 	var resource, details []byte
-	if err := row.Scan(append(prefix, &e.Target.Tenant, &e.ID, &e.Version, &at, &e.Action, &e.Actor.Kind, &e.Actor.ID,
+	if err := row.Scan(append(prefix, &e.Target.Tenant, &e.ID, &e.Version, &at, &e.Action, &e.Actor.Kind, &e.Actor.ID, &e.Actor.Tenant,
 		&e.Target.Organization, &resource, &e.Outcome, &e.RequestID, &details)...); err != nil {
 		return e, fmt.Errorf("sqlstore: reading admin audit event: %w", err)
 	}

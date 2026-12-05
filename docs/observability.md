@@ -102,6 +102,21 @@ older writers and their transactions before starting new writers or
 checkpointed exports. Older writers bypass the ordering and retention
 state, so mixing writer versions can create gaps.
 
+If `admin_audit_events` already exists, add `actor_tenant` before deploying.
+Use the configured table prefix in the migration. This column defaults to an
+empty string for existing events. On PostgreSQL and SQLite, use the following
+statement.
+
+```sql
+ALTER TABLE authent_admin_audit_events ADD COLUMN actor_tenant TEXT NOT NULL DEFAULT '';
+```
+
+On MySQL, use this statement.
+
+```sql
+ALTER TABLE authent_admin_audit_events ADD COLUMN actor_tenant VARBINARY(64) NOT NULL DEFAULT '';
+```
+
 The application authenticates the principal and authorizes the requested
 operation on the target tenant, organization, and resource. After
 authentication, attach an opaque actor ID and a request ID to the context
@@ -127,6 +142,9 @@ occurrence timestamp in UTC, an action, an actor, a target, an outcome, and
 the optional request ID. The timestamp is taken at the audit write. The
 target contains the tenant ID, an optional organization ID, and the
 resource ID. Organization-scoped changes include the organization ID.
+For a human authenticated in a separate tenant, set `AdminActor.Tenant`
+to that tenant's ID. An omitted `actor.tenant` means a human actor belongs
+to the target tenant. See [operators in a separate tenant](tenants.md#operators-in-a-separate-tenant).
 
 ### Query admin audit history
 
@@ -139,12 +157,14 @@ authorization and apply that scope to every page. Grant tenant-wide
 history, retention, and export access separately. Authorize an export's
 destination and any users who can read the exported data.
 
-`sqlstore.AdminAuditQuery` combines an occurrence-time interval with
-exact organization, actor kind, actor ID, action, and target resource ID
-filters. `From` is inclusive and `Before` is exclusive. A nil organization
-filter includes all organizations. A pointer to an empty organization
-string selects events without an organization. The page size defaults to
-100 and may be set to 1–1000.
+`sqlstore.AdminAuditQuery` combines an occurrence-time interval with exact
+organization, actor kind, actor ID, actor tenant, action, and target resource
+ID filters. `ActorTenant` matches human actors. For events without an explicit
+actor tenant, it matches the event's target tenant. An empty `ActorTenant`
+filter includes all actors. `From` is inclusive and `Before` is exclusive.
+A nil organization filter includes all organizations. A pointer to an
+empty organization string selects events without an organization. The page
+size defaults to 100 and may be set to 1–1000.
 
 Start with a nil `AfterID` to read from the oldest retained event. For
 the next page, point `AfterID` to `page.NextID` and repeat the same filters.

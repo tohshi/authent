@@ -28,6 +28,9 @@ const (
 type AdminActor struct {
 	Kind AdminActorKind `json:"kind"`
 	ID   string         `json:"id,omitempty"`
+	// Tenant identifies the tenant that authenticated a human actor. An empty
+	// Tenant means the human actor belongs to the event's target tenant.
+	Tenant string `json:"tenant,omitempty"`
 }
 
 type adminActorKey struct{}
@@ -41,6 +44,7 @@ type adminAuditContext struct {
 // not authenticate the actor or authorize an operation. Actor IDs are required
 // and limited to 255 bytes. The optional request ID is limited to 128 bytes.
 // Both must be UTF-8 without control characters and must not contain secrets.
+// A nonempty actor tenant is allowed for human actors and must be a valid tenant ID.
 func WithAdminActor(ctx context.Context, actor AdminActor, requestID string) (context.Context, error) {
 	switch actor.Kind {
 	case AdminActorHuman, AdminActorService, AdminActorSCIM, AdminActorSystem:
@@ -48,6 +52,9 @@ func WithAdminActor(ctx context.Context, actor AdminActor, requestID string) (co
 		return nil, reject(ErrInvalidInput, CodeInvalidRequest)
 	}
 	if actor.ID == "" || !validAuditMetadata(actor.ID, 255) || !validAuditMetadata(requestID, 128) {
+		return nil, reject(ErrInvalidInput, CodeInvalidRequest)
+	}
+	if actor.Tenant != "" && (actor.Kind != AdminActorHuman || !validTenantID(actor.Tenant)) {
 		return nil, reject(ErrInvalidInput, CodeInvalidRequest)
 	}
 	return context.WithValue(ctx, adminActorKey{}, adminAuditContext{actor, requestID}), nil

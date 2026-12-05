@@ -11,10 +11,8 @@ import (
 // s. Add them to your migrations; authent never runs them itself. They use
 // IF NOT EXISTS, so running them again is harmless.
 //
-// They describe the current schema only. A version of authent that
-// changes the schema says so in its release notes; to upgrade, drop
-// authent's tables and create them again, which signs every user out and
-// loses the passwords authent keeps.
+// They describe the current schema only. When a release changes the schema,
+// follow its release notes to migrate existing tables.
 func (s *Store) Schema() []string {
 	var out []string
 	if s.users.managed {

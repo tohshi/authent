@@ -55,6 +55,47 @@ func TestAdminAuditHistoryFilters(t *testing.T) {
 	})
 }
 
+func TestAdminAuditActorTenant(t *testing.T) {
+	forEach(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b)
+		s := e.store(t, sqlstore.Config{})
+		const legacy = "01900000-0000-7000-8000-000000000001"
+		e.exec(t, "ALTER TABLE @admin_audit_events DROP COLUMN actor_tenant")
+		insertLegacyAudit(t, e, "acme", legacy, time.Now(), "user.read", "human", "same", "", "legacy")
+		wantProblem(t, s.Check(ctx), "actor_tenant")
+		columnType := "TEXT"
+		if b.dialect == sqlstore.MySQL {
+			columnType = "VARBINARY(64)"
+		}
+		e.exec(t, "ALTER TABLE @admin_audit_events ADD COLUMN actor_tenant "+columnType+" NOT NULL DEFAULT ''")
+		mustAudit(t, s.Check(ctx))
+
+		operator := authent.AdminActor{Kind: authent.AdminActorHuman, ID: "same", Tenant: "ops"}
+		request, err := authent.WithAdminActor(ctx, operator, "req")
+		mustAudit(t, err)
+		for _, tenant := range []string{"acme", "other"} {
+			mustAudit(t, s.RecordAdminAuditRead(request, authent.AdminReadUser, authent.AdminAuditTarget{Tenant: tenant, ResourceID: "user"}))
+		}
+		mustAudit(t, s.RecordAdminAuditRead(ctx, authent.AdminReadUser, authent.AdminAuditTarget{Tenant: "acme", ResourceID: "user"}))
+		events := auditEvents(t, s, ctx, "acme")
+		if len(events) != 3 || events[0].ID != legacy || events[0].Actor.Tenant != "" || events[1].Actor != operator {
+			t.Fatalf("raw audit events = %+v", events)
+		}
+
+		query := sqlstore.AdminAuditQuery{ActorID: "same", ActorTenant: "ops"}
+		page := requireAuditPage(t, s, "acme", query, events[1].ID, false, events[1].ID)
+		if page.Events[0].Actor != operator {
+			t.Errorf("filtered actor = %+v, want %+v", page.Events[0].Actor, operator)
+		}
+		query.ActorTenant = "OPS"
+		requireAuditPage(t, s, "acme", query, "", false)
+		page = requireAuditPage(t, s, "acme", sqlstore.AdminAuditQuery{ActorTenant: "acme"}, legacy, false, legacy)
+		if page.Events[0].Actor.Tenant != "" {
+			t.Errorf("legacy actor = %+v", page.Events[0].Actor)
+		}
+	})
+}
+
 func TestAdminAuditHistoryConcurrentCommits(t *testing.T) {
 	forEach(t, func(t *testing.T, b backend) {
 		e := newEnv(t, b)
