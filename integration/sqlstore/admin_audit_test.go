@@ -26,7 +26,7 @@ func TestAdminAuditMutations(t *testing.T) {
 		copy(hash[:], "recovery-code-marker")
 		mustAudit(t, s.EnrollTOTP(ctx, tn.ID(), user.ID, core.TOTP{Secret: []byte("totp-secret-marker")}, []totp.RecoveryCodeHash{hash}))
 
-		actor := authent.AdminActor{Kind: authent.AdminActorHuman, ID: "admin-42"}
+		actor := authent.AdminActor{Kind: authent.AdminActorHuman, ID: "admin-42", Tenant: "ops"}
 		request, err := authent.WithAdminActor(ctx, actor, "request-42")
 		mustAudit(t, err)
 		settings := auditTenantSettings()
@@ -278,10 +278,23 @@ func TestAdminAuditActorValidation(t *testing.T) {
 		{Kind: authent.AdminActorHuman, ID: "bad\nactor"},
 		{Kind: authent.AdminActorHuman, ID: string([]byte{255})},
 		{Kind: authent.AdminActorHuman, ID: strings.Repeat("a", 256)},
+		{Kind: authent.AdminActorHuman, ID: "admin", Tenant: "Ops"},
+		{Kind: authent.AdminActorHuman, ID: "admin", Tenant: "ops/tenant"},
+		{Kind: authent.AdminActorHuman, ID: "admin", Tenant: "ops\n"},
+		{Kind: authent.AdminActorHuman, ID: "admin", Tenant: strings.Repeat("a", 65)},
+		{Kind: authent.AdminActorService, ID: "service", Tenant: "ops"},
 		{Kind: authent.AdminActorUnattributed, ID: "unknown"},
 	} {
 		if _, err := authent.WithAdminActor(ctx, actor, "req"); !errors.Is(err, authent.ErrInvalidInput) {
 			t.Errorf("WithAdminActor(%+v) = %v", actor, err)
+		}
+	}
+	for _, tenant := range []string{"", authent.DefaultTenantID, "ops-" + strings.Repeat("a", 58) + "_7"} {
+		actor := authent.AdminActor{Kind: authent.AdminActorHuman, ID: "admin", Tenant: tenant}
+		request, err := authent.WithAdminActor(ctx, actor, "req")
+		mustAudit(t, err)
+		if got, id := authent.AdminActorFrom(request); got != actor || id != "req" {
+			t.Errorf("AdminActorFrom = %+v, %q; want %+v, req", got, id, actor)
 		}
 	}
 	if _, err := authent.WithAdminActor(ctx, authent.AdminActor{Kind: authent.AdminActorHuman, ID: "admin"}, strings.Repeat("a", 129)); !errors.Is(err, authent.ErrInvalidInput) {

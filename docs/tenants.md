@@ -232,6 +232,68 @@ through their expiry and the logout window.
   can build the right link.
 - `Event.Tenant` names the tenant of every flow.
 
+## Operators in a separate tenant
+
+Keep staff or support accounts in an operator tenant such as `ops` to keep
+them out of customer user directories, member counts, and OIDC sign-in.
+In `ops`, use [ReBAC](rebac.md) to grant each operator access to the
+customer tenants they manage. Include these types in the application's
+ReBAC schema.
+
+```text
+type user
+type customer_tenant {
+    relation manage: [user]
+}
+```
+
+Write this tuple through `ops.Relationships().Write` to grant an `ops`
+user access to manage `acme`.
+
+```go
+customer := rebac.Obj("customer_tenant", "acme")
+grant := rebac.Tuple{
+    Object: customer, Relation: "manage",
+    Subject: rebac.Sub("user", operatorID),
+}
+_, err := ops.Relationships().Write(ctx, []rebac.Tuple{grant}, nil)
+if err != nil {
+    return err
+}
+```
+
+For each management request, resolve the operator's session in `ops` and
+check the requested customer in the `ops` relationship graph. After
+authorization, attach the authenticated operator's user ID and tenant to
+the context, then perform the operation on the customer tenant.
+
+```go
+operator, err := ops.Session(ctx, sessionToken)
+if err != nil {
+    return err
+}
+allowed, err := ops.Check(ctx, operator, "manage", rebac.Obj("customer_tenant", acme.ID()))
+if err != nil {
+    return err
+}
+if !allowed {
+    return authent.ErrForbidden
+}
+ctx, err = authent.WithAdminActor(ctx, authent.AdminActor{
+    Kind:   authent.AdminActorHuman,
+    ID:     operator.Subject,
+    Tenant: ops.ID(),
+}, requestID)
+if err != nil {
+    return err
+}
+return acme.Clients().Update(ctx, clientID, patch)
+```
+
+The [SQL audit event](observability.md#durable-admin-audit-events) records
+`ops` in `actor.tenant` and `acme` in `target.tenant`. For an operator in
+the target tenant, leave `AdminActor.Tenant` empty.
+
 ## Secrets
 
 `Config.Secrets` encrypts the secrets authent stores, such as TOTP keys
