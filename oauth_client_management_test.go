@@ -40,9 +40,9 @@ func TestOAuthClientManagement(t *testing.T) {
 	if err != nil || strings.Contains(strings.ToLower(string(data)), "secret") {
 		t.Fatalf("registration JSON has credentials: %s (%v)", data, err)
 	}
-	name, clear := "Renamed", ""
+	name, empty := "Renamed", ""
 	if err := clients.Update(ctx, registered.ClientID, OAuthClientPatch{
-		DisplayName: &name, PostLogoutRedirectURIs: []string{}, BackchannelLogoutURI: &clear,
+		DisplayName: &name, PostLogoutRedirectURIs: []string{}, BackchannelLogoutURI: &empty,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestOAuthClientManagement(t *testing.T) {
 	}
 	for _, patch := range []OAuthClientPatch{
 		{RedirectURIs: []string{}}, {RedirectURIs: []string{"http://portal.example.com/"}},
-		{Secret: &clear}, {Public: new(true)}, {DisplayName: new("line\nbreak")},
+		{Secret: &empty}, {Public: new(true)}, {DisplayName: new("line\nbreak")},
 	} {
 		err := clients.Update(ctx, registered.ClientID, patch)
 		wantReject(t, err, ErrInvalidInput, CodeInvalidRequest)
@@ -65,7 +65,7 @@ func TestOAuthClientManagement(t *testing.T) {
 	if _, err := f.t.authenticateOAuthClient(ctx, auth, "/token"); err != nil {
 		t.Fatalf("invalid patch changed the secret: %v", err)
 	}
-	if err := clients.Update(ctx, registered.ClientID, OAuthClientPatch{Secret: &clear, Public: new(true)}); err != nil {
+	if err := clients.Update(ctx, registered.ClientID, OAuthClientPatch{Secret: &empty, Public: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	stored, err = clients.Get(ctx, registered.ClientID)
@@ -82,7 +82,7 @@ func TestOAuthClientManagement(t *testing.T) {
 	}
 	_, err = other.Clients().Get(ctx, registered.ClientID)
 	wantReject(t, err, ErrNotFound, CodeInvalidClient)
-	err = other.Clients().Update(ctx, registered.ClientID, OAuthClientPatch{DisplayName: &clear})
+	err = other.Clients().Update(ctx, registered.ClientID, OAuthClientPatch{DisplayName: &empty})
 	wantReject(t, err, ErrNotFound, CodeInvalidClient)
 	if list, err := other.Clients().List(ctx); err != nil || len(list) != 0 {
 		t.Fatalf("other tenant registrations = %+v, %v", list, err)

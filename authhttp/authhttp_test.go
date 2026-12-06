@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,9 +58,7 @@ func (c *client) do(method, path, body string, edit ...func(*http.Request)) resp
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
-	for k, v := range c.header {
-		r.Header[k] = v
-	}
+	maps.Copy(r.Header, c.header)
 	for _, ck := range c.cookies {
 		r.AddCookie(ck)
 	}
@@ -329,7 +328,7 @@ func TestHeaderToken(t *testing.T) {
 		{[]string{"Bearer a=b"}, "", false},
 		{[]string{"Bearer a", "Bearer b"}, "", false},
 	} {
-		r := httptest.NewRequest("GET", "/", nil)
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.Header["Authorization"] = tc.values
 		token, err := authhttp.Header{}.Token(r)
 		if token != tc.token || (err == nil) != tc.ok {

@@ -54,12 +54,10 @@ func TestResetTokenExpiryAndConcurrentUse(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
 	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, err := f.t.ResetPassword(ctx, token, "another correct horse battery staple")
 			results <- err
-		}()
+		})
 	}
 	wg.Wait()
 	close(results)

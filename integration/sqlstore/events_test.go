@@ -259,7 +259,8 @@ func TestLogoutJobSharesUserDeletionTransaction(t *testing.T) {
 			t.Fatal(err)
 		}
 		job := core.OAuthRecord{Kind: "logout_job", Key: "job", Data: []byte("{}")}
-		for _, commit := range []bool{false, true} {
+		check := func(commit bool) {
+			t.Helper()
 			tx, err := e.db.BeginTx(ctx, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -281,5 +282,7 @@ func TestLogoutJobSharesUserDeletionTransaction(t *testing.T) {
 				t.Fatalf("outbox after commit=%t: %v, %v", commit, rows, err)
 			}
 		}
+		check(false)
+		check(true)
 	})
 }

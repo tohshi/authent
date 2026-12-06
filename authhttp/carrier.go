@@ -131,7 +131,7 @@ func isToken68(s string) bool {
 	if trimmed == "" {
 		return false
 	}
-	for i := 0; i < len(trimmed); i++ {
+	for i := range len(trimmed) {
 		c := trimmed[i]
 		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~+/", c) >= 0) {
 			return false

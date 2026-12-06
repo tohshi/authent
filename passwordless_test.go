@@ -81,9 +81,7 @@ func TestEmailSignUpAndSignIn(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
 	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			result, err := f.t.SignInEmail(ctx, link)
 			if err == nil {
 				s, err := f.t.Session(ctx, result.Session.Token)
@@ -92,7 +90,7 @@ func TestEmailSignUpAndSignIn(t *testing.T) {
 				}
 			}
 			results <- err
-		}()
+		})
 	}
 	wg.Wait()
 	close(results)

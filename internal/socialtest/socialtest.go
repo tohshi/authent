@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json/v2"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -312,9 +313,7 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := map[string]any{"sub": a.Subject}
-	for k, v := range a.UserInfo {
-		claims[k] = v
-	}
+	maps.Copy(claims, a.UserInfo)
 	writeJSON(w, http.StatusOK, claims)
 }
 

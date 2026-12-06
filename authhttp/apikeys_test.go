@@ -51,7 +51,7 @@ func TestRequireAPIKey(t *testing.T) {
 		{"Bearer " + secret, http.StatusTeapot},
 		{"bearer " + secret, http.StatusTeapot},
 	} {
-		r := httptest.NewRequest("GET", "https://app.example/api", nil)
+		r := httptest.NewRequest(http.MethodGet, "https://app.example/api", nil)
 		if tc.header != "" {
 			r.Header.Set("Authorization", tc.header)
 		}

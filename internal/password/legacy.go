@@ -157,7 +157,7 @@ func validSalt(s string) bool {
 	if len(s) == 0 || len(s) > maxLength {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if !isAlnum(s[i]) {
 			return false
 		}
@@ -165,9 +165,9 @@ func validSalt(s string) bool {
 	return true
 }
 
-func parseCanonicalDecimal(s string, max int) (int, bool) {
+func parseCanonicalDecimal(s string, maximum int) (int, bool) {
 	v, err := strconv.Atoi(s)
-	if err != nil || v < 0 || v > max || strconv.Itoa(v) != s {
+	if err != nil || v < 0 || v > maximum || strconv.Itoa(v) != s {
 		return 0, false
 	}
 	return v, true

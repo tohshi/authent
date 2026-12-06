@@ -209,11 +209,11 @@ func (o *Organizations) removeDomain(ctx context.Context, org, name string) erro
 // organizationByEmail returns the organization that has verified the
 // domain of a normalized email address, if any.
 func (t *Tenant) organizationByEmail(ctx context.Context, email string) (core.Organization, bool, error) {
-	at := strings.LastIndexByte(email, '@')
-	if at < 0 {
+	_, domain, ok := strings.CutLast(email, "@")
+	if !ok {
 		return core.Organization{}, false, nil
 	}
-	o, err := t.a.core.OrganizationByDomain(ctx, t.id, email[at+1:])
+	o, err := t.a.core.OrganizationByDomain(ctx, t.id, domain)
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		return core.Organization{}, false, nil

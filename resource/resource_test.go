@@ -91,7 +91,7 @@ func TestResourceDPoP(t *testing.T) {
 		fmt.Fprint(w, token.Subject)
 	}), "files:write")
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest("POST", aud, nil))
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, aud, nil))
 	if w.Code != 401 || !strings.Contains(w.Header().Get("WWW-Authenticate"), `scope="files:write"`) ||
 		!strings.Contains(w.Header().Get("WWW-Authenticate"), v.MetadataURL()) {
 		t.Fatalf("challenge = %d %s", w.Code, w.Header())
@@ -101,7 +101,7 @@ func TestResourceDPoP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("POST", aud, nil)
+	r := httptest.NewRequest(http.MethodPost, aud, nil)
 	r.Header.Set("Authorization", "Bearer "+bearerRaw)
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -109,7 +109,7 @@ func TestResourceDPoP(t *testing.T) {
 		t.Fatalf("scope challenge = %d %s", w.Code, w.Header())
 	}
 	w = httptest.NewRecorder()
-	v.MetadataHandler().ServeHTTP(w, httptest.NewRequest("GET", v.MetadataURL(), nil))
+	v.MetadataHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, v.MetadataURL(), nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), aud) {
 		t.Fatalf("resource metadata = %d %s", w.Code, w.Body)
 	}

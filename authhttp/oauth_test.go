@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -178,9 +179,7 @@ func TestOpenIDProvider(t *testing.T) {
 	// The consent is remembered, so the next authorization returns a code
 	// right away.
 	again := url.Values{}
-	for k, v := range q {
-		again[k] = v
-	}
+	maps.Copy(again, q)
 	again.Del("prompt")
 	again.Del("max_age")
 	again.Set("state", "again")

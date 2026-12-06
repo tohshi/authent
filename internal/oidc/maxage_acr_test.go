@@ -3,6 +3,7 @@ package oidc
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
 	"testing"
 	"time"
@@ -106,9 +107,7 @@ func TestMaxAgeAndACRRejections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newFakeProvider(t)
 			p.mutate = func(c *jwt.Claims) {
-				for k, v := range tc.claims {
-					c.Extra[k] = v
-				}
+				maps.Copy(c.Extra, tc.claims)
 			}
 			c := newClient(t, p)
 			req, err := c.AuthCodeURL(tc.opt)

@@ -2,6 +2,7 @@ package authhttp_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ func TestClientRegistration(t *testing.T) {
 	}
 	h := authhttp.New(a, authhttp.Options{})
 	register := func(body, contentType, token string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", issuer+"/register", strings.NewReader(body))
+		r := httptest.NewRequest(http.MethodPost, issuer+"/register", strings.NewReader(body))
 		r.Header.Set("Content-Type", contentType)
 		r.Header.Set("Origin", "https://client.example.test")
 		if token != "" {

@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/tohshi/authent/internal/authn"
@@ -111,7 +112,7 @@ func extensionsJSON(t *testing.T, opts any) any {
 func TestExtensionInputsRejected(t *testing.T) {
 	rp := newTestRP(t, Config{}, newMemStore())
 	one := []Credential{{ID: []byte("cred-1"), Subject: "u-1", UserHandle: []byte("h")}}
-	two := append(one, Credential{ID: []byte("cred-2"), Subject: "u-1", UserHandle: []byte("h")})
+	two := append(slices.Clone(one), Credential{ID: []byte("cred-2"), Subject: "u-1", UserHandle: []byte("h")})
 	byCred := func(id string) *PRFInputs {
 		return &PRFInputs{EvalByCredential: map[string]PRFValues{id: {First: []byte("a")}}}
 	}
@@ -194,7 +195,7 @@ func TestRegistrationExtensionOutputs(t *testing.T) {
 		err       error
 	}{
 		{"requested", []CeremonyOption{all}, clientExt, ExtensionOutputs{
-			Discoverable: ptr(true), PRFEnabled: ptr(true), PRFResults: &PRFValues{First: prfOutput}, LargeBlobSupported: ptr(false),
+			Discoverable: new(true), PRFEnabled: new(true), PRFResults: &PRFValues{First: prfOutput}, LargeBlobSupported: new(false),
 		}, nil},
 		{"not requested", nil, clientExt, ExtensionOutputs{}, nil},
 		{"absent", []CeremonyOption{all}, nil, ExtensionOutputs{}, nil},
@@ -392,8 +393,6 @@ func TestChallengeWithExtensionListDoesNotDecode(t *testing.T) {
 		t.Fatalf("decoded %+v", ch)
 	}
 }
-
-func ptr[T any](v T) *T { return &v }
 
 func FuzzClientExtensionOutputs(f *testing.F) {
 	f.Add([]byte(`{"credProps":{"rk":true},"prf":{"enabled":true,"results":{"first":"` + b64.EncodeToString(prfOutput) + `"}},"largeBlob":{"blob":"AA","written":true},"appid":true}`))

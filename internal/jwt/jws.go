@@ -55,7 +55,7 @@ func parseCompact(token string, maxSize int) (*compact, error) {
 	}
 	// The base64 decoder silently skips '\r' and '\n', so the alphabet is
 	// checked explicitly to keep exactly one encoding per token.
-	for i := 0; i < len(token); i++ {
+	for i := range len(token) {
 		c := token[i]
 		if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_' || c == '.') {
 			return nil, fmt.Errorf("%w: invalid character", ErrMalformed)

@@ -48,7 +48,7 @@ func TestAESGCM(t *testing.T) {
 			t.Errorf("Open succeeded after flipping a bit of byte %d", i)
 		}
 	}
-	for n := range len(sealed) {
+	for n := range sealed {
 		if _, err := s.Open(sealed[:n], aad); err == nil {
 			t.Errorf("Open succeeded on the first %d bytes", n)
 		}

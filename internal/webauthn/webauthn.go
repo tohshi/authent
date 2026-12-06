@@ -273,7 +273,7 @@ func (b *Base64URL) UnmarshalJSON(data []byte) error {
 // '\r' and '\n', so the alphabet is checked first to keep exactly one
 // encoding per value.
 func decodeB64(s string) ([]byte, error) {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
 			return nil, errors.New("invalid base64url character")

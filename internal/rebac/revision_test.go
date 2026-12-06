@@ -166,8 +166,7 @@ func TestWatchUnavailableRevision(t *testing.T) {
 func TestWatchIdleCursorSurvivesPrune(t *testing.T) {
 	store := NewMemoryStore()
 	e, _ := NewEngine(driveSchema(t), store, WithWatchInterval(5*time.Millisecond))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	r1, _ := e.Write(ctx, []Tuple{MustParseTuple("doc:a#owner@user:x")}, nil)
 	got := make(chan error, 1)
 	go func() {

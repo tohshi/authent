@@ -131,7 +131,7 @@ func TestFactorsEndpoint(t *testing.T) {
 
 func TestSessionsEndpoints(t *testing.T) {
 	c, _, _ := newAccountClient(t, authhttp.Options{
-		ClientIP: func(r *http.Request) string { return r.Header.Get("X-Test-IP") },
+		ClientIP: func(r *http.Request) string { return r.Header.Get("X-Test-Ip") },
 	})
 	phone := &client{t: t, h: c.h, header: http.Header{"User-Agent": {"Phone"}, "X-Test-Ip": {"192.0.2.9"}}}
 	phone.do("POST", "/sign-in", signUpBody("alice@example.com")).want(t, http.StatusOK, "")
