@@ -99,8 +99,7 @@ func (e *mailError) Unwrap() error { return e.err }
 // hideMailError reports a failure to send mail to the Observer and hides
 // it from the caller, who must not learn that the address has an account.
 func hideMailError(ctx context.Context, o *observation, subject string, err error) error {
-	var me *mailError
-	if errors.As(err, &me) {
+	if _, ok := errors.AsType[*mailError](err); ok {
 		_ = o.done(ctx, subject, err)
 		return nil
 	}

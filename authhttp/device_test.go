@@ -105,7 +105,7 @@ func TestDeviceAuthorizationGrant(t *testing.T) {
 		t.Fatalf("tokens = %+v", tokens)
 	}
 
-	r := httptest.NewRequest("GET", issuer+"/.well-known/openid-configuration", nil)
+	r := httptest.NewRequest(http.MethodGet, issuer+"/.well-known/openid-configuration", nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	var meta map[string]any

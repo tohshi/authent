@@ -37,7 +37,7 @@ func TestMCPAuthorization(t *testing.T) {
 		}
 		fetches.Add(1)
 		return &http.Response{
-			StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}, "Cache-Control": {"max-age=60"}},
+			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}, "Cache-Control": {"max-age=60"}},
 			Body: io.NopCloser(strings.NewReader(`{"client_id":"` + id + `","client_name":"Files Client","redirect_uris":["http://127.0.0.1/callback"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"]}`)),
 		}, nil
 	})}

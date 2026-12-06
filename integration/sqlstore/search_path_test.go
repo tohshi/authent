@@ -1,11 +1,11 @@
 package sqlstore_test
 
 import (
-	"database/sql"
 	"os"
-	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/tohshi/authent/sqlstore"
 )
 
@@ -21,14 +21,12 @@ func TestPostgresCheckSearchPath(t *testing.T) {
 		e.exec(t, "CREATE SCHEMA "+schema)
 		t.Cleanup(func() { e.db.Exec("DROP SCHEMA " + schema + " CASCADE") })
 	}
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	db, err := sql.Open("pgx", dsn+sep+"search_path="+first+","+second)
+	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
+	config.RuntimeParams["search_path"] = first + "," + second
+	db := stdlib.OpenDB(*config)
 	defer db.Close()
 	if _, err := db.ExecContext(ctx, "CREATE TABLE "+second+".app_users (org TEXT NOT NULL, uid TEXT PRIMARY KEY, mail TEXT NOT NULL, "+
 		"verified_at TIMESTAMPTZ NULL, UNIQUE (org, mail))"); err != nil {

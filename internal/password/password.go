@@ -215,7 +215,7 @@ func validPepperID(id string) bool {
 	if len(id) == 0 || len(id) > maxPepperIDLen {
 		return false
 	}
-	for i := 0; i < len(id); i++ {
+	for i := range len(id) {
 		if !isAlnum(id[i]) {
 			return false
 		}

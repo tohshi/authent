@@ -182,7 +182,7 @@ func validProviderID(id string) bool {
 // printableASCII reports whether s has only ASCII characters from '!' to
 // '~'.
 func printableASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] <= ' ' || s[i] > '~' {
 			return false
 		}

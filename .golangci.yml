@@ -1,15 +1,98 @@
 version: "2"
 
 linters:
-  # standard: errcheck, govet, ineffassign, staticcheck, unused.
-  default: standard
-  enable:
-    - bodyclose
-    - errorlint
-    - gosec
-    - misspell
-    - noctx
-    - nolintlint
+  default: all
+  disable:
+    # Superseded linter versions.
+    - exhaustruct
+    - gomodguard
+    - wsl
+
+    # These integrations are absent from the repository.
+    - arangolint
+    - clickhouselint
+    - ginkgolinter
+    - promlinter
+    - protogetter
+    - spancheck
+    - testifylint
+    - zerologlint
+
+    # CI checks root dependencies and the adapter consumer modules. Local
+    # replacements wire the nested modules to the checkout during testing.
+    - depguard
+    - gomoddirectives
+    - gomodguard_v2
+    - forbidigo # No additional repository-wide symbol bans.
+
+    # Keep decisions about function size, complexity, and duplication in
+    # review. Protocol parsing and test tables often have deliberate branches.
+    - cyclop
+    - dupl
+    - funlen
+    - gocognit
+    - goconst
+    - gocyclo
+    - maintidx
+    - mnd
+    - nestif
+    - nakedret
+    - varnamelen
+    - perfsprint # Prefer clear formatting unless a benchmark justifies a change.
+    - prealloc # Prefer allocation changes supported by a benchmark.
+
+    # gofmt handles layout. Declaration order, spacing, and naming within
+    # short scopes are review choices.
+    - decorder
+    - embeddedstructfieldcheck
+    - funcorder
+    - grouper
+    - importas
+    - lll
+    - nlreturn
+    - noinlineerr
+    - nonamedreturns
+    - tagalign
+    - wsl_v5
+
+    # Keep documentation examples and fixtures readable. External protocol
+    # field names and Unicode test cases are part of the inputs under test.
+    - dupword # Reports literal test data and embedded Lua as prose.
+    - godoclint
+    - godot
+    - godox
+    - goheader
+    - gosmopolitan
+    - musttag # Internal round trips also use Go's default field names.
+    - revive # Overlaps Staticcheck and adds comment and naming conventions.
+    - tagliatelle
+    - testableexamples # Server setup examples deliberately have no stdout.
+    - testpackage # Package-private tests exercise internals.
+    - thelper # Many fixtures and assertion callbacks intentionally report their own line.
+
+    # Keep boundary and lifetime policies explicit where they matter.
+    - containedctx # Request-scoped evaluators keep their own context.
+    - contextcheck # Misidentifies contexts propagated through *http.Request.
+    - dogsled # Discarding multiple results is intentional at some call sites.
+    - err113 # Protocol errors can be constructed from request-specific details.
+    - errchkjson # Response writers encode dynamic bodies; errcheck covers required errors.
+    - errname # Error types and exported names are already part of the API.
+    - exhaustive # Several switches deliberately handle only a subset of protocol values.
+    - exhaustruct_v5 # Zero values are intentional for configuration and optional fields.
+    - forcetypeassert # Validated and private data also use direct assertions.
+    - gochecknoglobals # Sentinels, tables, and defaults are package values.
+    - gochecknoinits # Some defaults and wrapped sentinels are initialized at startup.
+    - inamedparam # Short interfaces can omit descriptive parameter names.
+    - interfacebloat # Store interfaces group operations by transaction boundary.
+    - ireturn # Factories can expose an interface to hide the concrete adapter.
+    - nilerr # Expected store misses can be translated to a successful absence.
+    - nilnil # Optional lookups can report absence without an error.
+    - paralleltest # Tests choose parallelism according to the fixtures they share.
+    - recvcheck # Read methods and decoding methods can require different receivers.
+    - sloglint # Structured logging conventions are outside this library's API.
+    - tparallel # Shared store fixtures select which subtests can run in parallel.
+    - unparam # Fixtures intentionally share signatures across test scenarios.
+    - wrapcheck # Error identity and wrapping are part of the caller-facing contract.
 
   settings:
     errcheck:
@@ -20,6 +103,16 @@ linters:
       # Errors are wrapped as "%w: ...: %v" on purpose: callers match the
       # error kind, not the cause, which may come from untrusted input.
       errorf: false
+    gocritic:
+      enabled-tags:
+        - diagnostic
+      disabled-tags:
+        - opinionated
+        - performance
+        - style
+      disabled-checks:
+        - commentedOutCode # Examples can show how to start a server.
+        - sloppyReassign # Local reassignment and shadowing are both valid.
     gosec:
       excludes:
         # GitHub secret scanning covers hardcoded credentials; G101 only
@@ -30,6 +123,16 @@ linters:
         # Conversions follow explicit bounds checks, and the linux/386 CI
         # job runs the tests where int is 32 bits.
         - G115
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # Struct layout optimization.
+        - findcall # Debugging aid for locating a named call.
+        - inline # Simplification suggestions.
+        - shadow # Reports intentional shadowing in local error checks.
+    modernize:
+      disable:
+        - embedlit # Keep embedded fields grouped in composite literals.
     nolintlint:
       require-explanation: true
       require-specific: true

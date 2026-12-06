@@ -32,7 +32,7 @@ func NormalizeEmail(email string) (string, error) {
 	if !ok || local == "" || strings.ContainsRune(domain, '@') {
 		return "", invalid
 	}
-	for i := 0; i < len(local); i++ {
+	for i := range len(local) {
 		if !isEmailAtext(local[i]) {
 			return "", invalid
 		}
@@ -73,7 +73,7 @@ func isDomainLabel(s string) bool {
 	if len(s) == 0 || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-') {
 			return false
@@ -83,7 +83,7 @@ func isDomainLabel(s string) bool {
 }
 
 func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] >= 0x80 {
 			return false
 		}

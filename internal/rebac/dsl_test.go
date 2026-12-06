@@ -155,8 +155,7 @@ func TestParseErrorClipsLongNames(t *testing.T) {
 		"type doc { relation " + huge + ": nope }",
 	} {
 		_, err := ParseSchema(src, nil)
-		var pe *ParseError
-		if !errors.As(err, &pe) {
+		if _, ok := errors.AsType[*ParseError](err); !ok {
 			t.Fatalf("ParseSchema = %v; want a *ParseError", err)
 		}
 		if len(err.Error()) > 200 || !strings.Contains(err.Error(), "xyyy") || !strings.Contains(err.Error(), "...") {

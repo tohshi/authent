@@ -2,6 +2,7 @@ package jwt
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -55,7 +56,7 @@ func TestObserver(t *testing.T) {
 	tv := func(o authn.Outcome, r authn.Reason, sub string) authn.Event {
 		return authn.Event{Kind: authn.KindTokenVerification, Method: authn.MethodJWT, Outcome: o, Reason: r, Subject: sub}
 	}
-	secrets := append(tokens, tampered)
+	secrets := append(slices.Clone(tokens), tampered)
 	for _, tok := range tokens {
 		secrets = append(secrets, tok[len(tok)-20:])
 	}

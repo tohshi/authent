@@ -36,7 +36,8 @@ func (c Claims) AsMap() (map[string]any, error) {
 		return nil, err
 	}
 	var m map[string]any
-	return m, json.Unmarshal(b, &m)
+	err = json.Unmarshal(b, &m)
+	return m, err
 }
 
 // AuthTime returns the "auth_time" claim (OpenID Connect Core §2), or the

@@ -129,7 +129,7 @@ func (a *Auth) resolvePolicy(s TenantSettings) (tenantPolicy, error) {
 	}
 	b := a.securityPolicy
 	p.inheritSecurity(b.Defaults)
-	for _, cap := range []struct {
+	for _, method := range []struct {
 		name      string
 		in        *bool
 		available bool
@@ -139,9 +139,9 @@ func (a *Auth) resolvePolicy(s TenantSettings) (tenantPolicy, error) {
 		{"passkey", p.PasskeyEnabled, a.passkey != nil && len(s.Origins) > 0, &p.passkeyEnabled},
 		{"TOTP", p.TOTPEnabled, a.totp != nil, &p.totpEnabled},
 	} {
-		*cap.out = boolOverride(cap.in, cap.available)
-		if *cap.out && !cap.available {
-			return p, fmt.Errorf("authent: tenant %s method requires operator configuration", cap.name)
+		*method.out = boolOverride(method.in, method.available)
+		if *method.out && !method.available {
+			return p, fmt.Errorf("authent: tenant %s method requires operator configuration", method.name)
 		}
 	}
 	p.passwordSignUp = boolOverride(p.PasswordSignUp, p.passwordEnabled && a.mailer != nil)

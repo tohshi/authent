@@ -35,7 +35,7 @@ type Connection interface {
 type SQLConnection struct{ SQLDBTX }
 
 func (c SQLConnection) QueryContext(ctx context.Context, q string, args ...any) (Rows, error) {
-	return c.SQLDBTX.QueryContext(ctx, q, args...)
+	return c.SQLDBTX.QueryContext(ctx, q, args...) //nolint:rowserrcheck // The caller owns iteration and checks its error.
 }
 
 func (c SQLConnection) QueryRowContext(ctx context.Context, q string, args ...any) Row {

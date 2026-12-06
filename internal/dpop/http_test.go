@@ -296,7 +296,7 @@ func TestTransportDoesNotRetryOtherErrors(t *testing.T) {
 	// returned as is, with its body intact.
 	p = newProver(t)
 	client = &http.Client{Transport: &Transport{Prover: p, Base: s.Client().Transport}}
-	req, _ := http.NewRequest("POST", s.URL+"/token", io.NopCloser(strings.NewReader("grant_type=refresh_token")))
+	req, _ := http.NewRequest(http.MethodPost, s.URL+"/token", io.NopCloser(strings.NewReader("grant_type=refresh_token")))
 	resp, err = client.Do(req)
 	if err != nil {
 		t.Fatal(err)

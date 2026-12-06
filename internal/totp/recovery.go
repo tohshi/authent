@@ -61,7 +61,7 @@ func GenerateRecoveryCodes(n int) ([]string, []RecoveryCodeHash, error) {
 
 func parseRecoveryCode(code string) (RecoveryCodeHash, bool) {
 	b := make([]byte, 0, recoveryLen)
-	for i := 0; i < len(code); i++ {
+	for i := range len(code) {
 		c := code[i]
 		switch {
 		case c == '-' || c == ' ':

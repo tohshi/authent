@@ -104,14 +104,14 @@ func (h *Handler) ssoConfirm(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, decodeError(err))
 		return
 	}
-	clear := ssoConfirmationCookie(r, "", -1)
-	cookie, err := r.Cookie(clear.Name)
+	expired := ssoConfirmationCookie(r, "", -1)
+	cookie, err := r.Cookie(expired.Name)
 	confirmation := r.PostForm.Get("confirmation")
 	if err != nil || confirmation == "" || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(confirmation)) != 1 {
 		h.fail(w, r, &authent.Error{Kind: authent.ErrForbidden, Code: authent.CodeForbidden})
 		return
 	}
-	http.SetCookie(w, clear)
+	http.SetCookie(w, expired)
 	start := ssoStartValues(r.PostForm)
 	redirect, err := h.bindSSO(w, r)(h.tenant(r).StartSSO(r.Context(), start))
 	if err != nil {
@@ -209,5 +209,4 @@ func (h *Handler) ssoSAMLMetadata(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/samlmetadata+xml")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(md) //nolint:gosec // G705: XML that authent wrote with escaped values, not HTML
-
 }

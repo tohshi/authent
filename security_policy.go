@@ -241,12 +241,12 @@ func (p tenantPolicy) oauthLifetimes() OAuthLifetimes {
 	return OAuthLifetimes{p.AccessTokenTTL, p.IDTokenTTL, p.RefreshGrantTTL}
 }
 
-func validOAuthLifetimes(p, max OAuthLifetimes) bool {
+func validOAuthLifetimes(p, bounds OAuthLifetimes) bool {
 	valid := func(value, maximum time.Duration) bool {
 		return value == 0 || validPolicyDuration(value, maximum)
 	}
-	return valid(p.AccessTokenTTL, max.AccessTokenTTL) &&
-		valid(p.IDTokenTTL, max.IDTokenTTL) && valid(p.RefreshGrantTTL, max.RefreshGrantTTL)
+	return valid(p.AccessTokenTTL, bounds.AccessTokenTTL) &&
+		valid(p.IDTokenTTL, bounds.IDTokenTTL) && valid(p.RefreshGrantTTL, bounds.RefreshGrantTTL)
 }
 
 func (t *Tenant) oauthClientLifetimes(c registeredClient) OAuthLifetimes {

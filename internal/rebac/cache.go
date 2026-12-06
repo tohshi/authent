@@ -22,11 +22,11 @@ func newCheckCache(size int) *checkCache {
 	return &checkCache{size: size, items: map[CheckItem]*list.Element{}}
 }
 
-func (c *checkCache) get(it CheckItem, min Revision) (allowed, ok bool) {
+func (c *checkCache) get(it CheckItem, minimum Revision) (allowed, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, ok := c.items[it]
-	if !ok || el.Value.(*cached).rev < min {
+	if !ok || el.Value.(*cached).rev < minimum {
 		return false, false
 	}
 	c.order.MoveToFront(el)

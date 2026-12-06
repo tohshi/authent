@@ -58,8 +58,7 @@ func ParseSchema(src string, funcs map[string]CaveatFunc) (*Schema, error) {
 		return nil, err
 	}
 	s, err := NewSchema(defs...)
-	var re *relationError
-	if errors.As(err, &re) {
+	if re, ok := errors.AsType[*relationError](err); ok {
 		t := p.at[re.typ+"#"+re.rel]
 		return nil, &ParseError{t.line, t.col, clip(re.typ) + "#" + clip(re.rel) + ": " + re.msg}
 	}

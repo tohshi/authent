@@ -146,7 +146,7 @@ func mergeWhy(a, b error) error {
 	switch ra, rb := whyRank(a), whyRank(b); {
 	case rb > ra:
 		return b
-	case ra == rb && ra == rankMissing:
+	case ra == rankMissing && rb == rankMissing:
 		var ma, mb *MissingContextError
 		errors.As(a, &ma)
 		errors.As(b, &mb)
