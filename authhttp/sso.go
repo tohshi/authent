@@ -78,7 +78,12 @@ func (h *Handler) ssoStartGET(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, &authent.Error{Code: CodeRequestTooLarge, Kind: authent.ErrInvalidInput})
 		return
 	}
-	start := ssoStartValues(r.URL.Query())
+	query := r.URL.Query()
+	if query.Has("invitation_token") {
+		h.fail(w, r, &authent.Error{Kind: authent.ErrInvalidInput, Code: authent.CodeInvalidRequest})
+		return
+	}
+	start := ssoStartValues(query)
 	confirmation := rand.Text()
 	organizationName := ""
 	if start.Organization != "" {
@@ -130,16 +135,17 @@ func (h *Handler) ssoStartPOST(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Email        string `json:"email"`
-		Organization string `json:"organization"`
-		ReturnTo     string `json:"return_to"`
-		Interaction  string `json:"interaction"`
+		Email           string `json:"email"`
+		Organization    string `json:"organization"`
+		InvitationToken string `json:"invitation_token"`
+		ReturnTo        string `json:"return_to"`
+		Interaction     string `json:"interaction"`
 	}
 	if !h.decode(w, r, &in) {
 		return
 	}
 	redirect, err := h.bindSSO(w, r)(h.tenant(r).StartSSO(r.Context(), authent.SSOStart{
-		Email: in.Email, Organization: in.Organization, ReturnTo: in.ReturnTo, Interaction: in.Interaction,
+		Email: in.Email, Organization: in.Organization, InvitationToken: in.InvitationToken, ReturnTo: in.ReturnTo, Interaction: in.Interaction,
 	}))
 	if err != nil {
 		h.fail(w, r, err)

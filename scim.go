@@ -476,7 +476,7 @@ func (d *Directory) createUser(ctx context.Context, u DirectoryUser) (*Directory
 		return nil, err
 	}
 	org, ok, err := d.t.organizationByEmail(ctx, email)
-	if err != nil {
+	if err != nil && CodeOf(err) != CodeSSOOrganizationRequired {
 		return nil, err
 	}
 	if !ok || org.ID != d.conn.Organization {
@@ -594,7 +594,7 @@ func (d *Directory) changeEmail(ctx context.Context, id, email string) error {
 	}
 	for _, addr := range []string{user.Email, norm} {
 		org, ok, err := d.t.organizationByEmail(ctx, addr)
-		if err != nil {
+		if err != nil && CodeOf(err) != CodeSSOOrganizationRequired {
 			return err
 		}
 		if !ok || org.ID != d.conn.Organization {

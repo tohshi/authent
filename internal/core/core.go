@@ -28,6 +28,8 @@ var (
 	// ErrExists is returned when an identity with the same email already
 	// exists in the tenant, or a tenant with the same ID or domain.
 	ErrExists = errors.New("authent: already exists")
+	// ErrDomainAmbiguous means multiple organizations have verified a domain.
+	ErrDomainAmbiguous = errors.New("authent: ambiguous organization domain")
 	// ErrNoDisabledFlag is returned when the store cannot record suspension.
 	ErrNoDisabledFlag = errors.New("authent: no user disabled flag")
 	// ErrLastSignIn is returned when removing a credential would leave

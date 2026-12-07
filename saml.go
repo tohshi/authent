@@ -161,7 +161,7 @@ func samlLinkIssuer(org, entityID string) string {
 
 // startSAML starts a SAML sign-in through provider p of organization
 // org.
-func (t *Tenant) startSAML(ctx context.Context, org string, p SAMLProvider, in SocialStart) (*Redirect, error) {
+func (t *Tenant) startSAML(ctx context.Context, p SAMLProvider, st socialState, in SocialStart) (*Redirect, error) {
 	returnTo, err := t.flowReturnTo(ctx, in)
 	if err != nil {
 		return nil, err
@@ -170,7 +170,8 @@ func (t *Tenant) startSAML(ctx context.Context, org string, p SAMLProvider, in S
 	if err != nil {
 		return nil, fmt.Errorf("authent: SAML request: %w", err)
 	}
-	data, err := json.Marshal(socialState{Provider: ssoProviderID, ReturnTo: returnTo, Organization: org, SAMLRequest: id})
+	st.Provider, st.ReturnTo, st.SAMLRequest = ssoProviderID, returnTo, id
+	data, err := json.Marshal(st)
 	if err != nil {
 		return nil, err
 	}

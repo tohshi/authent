@@ -16,8 +16,11 @@ type SSOStart struct {
 	// domain of the address. The provider may still sign in another
 	// account.
 	Email string
-	// Organization names the organization by ID instead of Email.
+	// Organization selects the organization whose membership and policy apply.
 	Organization string
+	// InvitationToken selects the invited organization and account. If
+	// Organization is also set, it must match the invitation.
+	InvitationToken string
 	// Interaction and ReturnTo are as in SocialStart.
 	Interaction string
 	ReturnTo    string
@@ -48,8 +51,10 @@ func (t *Tenant) ssoProvider(ctx context.Context, org string) (core.Organization
 }
 
 // StartSSO starts a sign-in through the provider of an organization,
-// chosen by SSOStart.Organization, or by the domain of SSOStart.Email if
-// an organization has verified it. Send the user to Redirect.URL; an
+// selected by SSOStart.Organization or SSOStart.InvitationToken.
+// With Email alone it routes to the sole organization that verified the
+// domain, or returns CodeSSOOrganizationRequired for a shared domain.
+// Send the user to Redirect.URL; an
 // OpenID Provider sends them back to its RedirectURL, and a SAML identity
 // provider posts its response to the ACSURL, where CompleteSSO ends the
 // flow, as for StartSocial.
@@ -61,8 +66,12 @@ func (t *Tenant) StartSSO(ctx context.Context, in SSOStart) (*Redirect, error) {
 	if err := t.usable(); err != nil {
 		return nil, err
 	}
-	org := in.Organization
-	if org == "" && in.Email != "" && t.policy.orgs != nil {
+	scope, err := t.resolveOrganizationSignIn(ctx, in.Organization, in.InvitationToken)
+	if err != nil {
+		return nil, err
+	}
+	st := socialState{Organization: scope.ID, Scope: scope}
+	if st.Organization == "" && in.Email != "" && t.policy.orgs != nil {
 		email, err := NormalizeEmail(in.Email)
 		if err != nil {
 			return nil, err
@@ -72,18 +81,18 @@ func (t *Tenant) StartSSO(ctx context.Context, in SSOStart) (*Redirect, error) {
 			return nil, err
 		}
 		if ok {
-			org = o.ID
+			st.Organization, st.RoutingEmail = o.ID, email
 		}
 	}
-	o, s, err := t.ssoProvider(ctx, org)
+	_, s, err := t.ssoProvider(ctx, st.Organization)
 	if err != nil {
 		return nil, err
 	}
 	start := SocialStart{Interaction: in.Interaction, ReturnTo: in.ReturnTo}
 	if s.SAML != nil {
-		return t.startSAML(ctx, o.ID, *s.SAML, start)
+		return t.startSAML(ctx, *s.SAML, st, start)
 	}
-	return t.startFlow(ctx, pendingSSO, *s.Provider, o.ID, start)
+	return t.startFlow(ctx, pendingSSO, *s.Provider, st, start)
 }
 
 // CompleteSSO ends a flow of StartSSO with the callback of the
@@ -131,37 +140,31 @@ func (t *Tenant) startSession(ctx context.Context, principals ...authn.Principal
 	return t.sessions.CreateFactors(core.WithSessionEvent(ctx, core.AccountSignInSucceeded), principals...)
 }
 
-// join adds user to organization via, whose provider signed them in, and
-// to the organization that has verified the domain of their verified
-// address, if those organizations have a JoinRole and the user is not a
-// member yet.
+// join adds a user to the sole organization that verified the domain
+// of their verified address, if it has a JoinRole. If an organization
+// provider signed them in, only that organization is eligible.
 func (t *Tenant) join(ctx context.Context, user, via string) error {
 	if t.policy.orgs == nil {
 		return nil
-	}
-	orgs := []string{}
-	if via != "" {
-		orgs = append(orgs, via)
 	}
 	id, err := t.a.core.Identity(ctx, t.id, user)
 	if err != nil {
 		return fmt.Errorf("authent: loading user: %w", err)
 	}
-	if id.EmailVerified {
-		o, ok, err := t.organizationByEmail(ctx, id.Email)
-		if err != nil {
-			return err
-		}
-		if ok && o.ID != via {
-			orgs = append(orgs, o.ID)
-		}
+	if !id.EmailVerified {
+		return nil
 	}
-	for _, org := range orgs {
-		if err := t.joinOrganization(ctx, org, user); err != nil {
-			return err
-		}
+	o, ok, err := t.organizationByEmail(ctx, id.Email)
+	if CodeOf(err) == CodeSSOOrganizationRequired {
+		return nil
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if !ok || via != "" && via != o.ID {
+		return nil
+	}
+	return t.joinOrganization(ctx, o.ID, user)
 }
 
 func (t *Tenant) joinOrganization(ctx context.Context, org, user string) error {

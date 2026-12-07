@@ -115,7 +115,7 @@ func TestSAML(t *testing.T) {
 	}
 	// A NameID in the emailAddress format is the address without an
 	// attribute, and a signed response does as well as a signed assertion.
-	bob := f.session(t, SSOStart{Organization: f.org.ID}, samltest.Account{
+	bob := f.session(t, SSOStart{Email: "bob@example.com"}, samltest.Account{
 		NameID: "bob@example.com", NameIDFormat: "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress", SignResponse: true,
 	})
 	if u, err := f.t.Users().Get(ctx, bob.Subject); err != nil || u.Email != "bob@example.com" || !u.EmailVerified {
@@ -124,7 +124,7 @@ func TestSAML(t *testing.T) {
 
 	// The provider does not vouch for other domains, and cannot take over
 	// an existing account of the domain whose address is not verified.
-	other := f.session(t, SSOStart{Organization: f.org.ID}, samlAccount("00u3", "dave@elsewhere.example"))
+	other := f.session(t, SSOStart{Email: "dave@example.com"}, samlAccount("00u3", "dave@elsewhere.example"))
 	if u, err := f.t.Users().Get(ctx, other.Subject); err != nil || u.EmailVerified {
 		t.Errorf("user outside the verified domain = %+v, %v, want unverified", u, err)
 	}
@@ -144,7 +144,7 @@ func TestSAML(t *testing.T) {
 func TestSAMLRejects(t *testing.T) {
 	f := newSAMLFixture(t, nil, OrganizationSettings{})
 	start := func() (*Redirect, samltest.Request) {
-		r, err := f.t.StartSSO(ctx, SSOStart{Organization: f.org.ID})
+		r, err := f.t.StartSSO(ctx, SSOStart{Email: "alice@example.com"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +248,7 @@ func TestSAMLReplay(t *testing.T) {
 // its service provider.
 func TestSAMLOrganizationsAreSeparate(t *testing.T) {
 	f := newSAMLFixture(t, nil, OrganizationSettings{})
-	alice := f.session(t, SSOStart{Organization: f.org.ID}, samlAccount("00u1", "alice@example.com"))
+	alice := f.session(t, SSOStart{Email: "alice@example.com"}, samlAccount("00u1", "alice@example.com"))
 	evil, err := f.orgs.Create(ctx, "Evil")
 	if err != nil {
 		t.Fatal(err)
@@ -260,10 +260,11 @@ func TestSAMLOrganizationsAreSeparate(t *testing.T) {
 	if err := f.orgs.UpdateSettings(ctx, evil.ID, OrganizationSettings{SAML: samlSettings(f.saml, evil.ID)}); err != nil {
 		t.Fatal(err)
 	}
-	s := f.session(t, SSOStart{Organization: evil.ID}, samlAccount("00u1", "mallory@evil.example"))
-	if s.Subject == alice.Subject {
-		t.Error("another organization's provider signed in a user linked through the first one")
+	if _, err := f.orgs.SetMember(ctx, evil.ID, alice.Subject, "member"); err != nil {
+		t.Fatal(err)
 	}
+	_, err = f.sso(t, SSOStart{Organization: evil.ID}, samlAccount("00u1", "mallory@evil.example"))
+	wantReject(t, err, ErrForbidden, CodeOrganizationMembershipRequired)
 	_, err = f.sso(t, SSOStart{Organization: evil.ID}, samlAccount("00u2", "alice@example.com"))
 	wantReject(t, err, ErrConflict, CodeAccountExists)
 }

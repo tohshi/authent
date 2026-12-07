@@ -50,7 +50,7 @@ func (t *Tenant) beginPasskeyRegistration(ctx context.Context, sessionToken stri
 	if err != nil {
 		return nil, err
 	}
-	return t.startPasskeyRegistration(ctx, s.Subject, st.Handle(), "")
+	return t.startPasskeyRegistration(ctx, s.Subject, st.Handle(), mfaEnrollmentProof{})
 }
 
 // BeginMFAPasskey starts passkey enrollment with the token from
@@ -60,15 +60,15 @@ func (t *Tenant) BeginMFAPasskey(ctx context.Context, token string) (*PasskeyReg
 	if t.rp == nil {
 		return nil, o.done(ctx, "", reject(ErrInvalidInput, CodeMethodDisabled))
 	}
-	id, err := t.takeEnrollmentProof(ctx, token)
+	subject, proof, err := t.takeEnrollmentProof(ctx, token)
 	if err != nil {
 		return nil, o.done(ctx, "", err)
 	}
-	out, err := t.startPasskeyRegistration(ctx, id.ID, "", id.Email)
-	return out, o.done(ctx, id.ID, err)
+	out, err := t.startPasskeyRegistration(ctx, subject, "", proof)
+	return out, o.done(ctx, subject, err)
 }
 
-func (t *Tenant) startPasskeyRegistration(ctx context.Context, subject, sessionHandle, proofEmail string) (*PasskeyRegistration, error) {
+func (t *Tenant) startPasskeyRegistration(ctx context.Context, subject, sessionHandle string, proof mfaEnrollmentProof) (*PasskeyRegistration, error) {
 	user, err := t.a.core.Identity(ctx, t.id, subject)
 	if err != nil {
 		return nil, err
@@ -101,7 +101,7 @@ func (t *Tenant) startPasskeyRegistration(ctx context.Context, subject, sessionH
 		return nil, err
 	}
 	data, err := json.Marshal(passkeyRegistrationState{
-		Challenge: ch, Session: sessionHandle, Email: proofEmail,
+		Challenge: ch, Session: sessionHandle, mfaEnrollmentProof: proof,
 		OptionalDiscovery:    !opts.AuthenticatorSelection.RequireResidentKey,
 		OptionalVerification: opts.AuthenticatorSelection.UserVerification != webauthn.UserVerificationRequired,
 	})
@@ -119,10 +119,10 @@ func (t *Tenant) startPasskeyRegistration(ctx context.Context, subject, sessionH
 type passkeyRegistrationState struct {
 	Challenge webauthn.Challenge `json:"challenge"`
 	// Session is the handle of the session that began the registration.
-	Session              string `json:"session"`
-	Email                string `json:"email,omitempty"`
-	OptionalDiscovery    bool   `json:"optional_discovery,omitempty"`
-	OptionalVerification bool   `json:"optional_verification,omitempty"`
+	Session string `json:"session"`
+	mfaEnrollmentProof
+	OptionalDiscovery    bool `json:"optional_discovery,omitempty"`
+	OptionalVerification bool `json:"optional_verification,omitempty"`
 }
 
 // FinishPasskeyRegistration verifies the browser response and stores the
@@ -158,7 +158,7 @@ func (t *Tenant) finishPasskeyRegistration(ctx context.Context, pending string, 
 	if ch.Subject != p.Subject {
 		return reject(ErrUnauthenticated, CodeInvalidPending)
 	}
-	if err := t.enrollmentAuthorized(ctx, p.Subject, state.Session, state.Email); err != nil {
+	if err := t.enrollmentAuthorized(ctx, p.Subject, state.Session, state.mfaEnrollmentProof); err != nil {
 		return err
 	}
 	switch id, err := t.a.core.Identity(ctx, t.id, p.Subject); {
@@ -383,7 +383,6 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 		}
 	}
 	principals := []authn.Principal{login.Principal}
-	var returnTo string
 	if expectedMFA != "" {
 		subject, mfa, err := t.takeMFA(ctx, expectedMFA)
 		if err != nil {
@@ -392,15 +391,13 @@ func (t *Tenant) finishPasskey(ctx context.Context, c PasskeyAssertion, expected
 		if subject != id.ID || state.PasswordSignIn != mfa.PasswordSignIn {
 			return nil, "", reject(ErrUnauthenticated, CodeInvalidCredentials)
 		}
-		if err := t.finishMFA(ctx, id.ID, mfa); err != nil {
-			return nil, "", err
-		}
-		principals = append([]authn.Principal{{Subject: id.ID, Method: mfa.Method, AuthTime: t.a.now(), Via: mfa.Via}}, principals...)
-		returnTo = mfa.ReturnTo
+		primary := authn.Principal{Subject: id.ID, Method: mfa.Method, AuthTime: t.a.now(), Via: mfa.Via}
+		res, err := t.completeSignIn(ctx, mfa, primary, login.Principal)
+		return res, id.ID, err
 	}
 	token, s, err := t.startSession(ctx, principals...)
 	if err != nil {
 		return nil, "", fmt.Errorf("authent: creating passkey session: %w", err)
 	}
-	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}, ReturnTo: returnTo}, id.ID, nil
+	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, id.ID, nil
 }

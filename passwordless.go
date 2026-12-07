@@ -281,7 +281,7 @@ func (t *Tenant) createPasswordless(ctx context.Context, email string, passkey *
 		return nil, "", err
 	}
 	if t.policy.requireMFA && method == authn.MethodEmail {
-		res, err := t.requireEnrollment(ctx, id.ID, "")
+		res, err := t.requireEnrollment(ctx, id.ID, mfaState{})
 		return res, id.ID, err
 	}
 	res, err := t.issue(ctx, id.ID, method)

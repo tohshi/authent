@@ -57,7 +57,7 @@ func (s *Store) Check(ctx context.Context) error {
 		{"sessions", "tenant_id, token_hash, subject, version, expires_at, data"},
 		{"organizations", "tenant_id, org_id, name, settings, created_at"},
 		{"invitations", "tenant_id, invitation_id, org_id, email, role, inviter, token_hash, created_at, expires_at"},
-		{"organization_domains", "tenant_id, org_id, domain, token, created_at, verified_at, verified_domain"},
+		{"organization_domains", "tenant_id, org_id, domain, token, created_at, verified_at"},
 		{"scim_connections", "tenant_id, conn_id, org_id, token_hash, settings, created_at"},
 		{"scim_resources", "tenant_id, conn_id, resource_type, resource_id, external_id, name, data, version, created_at, updated_at"},
 		{"api_keys", "tenant_id, key_id, owner_type, owner_id, secret_hash, data, created_at, expires_at, revoked_at"},

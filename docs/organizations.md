@@ -156,8 +156,9 @@ err = orgs.RemoveDomain(ctx, org.ID, "acme.com")
   when no value matches. A failed lookup other than a missing record is
   returned as an error without a code. The record can be removed once the
   domain is verified.
-- Several organizations may claim a domain, but only one can verify it;
-  the others fail with `domain_in_use` until it removes the domain.
+- Several organizations in the same tenant can verify a domain. Each
+  organization publishes its own TXT value and verifies its own claim.
+  An unverified claim has no effect on routing.
 - Domains are stored in lowercase A-labels and need at least two labels.
 
 ## Enterprise sign-in
@@ -180,24 +181,29 @@ err := orgs.UpdateSettings(ctx, org.ID, authent.OrganizationSettings{
 ```
 
 The client secret is stored encrypted with `Config.Secrets`.
-`Tenant.StartSSO` routes a sign-in by the domain of an address, or by
-organization ID, and `Tenant.CompleteSSO` ends it at the callback, as for
-[social login](social-login.md):
+`Tenant.StartSSO` selects the identity provider. `Tenant.CompleteSSO`
+finishes the flow at the callback, as for [social login](social-login.md).
+To route from an address alone, use `SSOStart.Email`. This selects the
+organization only when exactly one organization verified the domain.
 
 ```go
 r, err := t.StartSSO(ctx, authent.SSOStart{Email: email, ReturnTo: "/"})
 if authent.CodeOf(err) == authent.CodeSSONotConfigured {
-	// No organization signs this domain in; ask for a password.
+	// No SSO provider is configured for this route.
+}
+if authent.CodeOf(err) == authent.CodeSSOOrganizationRequired {
+	// Ask the user to choose an organization or use an invitation.
 }
 ```
 
-The organization's provider vouches only for addresses in the
-organization's verified domains. Such an address signs in the user
-linked to the account, links the account to the verified user with the
-address, or creates a verified user. Other addresses are treated as
-for a provider without `TrustEmail`, and an address of an unverified user
-fails with `account_exists`, so that a provider cannot take over an
-account outside its domains.
+For explicit SSO, the provider vouches for addresses in its organization's
+verified domains, including shared domains. Email-only SSO vouches for
+addresses in domains verified exclusively by the routed organization.
+An existing identity link can identify the user even when the provider
+omits the address. Creating a link by email for an existing account
+requires both a vouched-for address and an already verified account
+address. Configure providers you trust to assert addresses in their
+verified domains.
 
 Sessions record which organization's provider signed the user in, in
 `Session.SSO`.
@@ -205,27 +211,65 @@ Sessions record which organization's provider signed the user in, in
 `authhttp` serves `GET /sso/start?email=…` (or `organization=`), which
 asks the user to confirm before redirecting to the provider. It also
 serves JSON `POST /sso/start` with `{"email"}` or
-`{"organization"}`, which answers `{"url"}`, and `GET` and
+`{"organization"}`, or `{"invitation_token"}`, which answers `{"url"}`,
+and `GET` and
 `POST /sso/callback`, and `POST /sso/saml/acs` for SAML. They bind the
 flow to the browser with the cookie of social login, which is
 `SameSite=None` for single sign-on, so that a SAML identity provider's
 cross-site POST carries it.
 
+## Organization-scoped sign-in
+
+Pass the organization ID selected by the application or the token
+from a `MailInvitation` to sign in for a specific organization.
+
+```go
+result, err := t.SignInPassword(ctx, authent.Password{Email: email, Password: password},
+	authent.PasswordSignInOptions{Organization: org.ID})
+
+redirect, err := t.StartSSO(ctx, authent.SSOStart{
+	InvitationToken: invitationToken, ReturnTo: "/home",
+})
+```
+
+- The authenticated user must have a membership or present a live
+  invitation for their email address. An invitation determines the
+  organization and any supplied organization ID must match. It is
+  consumed after the required factors pass and grants the invited role.
+  For password sign-in the user first needs a working password. An
+  invited SSO user can create an account if SSO sign-up is enabled.
+- `RequireProvider` sends password callers to SSO with `sso_required`.
+  `RequireMFA` requires a second factor even with a remembered device.
+  If no factor is enrolled, an eligible user with a verified email
+  address can receive an enrollment link when mail and a factor are
+  configured. After enrollment, start sign-in again for the same
+  organization.
+- Callback and continuation state bind the organization. The result
+  and the issued session expose it as `Organization`. Compare the
+  session's organization with the application's selected organization
+  when resuming an organization-specific login. The session identifies
+  a tenant user and `Tenant.Check` continues to evaluate authorization
+  using current relationships and organization policy.
+- With `authhttp`, send `organization` or `invitation_token` in the JSON
+  body of `POST /sign-in` or `POST /sso/start`. Send invitation tokens in
+  POST bodies. Read `organization` in sign-in results or from `GET /session`
+  after a browser SSO redirect.
+
 ## Just-in-time provisioning
 
-With `OrganizationSettings.JoinRole`, a user who is not a member joins
-the organization with that role when a session starts for them, if
+With `OrganizationSettings.JoinRole`, unscoped sign-in can add a user
+with a verified email address when exactly one organization has verified
+its domain. For email-routed SSO, the routed organization must also be
+that organization. Existing members keep their roles. Joining occurs
+after any second factor. A removed member may rejoin at their next
+unscoped sign-in while the domain remains exclusive and `JoinRole`
+is set.
 
-- the organization's provider signed them in, or
-- their address is verified and its domain is a verified domain of the
-  organization.
-
-Users who are members keep their role. Joining happens after any second
-factor, when the session is created. Because it happens at every
-sign-in, a removed member of a verified domain joins again the next time
-they sign in: clear `JoinRole`, or disable the user, to keep someone
-out. An organization that provisions members with SCIM should not set
-`JoinRole`.
+When the domain is shared, an unscoped password sign-in creates a regular
+tenant session without adding memberships. Email-only SSO returns
+`sso_organization_required`. Scoped sign-in uses membership or invitations
+regardless of `JoinRole`. An organization that provisions members with
+SCIM should keep `JoinRole` empty.
 
 ## Policy
 
@@ -282,11 +326,12 @@ mux.Handle("/scim/v2/", http.StripPrefix("/scim/v2", h.SCIM()))
 A provisioned user is a user of the tenant. Verify the email domain
 before provisioning users. Provisioning a matching address links an
 existing user to the connection or creates a verified user without a
-password. An address outside the organization's verified domains is
-rejected with `scim_unverified_domain`. The user signs in
+password. The address needs a domain exclusively verified by the
+connection's organization, otherwise provisioning returns
+`scim_unverified_domain`. The user signs in
 through the organization's provider or sets a password with a reset.
 A directory changes a user's address only if the old and new addresses
-are both in the organization's verified domains; otherwise the address
+are both in domains exclusively verified by that organization. Otherwise the address
 stays and only the directory's `userName` changes.
 
 The organization role of a provisioned user follows the directory:

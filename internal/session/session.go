@@ -67,16 +67,17 @@ type Session struct {
 // state is the part of a session encoded into Record.Data, except for
 // Subject, which is Record.Subject.
 type state struct {
-	Subject    string                    `json:"-"`
-	ID         string                    `json:"id"`
-	Issuer     string                    `json:"iss,omitempty"`
-	Factors    []Factor                  `json:"factors"`
-	CSRFToken  string                    `json:"csrf"`
-	CreatedAt  time.Time                 `json:"created"`
-	LastSeenAt time.Time                 `json:"last_seen"`
-	IP         string                    `json:"ip,omitempty"`
-	UserAgent  string                    `json:"ua,omitempty"`
-	Values     map[string]jsontext.Value `json:"values,omitempty"`
+	Subject      string                    `json:"-"`
+	ID           string                    `json:"id"`
+	Organization string                    `json:"organization,omitempty"`
+	Issuer       string                    `json:"iss,omitempty"`
+	Factors      []Factor                  `json:"factors"`
+	CSRFToken    string                    `json:"csrf"`
+	CreatedAt    time.Time                 `json:"created"`
+	LastSeenAt   time.Time                 `json:"last_seen"`
+	IP           string                    `json:"ip,omitempty"`
+	UserAgent    string                    `json:"ua,omitempty"`
+	Values       map[string]jsontext.Value `json:"values,omitempty"`
 }
 
 // Subject returns the authenticated subject.
@@ -92,6 +93,9 @@ func (s *Session) ID() string { return s.st.ID }
 // a subject's sessions and revoking one with Manager.Revoke. It changes
 // when the token does.
 func (s *Session) Handle() string { return s.key }
+
+// Organization returns the explicit organization selected at sign-in.
+func (s *Session) Organization() string { return s.st.Organization }
 
 // Issuer returns who vouched for the subject when the session was created.
 func (s *Session) Issuer() string { return s.st.Issuer }
@@ -329,6 +333,11 @@ func (m *Manager) Create(ctx context.Context, p authn.Principal) (string, *Sessi
 // CreateFactors starts one session after all listed methods have passed.
 // No partially authenticated session is persisted.
 func (m *Manager) CreateFactors(ctx context.Context, principals ...authn.Principal) (string, *Session, error) {
+	return m.CreateOrganizationFactors(ctx, "", principals...)
+}
+
+// CreateOrganizationFactors records the sign-in organization in the new session.
+func (m *Manager) CreateOrganizationFactors(ctx context.Context, organization string, principals ...authn.Principal) (string, *Session, error) {
 	if len(principals) == 0 {
 		return "", nil, errors.New("session: no principals")
 	}
@@ -342,12 +351,13 @@ func (m *Manager) CreateFactors(ctx context.Context, principals ...authn.Princip
 	}
 	now := m.now()
 	s := &Session{st: state{
-		Subject:    p.Subject,
-		ID:         id,
-		Issuer:     p.Issuer,
-		Factors:    []Factor{m.factor(p)},
-		CreatedAt:  now,
-		LastSeenAt: now,
+		Subject:      p.Subject,
+		Organization: organization,
+		ID:           id,
+		Issuer:       p.Issuer,
+		Factors:      []Factor{m.factor(p)},
+		CreatedAt:    now,
+		LastSeenAt:   now,
 	}}
 	for _, next := range principals[1:] {
 		if next.Subject != p.Subject || next.Issuer != p.Issuer || next.Method == "" {

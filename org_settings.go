@@ -26,17 +26,17 @@ type OrganizationSettings struct {
 	// for Provider, an address that it asserts counts as verified only if
 	// its domain is a verified domain of the organization.
 	SAML *SAMLProvider
-	// JoinRole, if set, is the role given to users who are not members
-	// yet when they sign in through Provider or SAML, or sign in any way
-	// with a verified address in a verified domain of the organization
-	// (just-in-time provisioning). It is one of OrganizationPolicy.Roles.
+	// JoinRole is the role granted at unscoped sign-in when the user's
+	// verified email domain is exclusive to the organization. It is one
+	// of OrganizationPolicy.Roles.
 	JoinRole string
 	// RequireProvider makes Tenant.Check deny members access through the
 	// organization unless their session signed in through Provider or
-	// SAML.
+	// SAML. It also applies during explicitly scoped sign-in.
 	RequireProvider bool
 	// RequireMFA makes Tenant.Check deny members access through the
-	// organization unless their session passed two factors.
+	// organization unless their session passed MFA. It also applies
+	// during explicitly scoped sign-in.
 	RequireMFA bool
 }
 

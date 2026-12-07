@@ -38,6 +38,8 @@ type SignInChallengePolicy struct {
 // credential was accepted. ID is unique to this attempt and can be used
 // to bind an external verification to it.
 type SignInChallengeAttempt struct {
+	// Organization is the explicit sign-in organization, if selected.
+	Organization string
 	SignInAttempt
 	ID        string
 	ExpiresAt time.Time
@@ -71,6 +73,7 @@ type SignInChallengeResponse struct {
 func (SignInChallengeResponse) credential() {}
 
 type signInChallengeState struct {
+	Scope             organizationSignIn
 	Name              string
 	State             []byte
 	Binding           credentialBinding
@@ -79,14 +82,14 @@ type signInChallengeState struct {
 	RequireMFA        bool
 }
 
-func (t *Tenant) beginSignInChallenge(ctx context.Context, verified verifiedPassword, opts PasswordSignInOptions, requireMFA bool) (*Result, error) {
+func (t *Tenant) beginSignInChallenge(ctx context.Context, verified verifiedPassword, opts PasswordSignInOptions, scope organizationSignIn, requireMFA bool) (*Result, error) {
 	id, err := randomToken()
 	if err != nil {
 		return nil, err
 	}
 	policy := t.a.signInChallenge
 	expires := t.a.now().Add(pendingTTL)
-	input := t.signInChallengeAttempt(verified.id.ID, id, expires)
+	input := t.signInChallengeAttempt(verified.id.ID, id, expires, scope.ID)
 	challenge, err := policy.Begin(ctx, input)
 	if err != nil {
 		return nil, fmt.Errorf("authent: beginning sign-in challenge: %w", err)
@@ -105,7 +108,7 @@ func (t *Tenant) beginSignInChallenge(ctx context.Context, verified verifiedPass
 		return nil, errors.New("authent: invalid sign-in challenge payload")
 	}
 	state, err := json.Marshal(signInChallengeState{
-		Name: policy.Name, State: challenge.State,
+		Name: policy.Name, State: challenge.State, Scope: scope,
 		Binding:           credentialBinding{AttemptID: id, Tag: t.credentialTag(verified, id)},
 		RememberedDevice:  browserProofHash(opts.RememberedDeviceToken),
 		RecognizedBrowser: browserProofHash(opts.BrowserRecognitionToken),
@@ -119,13 +122,14 @@ func (t *Tenant) beginSignInChallenge(ctx context.Context, verified verifiedPass
 		return nil, err
 	}
 	return &Result{
-		Next: StepSignInChallenge, Pending: token,
+		Next: StepSignInChallenge, Pending: token, Organization: scope.ID,
 		Challenge: &SignInChallenge{Name: policy.Name, Payload: payload, ExpiresAt: expires},
 	}, nil
 }
 
-func (t *Tenant) signInChallengeAttempt(subject, id string, expires time.Time) SignInChallengeAttempt {
+func (t *Tenant) signInChallengeAttempt(subject, id string, expires time.Time, org string) SignInChallengeAttempt {
 	return SignInChallengeAttempt{
+		Organization:  org,
 		SignInAttempt: SignInAttempt{Tenant: t.id, Subject: subject, Method: string(authn.MethodPassword)},
 		ID:            id,
 		ExpiresAt:     expires,
@@ -157,7 +161,7 @@ func (t *Tenant) continueSignInChallenge(ctx context.Context, pending string, c 
 	if err := t.checkCredentialBinding(ctx, p.Subject, state.Binding); err != nil {
 		return nil, "", err
 	}
-	input := t.signInChallengeAttempt(p.Subject, state.Binding.AttemptID, p.ExpiresAt)
+	input := t.signInChallengeAttempt(p.Subject, state.Binding.AttemptID, p.ExpiresAt, state.Scope.ID)
 	ok, err := policy.Verify(ctx, input, state.State, c.Response)
 	if err != nil {
 		return nil, "", fmt.Errorf("authent: verifying sign-in challenge: %w", err)
@@ -177,7 +181,7 @@ func (t *Tenant) continueSignInChallenge(ctx context.Context, pending string, c 
 	recognition := matchingBrowserProof(c.Browser.BrowserRecognitionToken, state.RecognizedBrowser)
 	device := matchingBrowserProof(c.Browser.RememberedDeviceToken, state.RememberedDevice)
 	o.adaptiveMFA = t.assessAdaptiveMFA(ctx, p.Subject, recognition)
-	return t.finishVerifiedSignIn(ctx, p.Subject, device, state.RequireMFA || o.adaptiveMFA.enforced(), &state.Binding)
+	return t.finishVerifiedSignIn(ctx, p.Subject, device, state.RequireMFA || o.adaptiveMFA.enforced(), &state.Binding, state.Scope)
 }
 
 type credentialBinding struct {

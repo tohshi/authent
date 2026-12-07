@@ -50,11 +50,6 @@ func (m *Store) VerifyDomain(_ context.Context, tenant, org, domain string, at t
 	if !d.VerifiedAt.IsZero() {
 		return nil
 	}
-	for other, od := range m.domainClaims {
-		if other.tenant == tenant && other.domain == domain && other.org != org && !od.VerifiedAt.IsZero() {
-			return core.ErrExists
-		}
-	}
 	d.VerifiedAt = at
 	m.domainClaims[k] = d
 	return nil
@@ -74,13 +69,21 @@ func (m *Store) RemoveDomain(_ context.Context, tenant, org, domain string) erro
 func (m *Store) OrganizationByDomain(_ context.Context, tenant, domain string) (core.Organization, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var found core.Organization
 	for k, d := range m.domainClaims {
-		if k.tenant == tenant && k.domain == domain && !d.VerifiedAt.IsZero() {
-			if o, ok := m.orgs[tenantKey{tenant, k.org}]; ok {
-				o.Settings = slices.Clone(o.Settings)
-				return o, nil
+		if k.tenant != tenant || k.domain != domain || d.VerifiedAt.IsZero() {
+			continue
+		}
+		if o, ok := m.orgs[tenantKey{tenant, k.org}]; ok {
+			if found.ID != "" {
+				return core.Organization{}, core.ErrDomainAmbiguous
 			}
+			found = o
 		}
 	}
-	return core.Organization{}, core.ErrNotFound
+	if found.ID == "" {
+		return core.Organization{}, core.ErrNotFound
+	}
+	found.Settings = slices.Clone(found.Settings)
+	return found, nil
 }

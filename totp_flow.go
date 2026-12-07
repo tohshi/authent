@@ -54,9 +54,10 @@ func (t *Tenant) takePending(ctx context.Context, token, kind string) (store.Pen
 }
 
 type mfaState struct {
-	Method         authn.Method `json:"method"`
-	ReturnTo       string       `json:"return_to,omitempty"`
-	PasswordSignIn bool         `json:"password_sign_in,omitempty"`
+	Scope          organizationSignIn `json:"organization_sign_in,omitzero"`
+	Method         authn.Method       `json:"method"`
+	ReturnTo       string             `json:"return_to,omitempty"`
+	PasswordSignIn bool               `json:"password_sign_in,omitempty"`
 	// CredentialBinding identifies the credential accepted before a custom challenge.
 	CredentialBinding *credentialBinding `json:"credential_binding,omitempty"`
 	// Link is an account that a social login links to the subject
@@ -78,7 +79,7 @@ type mfaLink struct {
 func (t *Tenant) newMFAPending(ctx context.Context, subject string, state mfaState) (string, error) {
 	// Keep the method-only format for requests without a return URL.
 	data := []byte(state.Method)
-	if state.PasswordSignIn || state.ReturnTo != "" || state.Link != nil || state.Via != "" || state.Tokens != nil {
+	if state.PasswordSignIn || state.ReturnTo != "" || state.Link != nil || state.Via != "" || state.Tokens != nil || state.Scope.ID != "" {
 		var err error
 		data, err = json.Marshal(state)
 		if err != nil {
@@ -149,7 +150,7 @@ func (t *Tenant) beginTOTP(ctx context.Context, sessionToken string) (*TOTPEnrol
 	if err != nil {
 		return nil, err
 	}
-	return t.startTOTPEnrollment(ctx, s.Subject, st.Handle(), "")
+	return t.startTOTPEnrollment(ctx, s.Subject, st.Handle(), mfaEnrollmentProof{})
 }
 
 // BeginMFATOTP starts TOTP enrollment with the token from MailMFAEnrollment.
@@ -159,15 +160,15 @@ func (t *Tenant) BeginMFATOTP(ctx context.Context, token string) (*TOTPEnrollmen
 	if !t.policy.totpEnabled {
 		return nil, o.done(ctx, "", reject(ErrInvalidInput, CodeMethodDisabled))
 	}
-	id, err := t.takeEnrollmentProof(ctx, token)
+	subject, proof, err := t.takeEnrollmentProof(ctx, token)
 	if err != nil {
 		return nil, o.done(ctx, "", err)
 	}
-	out, err := t.startTOTPEnrollment(ctx, id.ID, "", id.Email)
-	return out, o.done(ctx, id.ID, err)
+	out, err := t.startTOTPEnrollment(ctx, subject, "", proof)
+	return out, o.done(ctx, subject, err)
 }
 
-func (t *Tenant) startTOTPEnrollment(ctx context.Context, subject, sessionHandle, proofEmail string) (*TOTPEnrollment, error) {
+func (t *Tenant) startTOTPEnrollment(ctx context.Context, subject, sessionHandle string, proof mfaEnrollmentProof) (*TOTPEnrollment, error) {
 	if _, err := t.a.core.TOTP(ctx, t.id, subject); err == nil {
 		return nil, reject(ErrConflict, CodeFactorAlreadyEnrolled)
 	} else if !errors.Is(err, core.ErrNotFound) {
@@ -189,7 +190,7 @@ func (t *Tenant) startTOTPEnrollment(ctx context.Context, subject, sessionHandle
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(totpEnrollmentState{Key: sealed, Session: sessionHandle, Email: proofEmail})
+	data, err := json.Marshal(totpEnrollmentState{Key: sealed, Session: sessionHandle, mfaEnrollmentProof: proof})
 	if err != nil {
 		return nil, fmt.Errorf("authent: encoding TOTP enrollment: %w", err)
 	}
@@ -206,7 +207,7 @@ type totpEnrollmentState struct {
 	Key []byte `json:"key"`
 	// Session is the handle of the session that began the enrollment.
 	Session string `json:"session"`
-	Email   string `json:"email,omitempty"`
+	mfaEnrollmentProof
 }
 
 // ConfirmTOTP activates a key and returns ten recovery codes, which must
@@ -235,7 +236,7 @@ func (t *Tenant) confirmTOTP(ctx context.Context, pending, code string) ([]strin
 	if err := json.Unmarshal(p.Data, &state); err != nil {
 		return nil, fmt.Errorf("authent: decoding TOTP enrollment: %w", err)
 	}
-	if err := t.enrollmentAuthorized(ctx, p.Subject, state.Session, state.Email); err != nil {
+	if err := t.enrollmentAuthorized(ctx, p.Subject, state.Session, state.mfaEnrollmentProof); err != nil {
 		return nil, err
 	}
 	key, err := t.openTOTP(state.Key, purposeTOTPEnrollment, p.Subject)
@@ -420,16 +421,10 @@ func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) 
 	default:
 		return nil, "", reject(ErrInvalidInput, CodeInvalidRequest)
 	}
-	if err := t.finishMFA(ctx, subject, state); err != nil {
-		return nil, "", err
-	}
 	now := t.a.now()
 	principal.AuthTime = now
-	token, s, err := t.startSession(ctx, authn.Principal{Subject: subject, Method: state.Method, AuthTime: now, Via: state.Via}, principal)
-	if err != nil {
-		return nil, "", fmt.Errorf("authent: creating MFA session: %w", err)
-	}
-	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}, ReturnTo: state.ReturnTo}, subject, nil
+	res, err := t.completeSignIn(ctx, state, authn.Principal{Subject: subject, Method: state.Method, AuthTime: now, Via: state.Via}, principal)
+	return res, subject, err
 }
 
 // finishMFA checks the original password binding or saves the linked

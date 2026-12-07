@@ -2,6 +2,7 @@ package authent
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 	"time"
@@ -97,29 +98,44 @@ func (t *Tenant) enrollmentFactors() []FactorKind {
 
 // requireEnrollment mails a short-lived, single-use proof after the user
 // passes a primary sign-in method. It cannot issue a session.
-func (t *Tenant) requireEnrollment(ctx context.Context, subject, returnTo string) (*Result, error) {
+func (t *Tenant) requireEnrollment(ctx context.Context, subject string, state mfaState) (*Result, error) {
 	id, err := t.a.core.Identity(ctx, t.id, subject)
 	if err != nil {
 		return nil, err
 	}
-	if t.a.mailer == nil || !id.EmailVerified || id.Disabled {
+	factors := t.enrollmentFactors()
+	if t.a.mailer == nil || !id.EmailVerified || id.Disabled || len(factors) == 0 {
+		if state.Scope.ID != "" {
+			return nil, organizationPolicyRejection(state.Scope.ID, CodeMFARequired)
+		}
 		return nil, reject(ErrForbidden, CodeMFARequired)
 	}
-	token, expires, err := t.newEnrollmentProof(ctx, id)
+	proof := mfaEnrollmentProof{Email: id.Email, Scope: state.Scope, Via: state.Via}
+	token, expires, err := t.newEnrollmentProof(ctx, id, proof)
 	if err != nil {
 		return nil, err
 	}
 	if err := t.sendMail(ctx, Mail{Tenant: t.id, To: id.Email, Kind: MailMFAEnrollment, Token: token, ExpiresAt: expires}); err != nil {
 		return nil, err
 	}
-	return &Result{Next: StepEnrollFactor, Factors: t.enrollmentFactors(), ReturnTo: returnTo}, nil
+	return &Result{Next: StepEnrollFactor, Factors: factors, ReturnTo: state.ReturnTo, Organization: state.Scope.ID}, nil
 }
 
-func (t *Tenant) newEnrollmentProof(ctx context.Context, id core.Identity) (string, time.Time, error) {
+type mfaEnrollmentProof struct {
+	Email string             `json:"email,omitempty"`
+	Scope organizationSignIn `json:"organization_sign_in,omitzero"`
+	Via   string             `json:"via,omitempty"`
+}
+
+func (t *Tenant) newEnrollmentProof(ctx context.Context, id core.Identity, proof mfaEnrollmentProof) (string, time.Time, error) {
 	expires := t.a.now().Add(t.policy.MFATTL)
 	// Bind the proof to the address that actually receives it, even
 	// when that address changes concurrently with token issuance.
-	token, err := t.putPending(ctx, mfaEnrollmentKind, id.ID, []byte(id.Email), expires)
+	data, err := json.Marshal(proof)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	token, err := t.putPending(ctx, mfaEnrollmentKind, id.ID, data, expires)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -129,37 +145,43 @@ func (t *Tenant) newEnrollmentProof(ctx context.Context, id core.Identity) (stri
 	return token, expires, nil
 }
 
-func (t *Tenant) takeEnrollmentProof(ctx context.Context, token string) (core.Identity, error) {
+func (t *Tenant) takeEnrollmentProof(ctx context.Context, token string) (string, mfaEnrollmentProof, error) {
 	if err := t.usable(); err != nil {
-		return core.Identity{}, err
+		return "", mfaEnrollmentProof{}, err
 	}
-	if !t.allowsMFAEnrollmentProof() || len(token) != 43 {
-		return core.Identity{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
+	if len(token) != 43 {
+		return "", mfaEnrollmentProof{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
 	p, err := t.takePending(ctx, token, mfaEnrollmentKind)
 	if CodeOf(err) == CodeInvalidPending {
-		return core.Identity{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
+		return "", mfaEnrollmentProof{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
 	if err != nil {
-		return core.Identity{}, err
+		return "", mfaEnrollmentProof{}, err
 	}
 	id, err := t.a.core.ConsumeToken(ctx, t.id, pendingHash(token), mfaEnrollmentKind, t.a.now())
 	if errors.Is(err, core.ErrNotFound) {
-		return core.Identity{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
+		return "", mfaEnrollmentProof{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
 	if err != nil {
-		return core.Identity{}, err
+		return "", mfaEnrollmentProof{}, err
 	}
-	if p.Subject != id.ID || string(p.Data) != id.Email {
-		return core.Identity{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
+	var proof mfaEnrollmentProof
+	if string(p.Data) == id.Email {
+		proof.Email = id.Email
+	} else if err := json.Unmarshal(p.Data, &proof); err != nil {
+		return "", mfaEnrollmentProof{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
-	return id, t.enrollmentStillAllowed(ctx, id.ID, id.Email)
+	if p.Subject != id.ID || proof.Email != id.Email {
+		return "", mfaEnrollmentProof{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
+	}
+	return id.ID, proof, t.enrollmentStillAllowed(ctx, id.ID, proof)
 }
 
 // enrollmentStillAllowed checks the proof's identity and that the account
 // still needs a first enabled second factor.
-func (t *Tenant) enrollmentStillAllowed(ctx context.Context, subject, email string) error {
-	if !t.allowsMFAEnrollmentProof() || email == "" {
+func (t *Tenant) enrollmentStillAllowed(ctx context.Context, subject string, proof mfaEnrollmentProof) error {
+	if proof.Email == "" {
 		return reject(ErrUnauthenticated, CodeInvalidPending)
 	}
 	id, err := t.a.core.Identity(ctx, t.id, subject)
@@ -168,7 +190,18 @@ func (t *Tenant) enrollmentStillAllowed(ctx context.Context, subject, email stri
 		return reject(ErrUnauthenticated, CodeInvalidPending)
 	case err != nil:
 		return err
-	case id.Disabled || !id.EmailVerified || id.Email != email:
+	case id.Disabled || !id.EmailVerified || id.Email != proof.Email:
+		return reject(ErrUnauthenticated, CodeInvalidPending)
+	}
+	allowed := t.allowsMFAEnrollmentProof()
+	if proof.Scope.ID != "" {
+		settings, _, err := t.organizationSignInPolicy(ctx, proof.Scope, id, proof.Via)
+		if err != nil {
+			return err
+		}
+		allowed = allowed || settings.RequireMFA
+	}
+	if !allowed {
 		return reject(ErrUnauthenticated, CodeInvalidPending)
 	}
 	enrolled, err := t.hasSecondFactor(ctx, subject)
@@ -191,9 +224,9 @@ func (t *Tenant) recentMFA(factors []session.Factor, cutoff time.Time) bool {
 	return a.mfa()
 }
 
-func (t *Tenant) enrollmentAuthorized(ctx context.Context, subject, handle, email string) error {
-	if email != "" {
-		return t.enrollmentStillAllowed(ctx, subject, email)
+func (t *Tenant) enrollmentAuthorized(ctx context.Context, subject, handle string, proof mfaEnrollmentProof) error {
+	if proof.Email != "" {
+		return t.enrollmentStillAllowed(ctx, subject, proof)
 	}
 	return t.enrollingSession(ctx, subject, handle)
 }

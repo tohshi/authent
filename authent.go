@@ -337,6 +337,8 @@ const (
 type Result struct {
 	// Next is the next step of the flow.
 	Next Step
+	// Organization identifies the explicit organization of this sign-in.
+	Organization string
 	// Session is the new session when Next is StepDone.
 	Session *IssuedSession
 	Pending string
@@ -371,13 +373,7 @@ type IssuedSession struct {
 
 // issue starts a session for a user who just passed method.
 func (t *Tenant) issue(ctx context.Context, subject string, method authn.Method) (*Result, error) {
-	return t.issueVia(ctx, subject, method, "")
-}
-
-// issueVia starts a session for a user who just passed method, vouched
-// for by organization via if it is not empty.
-func (t *Tenant) issueVia(ctx context.Context, subject string, method authn.Method, via string) (*Result, error) {
-	token, s, err := t.startSession(ctx, authn.Principal{Subject: subject, Method: method, AuthTime: t.a.now(), Via: via})
+	token, s, err := t.startSession(ctx, authn.Principal{Subject: subject, Method: method, AuthTime: t.a.now()})
 	if err != nil {
 		return nil, fmt.Errorf("authent: creating session: %w", err)
 	}

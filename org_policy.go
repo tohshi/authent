@@ -54,12 +54,11 @@ func (t *Tenant) policyFailures(ctx context.Context, s *Session, user string, re
 		if err != nil {
 			return nil, err
 		}
-		cause := &OrganizationPolicyError{Organization: org}
 		switch {
 		case settings.RequireProvider && !slices.Contains(s.SSO, org):
-			out[org] = &Error{Code: CodeSSORequired, Kind: ErrForbidden, Err: cause}
+			out[org] = organizationPolicyRejection(org, CodeSSORequired)
 		case settings.RequireMFA && s.ACR != acrMFA:
-			out[org] = &Error{Code: CodeMFARequired, Kind: ErrForbidden, Err: cause}
+			out[org] = organizationPolicyRejection(org, CodeMFARequired)
 		}
 	}
 	return out, nil

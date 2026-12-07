@@ -94,7 +94,7 @@ func (u *Users) CreateMFAEnrollmentToken(ctx context.Context, id string) (string
 	if enrolled {
 		return "", time.Time{}, o.done(ctx, "", reject(ErrConflict, CodeFactorAlreadyEnrolled))
 	}
-	token, expires, err := t.newEnrollmentProof(adminWrite(ctx, AdminIssueMFAEnrollmentProof, id), user)
+	token, expires, err := t.newEnrollmentProof(adminWrite(ctx, AdminIssueMFAEnrollmentProof, id), user, mfaEnrollmentProof{Email: user.Email})
 	return token, expires, o.done(ctx, id, err)
 }
 

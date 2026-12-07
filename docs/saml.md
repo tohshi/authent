@@ -86,7 +86,9 @@ response cannot be used in another browser or for another request.
 Responses that no request asked for, which identity providers send for
 sign-ins started from their dashboard, are rejected: link the dashboard
 tile to `/sso/start?organization=<id>`. The browser shows a confirmation
-page and starts the flow only when the user submits it.
+page and starts the flow only when the user submits it. This starts an
+[organization-scoped sign-in](organizations.md#organization-scoped-sign-in)
+for members. Use the invitation token flow for invited users.
 
 The result is that of [social login](social-login.md) through an
 organization's provider:

@@ -44,7 +44,7 @@ failure.
 |---|---|---|
 | `POST /sign-up` | `{"email", "password"}` | 200 `{"next": "verify_email"}` for new and existing addresses, or 400 `method_disabled` without a Mailer |
 | `POST /password/assess` | `{"password"}` | 200 `{"accepted", "reason"?}`; bounded and rate limited, with no account lookup or credential in the response |
-| `POST /sign-in` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}`, or a pending step with `next` set to `sign_in_challenge`, `second_factor`, or `enroll_factor` |
+| `POST /sign-in` | `{"email", "password"}`, optional `organization` or `invitation_token` | 200 `{"next": "done", "session": {"expires_at"}}`, or a pending step with `next` set to `sign_in_challenge`, `second_factor`, or `enroll_factor` |
 | `POST /email/start` | `{"email", "purpose", "delivery"}` | 200 `{"pending", "expires_at"}`, see [passwordless sign-in and sign-up](passwordless.md) |
 | `POST /email/sign-in` | `{"pending", "proof"}` | 200, new session or `second_factor` |
 | `POST /email/sign-up` | `{"pending", "proof"}` | 200, new verified account and session |
@@ -87,6 +87,10 @@ browser's pending cookie.
 ## Custom sign-in challenge
 
 When an application [registers a custom sign-in challenge](passwords.md#custom-sign-in-challenges),
+Organization-scoped sign-in results and `GET /session` include
+`organization` when an explicit selection or invitation scoped the flow.
+[Organization-scoped sign-in](organizations.md#organization-scoped-sign-in)
+
 `POST /sign-in` can return `next: "sign_in_challenge"`, a `pending` token,
 and a `challenge` object with `name`, `expires_at`, and optional `payload`.
 Use the payload to prompt the user and then send the token and the
@@ -126,7 +130,7 @@ window is 10 minutes. `POST /step-up` refreshes the factor it verifies.
 | `POST /grants/revoke` | `{"client_id"}` | 204 |
 | `POST /account/delete` | recent | 204; the session cookie is cleared |
 | `GET /sso/start` | `?email=` or `?organization=`, `return_to`, `interaction` | 200 HTML confirmation page |
-| `POST /sso/start` | `{"email"}` or `{"organization"}`, `return_to`, `interaction` | 200 `{"url"}`; 404 `sso_not_configured` |
+| `POST /sso/start` | `{"email"}`, `{"organization"}`, or `{"invitation_token"}`, with optional `return_to` or `interaction` | 200 `{"url"}`, 400 `sso_organization_required` for a shared domain without an organization or invitation, or 404 `sso_not_configured` |
 | `GET`, `POST /sso/callback` | as `/social/{provider}/callback` | as `/social/{provider}/callback` |
 | `POST /sso/saml/acs` | form `SAMLResponse`, posted by a SAML identity provider | as `GET /sso/callback`; 400 `invalid_request` without one `SAMLResponse` |
 | `GET /sso/saml/metadata` | `?organization=` | 200 SAML service provider metadata; 404 `organization_not_found` or `sso_not_configured` |
