@@ -527,7 +527,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	res, err := h.tenant(r).SignInPassword(r.Context(), authent.Password{Email: in.Email, Password: in.Password}, h.passwordSignInOptions(r))
+	res, err := h.tenant(r).SignInPassword(r.Context(), authent.Password{Email: in.Email, Password: in.Password}, h.browserSignInOptions(r))
 	done(err)
 	h.result(w, r, res, err)
 }

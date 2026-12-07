@@ -429,11 +429,11 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password, opts PasswordSi
 			return res, subject, err
 		}
 	}
-	return t.finishPasswordSignIn(ctx, subject, opts.RememberedDeviceToken, requireMFA, "")
+	return t.finishVerifiedSignIn(ctx, subject, opts.RememberedDeviceToken, requireMFA, nil)
 }
 
-func (t *Tenant) finishPasswordSignIn(ctx context.Context, subject, device string, requireMFA bool, binding string) (*Result, string, error) {
-	state := mfaState{Method: authn.MethodPassword, PasswordSignIn: true, PasswordBinding: binding}
+func (t *Tenant) finishVerifiedSignIn(ctx context.Context, subject, device string, requireMFA bool, binding *credentialBinding) (*Result, string, error) {
+	state := mfaState{Method: authn.MethodPassword, PasswordSignIn: true, CredentialBinding: binding}
 	mfa, err := t.secondFactorResultWithDevice(ctx, subject, state, device, requireMFA)
 	if err != nil {
 		return nil, "", err

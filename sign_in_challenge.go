@@ -2,6 +2,8 @@ package authent
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -70,9 +72,8 @@ func (SignInChallengeResponse) credential() {}
 
 type signInChallengeState struct {
 	Name              string
-	AttemptID         string
 	State             []byte
-	PasswordBinding   string
+	Binding           credentialBinding
 	RememberedDevice  string
 	RecognizedBrowser string
 	RequireMFA        bool
@@ -104,8 +105,8 @@ func (t *Tenant) beginSignInChallenge(ctx context.Context, verified verifiedPass
 		return nil, errors.New("authent: invalid sign-in challenge payload")
 	}
 	state, err := json.Marshal(signInChallengeState{
-		Name: policy.Name, AttemptID: id, State: challenge.State,
-		PasswordBinding:   t.passwordBinding(verified),
+		Name: policy.Name, State: challenge.State,
+		Binding:           credentialBinding{AttemptID: id, Tag: t.credentialTag(verified, id)},
 		RememberedDevice:  browserProofHash(opts.RememberedDeviceToken),
 		RecognizedBrowser: browserProofHash(opts.BrowserRecognitionToken),
 		RequireMFA:        requireMFA,
@@ -150,13 +151,13 @@ func (t *Tenant) continueSignInChallenge(ctx context.Context, pending string, c 
 	if err := json.Unmarshal(p.Data, &state); err != nil {
 		return nil, "", fmt.Errorf("authent: decoding sign-in challenge: %w", err)
 	}
-	if state.Name != policy.Name || state.AttemptID == "" || state.PasswordBinding == "" {
+	if state.Name != policy.Name || state.Binding.AttemptID == "" || len(state.Binding.Tag) != sha256.Size {
 		return nil, "", invalid
 	}
-	if err := t.checkPasswordBinding(ctx, p.Subject, state.PasswordBinding); err != nil {
+	if err := t.checkCredentialBinding(ctx, p.Subject, state.Binding); err != nil {
 		return nil, "", err
 	}
-	input := t.signInChallengeAttempt(p.Subject, state.AttemptID, p.ExpiresAt)
+	input := t.signInChallengeAttempt(p.Subject, state.Binding.AttemptID, p.ExpiresAt)
 	ok, err := policy.Verify(ctx, input, state.State, c.Response)
 	if err != nil {
 		return nil, "", fmt.Errorf("authent: verifying sign-in challenge: %w", err)
@@ -170,20 +171,29 @@ func (t *Tenant) continueSignInChallenge(ctx context.Context, pending string, c 
 	if !p.ExpiresAt.After(t.a.now()) {
 		return nil, "", invalid
 	}
-	if err := t.checkPasswordBinding(ctx, p.Subject, state.PasswordBinding); err != nil {
+	if err := t.checkCredentialBinding(ctx, p.Subject, state.Binding); err != nil {
 		return nil, "", err
 	}
 	recognition := matchingBrowserProof(c.Browser.BrowserRecognitionToken, state.RecognizedBrowser)
 	device := matchingBrowserProof(c.Browser.RememberedDeviceToken, state.RememberedDevice)
 	o.adaptiveMFA = t.assessAdaptiveMFA(ctx, p.Subject, recognition)
-	return t.finishPasswordSignIn(ctx, p.Subject, device, state.RequireMFA || o.adaptiveMFA.enforced(), state.PasswordBinding)
+	return t.finishVerifiedSignIn(ctx, p.Subject, device, state.RequireMFA || o.adaptiveMFA.enforced(), &state.Binding)
 }
 
-func (t *Tenant) passwordBinding(p verifiedPassword) string {
-	return pendingHash(string(secretAAD(signInChallengeKind, t.id, p.id.ID, p.id.Email, p.hash)))
+type credentialBinding struct {
+	AttemptID string
+	Tag       []byte
 }
 
-func (t *Tenant) checkPasswordBinding(ctx context.Context, subject, binding string) error {
+// Use the stored password verifier as the MAC key. The pending state only
+// contains the tag, which is specific to this attempt and account.
+func (t *Tenant) credentialTag(p verifiedPassword, attemptID string) []byte {
+	mac := hmac.New(sha256.New, []byte(p.hash))
+	mac.Write(secretAAD(signInChallengeKind, t.id, p.id.ID, p.id.Email, attemptID))
+	return mac.Sum(nil)
+}
+
+func (t *Tenant) checkCredentialBinding(ctx context.Context, subject string, binding credentialBinding) error {
 	invalid := reject(ErrUnauthenticated, CodeInvalidPending)
 	id, err := t.a.core.Identity(ctx, t.id, subject)
 	switch {
@@ -200,7 +210,7 @@ func (t *Tenant) checkPasswordBinding(ctx context.Context, subject, binding stri
 		return invalid
 	case err != nil:
 		return fmt.Errorf("authent: loading sign-in challenge credential: %w", err)
-	case subtle.ConstantTimeCompare([]byte(t.passwordBinding(verifiedPassword{id: id, hash: hash})), []byte(binding)) != 1:
+	case !hmac.Equal(t.credentialTag(verifiedPassword{id: id, hash: hash}, binding.AttemptID), binding.Tag):
 		return invalid
 	}
 	return nil

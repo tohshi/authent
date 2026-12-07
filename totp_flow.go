@@ -57,8 +57,8 @@ type mfaState struct {
 	Method         authn.Method `json:"method"`
 	ReturnTo       string       `json:"return_to,omitempty"`
 	PasswordSignIn bool         `json:"password_sign_in,omitempty"`
-	// PasswordBinding identifies the password accepted before a custom challenge.
-	PasswordBinding string `json:"password_binding,omitempty"`
+	// CredentialBinding identifies the credential accepted before a custom challenge.
+	CredentialBinding *credentialBinding `json:"credential_binding,omitempty"`
 	// Link is an account that a social login links to the subject
 	// once the second factor succeeds.
 	Link *mfaLink `json:"link,omitempty"`
@@ -108,7 +108,7 @@ func (t *Tenant) decodeMFA(p store.Pending) (string, mfaState, error) {
 	if err := json.Unmarshal(p.Data, &state); err != nil {
 		return "", mfaState{}, fmt.Errorf("authent: decoding MFA state: %w", err)
 	}
-	valid := state.Method == authn.MethodSocial && !state.PasswordSignIn && state.PasswordBinding == "" &&
+	valid := state.Method == authn.MethodSocial && !state.PasswordSignIn && state.CredentialBinding == nil &&
 		(state.Link == nil || state.Link.Issuer != "" && state.Link.Subject != "") ||
 		state.Method == authn.MethodPassword && state.PasswordSignIn &&
 			state.Link == nil && state.Tokens == nil && state.Via == ""
@@ -435,8 +435,8 @@ func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) 
 // finishMFA checks the original password binding or saves the linked
 // account and tokens that an external provider brought.
 func (t *Tenant) finishMFA(ctx context.Context, subject string, state mfaState) error {
-	if state.PasswordBinding != "" {
-		return t.checkPasswordBinding(ctx, subject, state.PasswordBinding)
+	if state.CredentialBinding != nil {
+		return t.checkCredentialBinding(ctx, subject, *state.CredentialBinding)
 	}
 	if state.Link != nil {
 		l := core.Link{Issuer: state.Link.Issuer, Subject: state.Link.Subject, CreatedAt: time.Unix(0, state.Link.Created)}

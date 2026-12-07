@@ -13,7 +13,7 @@ const DeviceCookieName = "__Host-authent_device"
 // BrowserRecognitionCookieName starts the name of the adaptive MFA cookie.
 const BrowserRecognitionCookieName = "__Host-authent_browser"
 
-func (h *Handler) passwordSignInOptions(r *http.Request) authent.PasswordSignInOptions {
+func (h *Handler) browserSignInOptions(r *http.Request) authent.PasswordSignInOptions {
 	return authent.PasswordSignInOptions{
 		RememberedDeviceToken:   h.browserProof(r, DeviceCookieName),
 		BrowserRecognitionToken: h.browserProof(r, BrowserRecognitionCookieName),

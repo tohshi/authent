@@ -34,7 +34,7 @@ func (h *Handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 	case passkey && !totp && !recovery && !challenge && in.PasskeyPending != "" && len(in.PasskeyResponse) != 0:
 		c = authent.PasskeyAssertion{Pending: in.PasskeyPending, Response: in.PasskeyResponse}
 	case challenge && !totp && !recovery && !passkey && in.ChallengeResponse.Kind() != 'n':
-		c = authent.SignInChallengeResponse{Response: in.ChallengeResponse, Browser: h.passwordSignInOptions(r)}
+		c = authent.SignInChallengeResponse{Response: in.ChallengeResponse, Browser: h.browserSignInOptions(r)}
 	default:
 		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidRequest, Kind: authent.ErrInvalidInput})
 		return
