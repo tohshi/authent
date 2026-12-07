@@ -71,8 +71,9 @@ security, with deployment defaults and bounds in `Config.SecurityPolicy`.
 [Tenant security policies](docs/tenant-security.md)
 With SQL storage, management operations have a durable audit history that
 covers tenant, organization, SCIM, OAuth, API key and user support changes.
-Applications can record and filter by the tenant that authenticated a human
-operator and export history with durable checkpoints. [Admin audit](docs/observability.md#durable-admin-audit-events)
+Applications can record the tenant that authenticated a human operator,
+filter by that tenant or request ID, and export history with durable
+checkpoints. [Admin audit](docs/observability.md#durable-admin-audit-events)
 
 ## Guides
 

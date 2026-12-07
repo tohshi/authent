@@ -55,6 +55,35 @@ func TestAdminAuditHistoryFilters(t *testing.T) {
 	})
 }
 
+func TestAdminAuditHistoryRequestID(t *testing.T) {
+	forEach(t, func(t *testing.T, b backend) {
+		s := newEnv(t, b).store(t, sqlstore.Config{})
+		actor := authent.AdminActor{Kind: authent.AdminActorService, ID: "support"}
+		for _, entry := range []struct{ tenant, requestID string }{
+			{"acme", "req-42"},
+			{"acme", "REQ-42"},
+			{"acme", ""},
+			{"acme", "req-42"},
+			{"other", "req-42"},
+		} {
+			request, err := authent.WithAdminActor(ctx, actor, entry.requestID)
+			mustAudit(t, err)
+			mustAudit(t, s.RecordAdminAuditRead(request, authent.AdminReadUser, authent.AdminAuditTarget{
+				Tenant: entry.tenant, ResourceID: "user",
+			}))
+		}
+		events := auditEvents(t, s, ctx, "acme")
+		if len(events) != 4 {
+			t.Fatalf("audit events = %d, want 4", len(events))
+		}
+		query := sqlstore.AdminAuditQuery{RequestID: "req-42", Limit: 1}
+		page := requireAuditPage(t, s, "acme", query, events[0].ID, true, events[0].ID)
+		query.AfterID = &page.NextID
+		requireAuditPage(t, s, "acme", query, events[3].ID, false, events[3].ID)
+		requireAuditPage(t, s, "acme", sqlstore.AdminAuditQuery{RequestID: "req-4"}, "", false)
+	})
+}
+
 func TestAdminAuditActorTenant(t *testing.T) {
 	forEach(t, func(t *testing.T, b backend) {
 		e := newEnv(t, b)
