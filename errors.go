@@ -184,9 +184,8 @@ const (
 	// CodeDomainVerificationFailed is a domain whose TXT record does not
 	// have the expected value.
 	CodeDomainVerificationFailed Code = "domain_verification_failed"
-	// CodeSSONotConfigured is a single sign-on for an organization that
-	// does not exist or has no provider, or for an address whose domain
-	// no organization has verified.
+	// CodeSSONotConfigured means the tenant has no SAML identity provider,
+	// or an inbound SSO request has no matching organization provider.
 	CodeSSONotConfigured Code = "sso_not_configured"
 	// CodeSSORequired is a permission check that an organization denies
 	// because the session did not sign in through its provider.

@@ -135,6 +135,7 @@ Applications using a different transport can call `*authent.Tenant` directly.
 | Domains | `AddDomain` and `VerifyDomain` prove control of an email domain with a DNS TXT record. A domain is verified for at most one organization of a tenant. |
 | Enterprise sign-in | An organization's own OpenID Provider or SAML identity provider signs its users in with `Tenant.StartSSO`, routed by the domain of an address, and `CompleteSSO`, served at `/sso/start`, `/sso/callback` and `/sso/saml/acs`. Browser links present a confirmation before starting an SSO flow. The identity provider vouches only for addresses in the organization's verified domains. |
 | SAML | authent is the service provider for SP-initiated sign-in, with the standard library only. Responses or assertions must be signed by a configured certificate with RSA or ECDSA and SHA-256 or longer, with exclusive canonicalization and one reference to the signed element; one unencrypted assertion, `InResponseTo`, audience, recipient, destination and times with three minutes of skew are checked, and assertions are used once. DTDs are rejected and size, depth and element counts are bounded. `ParseSAMLMetadata` imports identity provider metadata and `Organizations.SAMLMetadata` returns the service provider's. [SAML guide](docs/saml.md) |
+| SAML identity provider | A registered downstream SP starts sign-in with HTTP-Redirect. Authent confirms the application and checks the tenant session and request, then posts an RSA-SHA256 signed assertion to the registered ACS. Tenant settings control NameID and attribute release. Metadata publishes active and staged signing certificates. [SAML IdP guide](docs/saml.md#authent-as-an-identity-provider) |
 | Just-in-time provisioning | With `JoinRole`, users who sign in through the organization's provider, or with a verified address in a verified domain, join the organization. |
 | Organization policy | `RequireProvider` and `RequireMFA` make `Tenant.Check` ignore a member's relationship to the organization unless the session signed in through its provider or passed two factors, and report `sso_required` or `mfa_required`. |
 | SCIM provisioning | `Handler.SCIM` is a SCIM 2.0 service provider for users and groups, authenticated by per-connection bearer tokens that `RotateSCIMToken` replaces. Provisioning requires an organization-verified email domain. Groups map to organization roles, and deactivation or deletion ends membership. Patches accept the forms of Okta and Microsoft Entra ID. |
@@ -176,7 +177,7 @@ fuzz targets.
 - Dynamic Client Registration Management (RFC 7592), CIBA, FAPI, and
   OAuth implicit or hybrid flows.
 - SAML IdP-initiated sign-in, signed authentication requests, encrypted
-  assertions, single logout, and authent as a SAML identity provider.
+  assertions, and single logout.
 - JWE, JWS JSON serialization, nested JWTs, and Ed448.
 - WebAuthn Android SafetyNet attestation.
 - Apple and Microsoft multi-tenant sign-in, and SMS one-time codes.

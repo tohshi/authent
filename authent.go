@@ -79,6 +79,7 @@ type Auth struct {
 	orgs                  *OrganizationPolicy
 	resolver              Resolver
 	apiKeys               *APIKeyPolicy
+	samlIDPs              map[string]samlIdentityProvider
 
 	metadataClients      *metadataClients
 	httpClient           *http.Client
@@ -163,6 +164,16 @@ func New(c Config) (*Auth, error) {
 	a.pending, _ = a.ephemeral.(store.PendingStore)
 	if (c.TOTP != nil || c.Passkey != nil) && a.pending == nil {
 		return nil, errors.New("authent: MFA requires a PendingStore")
+	}
+	if len(c.SAMLIdentityProviders) != 0 {
+		if a.pending == nil {
+			return nil, errors.New("authent: SAML IdP requires a PendingStore")
+		}
+		idps, err := configureSAMLIdentityProviders(c.SAMLIdentityProviders)
+		if err != nil {
+			return nil, err
+		}
+		a.samlIDPs = idps
 	}
 	a.logoutClient = newLogoutClient()
 	if a.httpClient == nil {

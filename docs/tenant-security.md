@@ -60,6 +60,7 @@ A custom `Options.Limiter` owns its policy.
 | `sign-up`, `email-send`, `recovery-send`, `unlock-send`, `email-change` | 20 / 5 | Sign-up and the corresponding mail request endpoints |
 | `email-proof`, `passkey`, `mfa`, `recovery-proof`, `password-change`, `invitation-proof` | 40 / 10 | Proof submission, passkey and MFA requests, password change, invitation acceptance |
 | `social-start` | 40 / — | Social login start |
+| `saml-idp` | 60 / — | Downstream SAML sign-in requests and confirmations |
 | `device-code`, `register` | 20 / — | OAuth user code verification and client registration |
 
 The account limit applies where the endpoint extracts an account bucket.

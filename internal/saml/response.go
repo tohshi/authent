@@ -1,8 +1,6 @@
-// Package saml is the service provider side of SAML 2.0 Web Browser
-// single sign-on: authentication requests by the HTTP-Redirect binding,
-// and responses by the HTTP-POST binding, verified under a strict profile
-// with exclusive canonicalization and an algorithm allow-list. It uses
-// only the standard library.
+// Package saml implements both roles of SAML 2.0 Web Browser single
+// sign-on with the standard library. Authentication requests use HTTP-Redirect
+// and responses use HTTP-POST with enveloped XML signatures.
 package saml
 
 import (
