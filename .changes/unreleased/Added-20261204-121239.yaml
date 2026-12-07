@@ -1,3 +1,0 @@
-kind: Added
-body: Configure password, lockout, rate limiting, reauthentication, email proof, OAuth, Argon2id, and password-plus-WebAuthn policies per tenant within deployment bounds.
-time: 2026-12-04T12:12:39.997674+09:00

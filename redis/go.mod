@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/redis/go-redis/v9 v9.24.1
-	github.com/tohshi/authent v0.0.6
+	github.com/tohshi/authent v0.0.7
 )
 
 require (

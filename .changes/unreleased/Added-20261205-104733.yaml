@@ -1,3 +1,0 @@
-kind: Added
-body: Record and filter by the tenant that authenticated a human admin actor. Existing SQL stores must add the actor_tenant column as described in the admin audit guide.
-time: 2026-12-05T10:47:33+09:00

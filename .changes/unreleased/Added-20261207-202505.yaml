@@ -1,3 +1,0 @@
-kind: Added
-body: Add tenant-level adaptive MFA for password sign-in from unrecognized browsers, with report-only and enforcement modes. SignInPassword now accepts PasswordSignInOptions for browser recognition and remembered-device tokens.
-time: 2026-12-07T20:25:05+09:00
