@@ -65,6 +65,7 @@ const (
 	OpStepUp                  Op = "step_up"
 	OpImportPasswordHash      Op = "import_password_hash"
 	OpCompleteSocial          Op = "complete_social"
+	OpSAMLSignIn              Op = "saml_sign_in"
 	OpCheckPermission         Op = "check_permission"
 	OpDeleteUser              Op = "delete_user"
 	OpCreatePasswordUser      Op = "create_password_user"

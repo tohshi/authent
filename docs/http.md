@@ -114,6 +114,9 @@ window is 10 minutes. `POST /step-up` refreshes the factor it verifies.
 | `GET`, `POST /sso/callback` | as `/social/{provider}/callback` | as `/social/{provider}/callback` |
 | `POST /sso/saml/acs` | form `SAMLResponse`, posted by a SAML identity provider | as `GET /sso/callback`; 400 `invalid_request` without one `SAMLResponse` |
 | `GET /sso/saml/metadata` | `?organization=` | 200 SAML service provider metadata; 404 `organization_not_found` or `sso_not_configured` |
+| `GET /saml/idp/metadata` | — | 200 SAML identity provider metadata |
+| `GET /saml/idp/sso` | Redirect query `SAMLRequest`, optional `RelayState` | 200 HTML confirmation page |
+| `POST /saml/idp/sso` | same query, confirmation form and browser cookies | 200 HTML that posts the signed assertion to the registered ACS |
 | `POST /invitations/accept` | `{"token"}`, with or without a session | 200 `{"organization", "user", "role"}`; 401 `invalid_flow_token`, 403 `invitation_mismatch`, 404 `user_not_found` |
 
 `POST /password/change` and `POST /email/change` are credential

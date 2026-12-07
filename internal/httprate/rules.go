@@ -32,6 +32,8 @@ var Rules = map[string]Rule{
 	"POST /email/change/confirm":        {"recovery-proof", 40, 10},
 	"GET /social/{provider}/start":      {"social-start", 40, 0},
 	"POST /social/{provider}/start":     {"social-start", 40, 0},
+	"GET /saml/idp/sso":                 {"saml-idp", 60, 0},
+	"POST /saml/idp/sso":                {"saml-idp", 60, 0},
 	// User codes are short, so guesses are limited per address.
 	"POST /device/verify": {"device-code", 20, 0},
 	// Open registration writes a client for anyone who asks.

@@ -85,6 +85,8 @@ type TenantSettings struct {
 	// client secrets are stored encrypted with Config.Secrets, which is
 	// required to store a provider with a secret.
 	Providers []Provider
+	// SAMLServiceProviders are downstream applications registered for SAML SSO.
+	SAMLServiceProviders []SAMLServiceProvider
 	// Disabled stops the tenant: its flows fail with CodeTenantDisabled
 	// and its sessions are not accepted. Signing out and management still
 	// work.
@@ -137,6 +139,7 @@ func (t *Tenant) Settings() TenantSettings {
 	s.Policy = s.Policy.clone()
 	s.OAuthResources, _ = normalizeResources(s.OAuthResources)
 	s.ClientRegistration, _ = normalizeRegistration(s.ClientRegistration)
+	s.SAMLServiceProviders, _ = normalizeSAMLServiceProviders(s.SAMLServiceProviders)
 	s.Providers = slices.Clone(s.Providers)
 	for i := range s.Providers {
 		s.Providers[i].Scopes = slices.Clone(s.Providers[i].Scopes)
@@ -428,6 +431,9 @@ func normalizeSettings(s TenantSettings) (TenantSettings, error) {
 	if s.Session.IdleTimeout < 0 || s.Session.AbsoluteTimeout < 0 {
 		return s, errors.New("negative session timeout")
 	}
+	if s.SAMLServiceProviders, err = normalizeSAMLServiceProviders(s.SAMLServiceProviders); err != nil {
+		return s, err
+	}
 	if s.Providers, err = normalizeProviders(s.Providers); err != nil {
 		return s, err
 	}
@@ -513,6 +519,7 @@ func isLoopback(host string) bool {
 // storedSettings are the settings kept in core.Tenant.Settings. The ID,
 // domain and state have columns of their own.
 type storedSettings struct {
+	SAMLServiceProviders    []SAMLServiceProvider     `json:"saml_service_providers,omitempty"`
 	Policy                  *TenantPolicy             `json:"policy,omitempty"`
 	Passwordless            bool                      `json:"passwordless,omitempty"`
 	RequireChallenge        bool                      `json:"require_challenge,omitempty"`
@@ -559,7 +566,8 @@ func clientSecretAAD(tenant string, p storedProvider) []byte {
 
 func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
 	st := storedSettings{
-		Policy: s.Policy, Passwordless: s.Passwordless, RequireChallenge: s.RequireChallenge, RememberDevice: s.RememberDevice,
+		SAMLServiceProviders: s.SAMLServiceProviders,
+		Policy:               s.Policy, Passwordless: s.Passwordless, RequireChallenge: s.RequireChallenge, RememberDevice: s.RememberDevice,
 		AdaptiveMFA: s.AdaptiveMFA,
 		Name:        s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, DeviceURL: s.DeviceURL, Origins: s.Origins, RPID: s.RPID,
 		ClientMetadataDocuments: s.ClientMetadataDocuments, OAuthResources: s.OAuthResources, ClientRegistration: s.ClientRegistration,
@@ -594,7 +602,8 @@ func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 		return TenantSettings{}, err
 	}
 	s := TenantSettings{
-		Policy: st.Policy, Passwordless: st.Passwordless, RequireChallenge: st.RequireChallenge, RememberDevice: st.RememberDevice,
+		SAMLServiceProviders: st.SAMLServiceProviders,
+		Policy:               st.Policy, Passwordless: st.Passwordless, RequireChallenge: st.RequireChallenge, RememberDevice: st.RememberDevice,
 		AdaptiveMFA: st.AdaptiveMFA,
 		Name:        st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, DeviceURL: st.DeviceURL, Origins: st.Origins, RPID: st.RPID,
 		ClientMetadataDocuments: st.ClientMetadataDocuments, OAuthResources: st.OAuthResources, ClientRegistration: st.ClientRegistration,

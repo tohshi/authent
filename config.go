@@ -77,6 +77,9 @@ type Config struct {
 	// defaults. They are not stored, and Tenant.UpdateSettings cannot
 	// change them.
 	Tenant *TenantSettings
+	// SAMLIdentityProviders enables outbound SAML SSO for the listed tenant IDs.
+	// It requires a PendingStore shared by all instances serving the IdP.
+	SAMLIdentityProviders map[string]SAMLIdentityProvider
 
 	// Tests can make hashing cheap and move the clock, and serve GitHub.
 	argon2               *password.Params

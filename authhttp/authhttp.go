@@ -259,6 +259,9 @@ func New(a *authent.Auth, o Options) *Handler {
 	h.mux.HandleFunc("POST /sso/callback", h.ssoCallbackPOST)
 	h.mux.HandleFunc("POST /sso/saml/acs", h.ssoSAMLACS)
 	h.mux.HandleFunc("GET /sso/saml/metadata", h.ssoSAMLMetadata)
+	h.mux.HandleFunc("GET /saml/idp/metadata", h.samlIdPMetadata)
+	h.mux.HandleFunc("GET /saml/idp/sso", h.samlIdPConfirm)
+	h.mux.HandleFunc("POST /saml/idp/sso", h.samlIdPComplete)
 	h.registerOpenID()
 	return h
 }

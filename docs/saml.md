@@ -2,6 +2,11 @@
 
 [← authent README](../README.md)
 
+- [Sign in through an organization’s SAML IdP](#authent-as-a-service-provider)
+- [Sign in to a downstream SAML application](#authent-as-an-identity-provider)
+
+## authent as a service provider
+
 Many enterprise customers can only offer a SAML 2.0 identity provider,
 such as AD FS, Okta, Microsoft Entra ID or Google Workspace. authent acts
 as the SAML service provider for an [organization](organizations.md): the
@@ -151,8 +156,8 @@ self-signed and expired certificates.
 ## Not supported
 
 IdP-initiated sign-in, signed authentication requests, encrypted
-assertions, the HTTP-Artifact binding, single logout, and authent as a
-SAML identity provider. A literal tab or line break in a signed
+assertions, the HTTP-Artifact binding, and single logout. A literal tab
+or line break in a signed
 attribute value fails verification; serializers write character
 references, which verify.
 
@@ -174,3 +179,104 @@ to the browser is `SameSite=None`, since browsers leave `Lax` cookies out
 of a cross-site POST. The cookie's value, which only that browser has,
 binds the flow. The response must still answer the request of that
 flow.
+
+## authent as an identity provider
+
+A downstream service provider (SP) can sign in a user who already has an
+authent session. The SP sends an unsigned SAML 2.0 authentication request
+by HTTP-Redirect. The browser confirms the registered application, then
+authent signs a bearer assertion and posts the response to the
+application's registered assertion consumer service (ACS).
+
+### Register the application
+
+Set `TenantSettings.SAMLServiceProviders` on `Config.Tenant` for the
+default tenant, or use `Auth.CreateTenant` or `Tenant.UpdateSettings` for
+other tenants. Register the SP's exact entity ID and ACS URL.
+
+```go
+settings.SAMLServiceProviders = []authent.SAMLServiceProvider{{
+    EntityID:     "urn:example:payroll",
+    ACSURL:       "https://payroll.example.com/saml/acs",
+    NameIDFormat: authent.SAMLNameIDPersistent,
+    Attributes: map[string]authent.SAMLAttributeSource{
+        "email": authent.SAMLAttributeEmail,
+    },
+}}
+```
+
+The default, `SAMLNameIDPersistent`, derives a stable identifier from the
+IdP entity ID, SP entity ID and Authent user ID. `SAMLNameIDUnspecified`
+uses the same value with the unspecified SAML format.
+`SAMLNameIDEmail` requires a verified email address. An email change can
+change that NameID. Attribute mappings release only the fields listed
+in the registration. `SAMLAttributeSubject` is the Authent user ID.
+`SAMLAttributeEmail` is omitted until the address is verified.
+
+### Configure metadata and signing
+
+Configure the IdP by tenant ID in `Config.SAMLIdentityProviders`.
+Provide a stable, unique entity ID, the public SSO endpoint, and an RSA
+signer with its DER-encoded X.509 certificate. The active key must
+match the certificate, and the certificate must be valid at issuance.
+Configure all replicas of a tenant with the same keys, and share a
+`store.PendingStore` for request replay protection.
+
+```go
+config.SAMLIdentityProviders = map[string]authent.SAMLIdentityProvider{
+    authent.DefaultTenantID: {
+        EntityID:    "https://login.example.com/auth/saml/idp/metadata",
+        SSOURL:      "https://login.example.com/auth/saml/idp/sso",
+        Signer:      signingKey,
+        Certificate: signingCertificateDER,
+    },
+}
+```
+
+Use a different entity ID and SSO URL for each tenant. Include the
+handler's mount prefix and any tenant path segment in the endpoint URL.
+Give the SP administrator the metadata at `GET /saml/idp/metadata`
+relative to the handler mount. It advertises the Redirect endpoint and
+the signing certificates. Configure the SP to send unsigned requests
+and accept HTTP-POST responses with RSA-SHA256 signed assertions.
+
+To rotate a signing key:
+
+1. Publish the new certificate in `AdditionalCertificates` on every
+   replica while the old key continues to sign.
+2. Wait for each SP to import the new certificate. The metadata's cache
+   lifetime is five minutes. SPs that import certificates manually need
+   an explicit update.
+3. Switch `Signer` and `Certificate` to the new key pair and keep the old
+   certificate in `AdditionalCertificates` during rollout.
+4. Remove the old certificate after all replicas have switched and
+   outstanding assertions from the old key have expired.
+
+### Request and response
+
+With `authhttp`, `GET /saml/idp/sso` validates the incoming request and
+shows the registered SP. The same-origin confirmation POST proves that
+the browser saw that request and uses its current tenant session. Users
+without a session need to sign in to the application hosting authent
+before retrying from the SP. Custom transports can validate the request
+with `Tenant.SAMLSignInServiceProvider`, then call
+`Tenant.CompleteSAMLSignIn` after confirming the application and
+binding the request to the browser. Post the returned `SAMLResponse`
+and any `RelayState` to the returned `ACSURL`.
+
+The request must be less than five minutes old, with up to one minute
+of future clock skew. The SP's ACS URL and the IdP destination must
+match their configured values when supplied. The single registered ACS
+is also index zero. The IdP answers a request ID once within its acceptance window for
+the tenant and SP.
+The response and signed bearer confirmation name the request ID. The
+assertion also names the SP audience and ACS recipient, lasts up to two
+minutes, and expires no later than the authent session's absolute
+expiration. The SP must verify the signature, correlate the response to
+its own browser flow, and prevent assertion replay at its ACS.
+[OASIS Web Browser SSO Profile](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=15)
+
+This profile supports existing sessions and reports authentication context
+as unspecified. Forced or passive authentication, requested authentication
+contexts, signed or HTTP-POST authentication requests, unsolicited sign-in,
+encrypted assertions, and single logout are outside the supported profile.

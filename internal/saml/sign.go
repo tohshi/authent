@@ -16,7 +16,7 @@ import (
 // after its Issuer, under the profile that verification accepts, and
 // returns the document in canonical form. key is an RSA key, which
 // signs with RSA-SHA256, or an ECDSA key, which signs with
-// ECDSA-SHA256. It is for tests and fake identity providers.
+// ECDSA-SHA256.
 func Sign(doc []byte, id string, key crypto.Signer) ([]byte, error) {
 	root, err := parse(doc)
 	if err != nil {
