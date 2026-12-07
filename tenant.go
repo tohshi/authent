@@ -74,6 +74,9 @@ type TenantSettings struct {
 	RequireChallenge bool
 	// RememberDevice lets users remember a browser after completing MFA.
 	RememberDevice bool
+	// AdaptiveMFA evaluates browser recognition during password sign-in.
+	// The zero value disables the feature.
+	AdaptiveMFA AdaptiveMFAMode
 	// Session sets how long sessions last.
 	Session SessionPolicy
 	// Policy holds optional tenant-level overrides.
@@ -300,6 +303,9 @@ func (a *Auth) newTenant(id string, s TenantSettings) (*Tenant, error) {
 	if s.RememberDevice && len(a.deviceKey) == 0 {
 		return nil, errors.New("authent: remembering devices requires Config.RememberDeviceKey")
 	}
+	if err := a.validateAdaptiveMFA(s.AdaptiveMFA, policy); err != nil {
+		return nil, err
+	}
 	for _, p := range s.Providers {
 		if p.StoreTokens && a.secrets == nil {
 			return nil, fmt.Errorf("authent: provider %q stores tokens, which needs Config.Secrets", p.ID)
@@ -511,6 +517,7 @@ type storedSettings struct {
 	Passwordless            bool                      `json:"passwordless,omitempty"`
 	RequireChallenge        bool                      `json:"require_challenge,omitempty"`
 	RememberDevice          bool                      `json:"remember_device,omitempty"`
+	AdaptiveMFA             AdaptiveMFAMode           `json:"adaptive_mfa,omitempty"`
 	Name                    string                    `json:"name,omitempty"`
 	Issuer                  string                    `json:"issuer,omitempty"`
 	LoginURL                string                    `json:"login_url,omitempty"`
@@ -553,7 +560,8 @@ func clientSecretAAD(tenant string, p storedProvider) []byte {
 func (a *Auth) encodeSettings(id string, s TenantSettings) (core.Tenant, error) {
 	st := storedSettings{
 		Policy: s.Policy, Passwordless: s.Passwordless, RequireChallenge: s.RequireChallenge, RememberDevice: s.RememberDevice,
-		Name: s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, DeviceURL: s.DeviceURL, Origins: s.Origins, RPID: s.RPID,
+		AdaptiveMFA: s.AdaptiveMFA,
+		Name:        s.Name, Issuer: s.Issuer, LoginURL: s.LoginURL, ConsentURL: s.ConsentURL, DeviceURL: s.DeviceURL, Origins: s.Origins, RPID: s.RPID,
 		ClientMetadataDocuments: s.ClientMetadataDocuments, OAuthResources: s.OAuthResources, ClientRegistration: s.ClientRegistration,
 		IdleTimeout: s.Session.IdleTimeout, AbsoluteTimeout: s.Session.AbsoluteTimeout,
 	}
@@ -587,7 +595,8 @@ func (a *Auth) decodeSettings(c core.Tenant) (TenantSettings, error) {
 	}
 	s := TenantSettings{
 		Policy: st.Policy, Passwordless: st.Passwordless, RequireChallenge: st.RequireChallenge, RememberDevice: st.RememberDevice,
-		Name: st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, DeviceURL: st.DeviceURL, Origins: st.Origins, RPID: st.RPID,
+		AdaptiveMFA: st.AdaptiveMFA,
+		Name:        st.Name, Domain: c.Domain, Issuer: st.Issuer, LoginURL: st.LoginURL, ConsentURL: st.ConsentURL, DeviceURL: st.DeviceURL, Origins: st.Origins, RPID: st.RPID,
 		ClientMetadataDocuments: st.ClientMetadataDocuments, OAuthResources: st.OAuthResources, ClientRegistration: st.ClientRegistration,
 		Session:  SessionPolicy{IdleTimeout: st.IdleTimeout, AbsoluteTimeout: st.AbsoluteTimeout},
 		Disabled: c.Disabled,

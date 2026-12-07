@@ -56,6 +56,7 @@ client lifetimes, Argon2id costs and password-plus-WebAuthn requirements.
 | Session validation | Every use checks the tenant policy and whether the user still exists and is enabled. |
 | Session management | `Users.ListSessions` lists unexpired sessions. `RevokeSession` ends one by ID, and `RevokeSessions` ends all of the user's sessions in that tenant. Users list and end their own sessions with `Tenant.Sessions`, `RevokeSession` and `RevokeOtherSessions`. |
 | Remembered devices | An optional signed, tenant-bound cookie lets a browser skip the second factor on later password sign-ins for 30 days by default. It shares session revocation and records single-factor assurance. |
+| Adaptive MFA | A tenant can report or require a second factor for password sign-ins from unrecognized browsers. Browser recognition follows device expiry and revocation. [Adaptive MFA](docs/tenant-security.md#adaptive-mfa) |
 | Devices | Sessions record the client IP and user agent of `authent.WithClientInfo` and when they were last used, written at most once a minute with the idle timeout. |
 
 ## Storage

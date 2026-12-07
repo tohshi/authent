@@ -223,7 +223,7 @@ func TestTenantEmailProofAndRememberedDeviceLimits(t *testing.T) {
 		t.Fatalf("device expiry = %v, %v", expiry, err)
 	}
 	f.clock.advance(90 * time.Second)
-	if res, err := a.SignInPassword(ctx, creds, device); err != nil || res.Next != StepSecondFactor {
+	if res, err := a.SignInPassword(ctx, creds, PasswordSignInOptions{RememberedDeviceToken: device}); err != nil || res.Next != StepSecondFactor {
 		t.Fatalf("expired remembered device = %+v, %v", res, err)
 	}
 }

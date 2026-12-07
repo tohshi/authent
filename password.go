@@ -383,7 +383,7 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	)
 	switch c := c.(type) {
 	case Password:
-		res, subject, o.code, err = t.signInPassword(ctx, c, "")
+		res, subject, err = t.signInPassword(ctx, c, PasswordSignInOptions{}, o)
 	case PasskeyAssertion:
 		res, subject, err = t.signInPasskey(ctx, c)
 	default:
@@ -392,47 +392,54 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	return res, o.signInResult(ctx, res, subject, err)
 }
 
-// SignInPassword signs in with a password and an optional device token from
-// RememberDevice. An expired, revoked or unrecognized token falls back to
-// the normal second-factor flow.
-func (t *Tenant) SignInPassword(ctx context.Context, c Password, deviceToken string) (*Result, error) {
+// PasswordSignInOptions carries optional browser proofs for password sign-in.
+type PasswordSignInOptions struct {
+	// RememberedDeviceToken is the token issued by RememberDevice.
+	RememberedDeviceToken string
+	// BrowserRecognitionToken is the token issued by RecognizeBrowser.
+	BrowserRecognitionToken string
+}
+
+// SignInPassword signs in using a password and optional browser
+// proofs. Each proof is checked against the account that passed the password.
+func (t *Tenant) SignInPassword(ctx context.Context, c Password, opts PasswordSignInOptions) (*Result, error) {
 	o := t.observe(OpSignIn)
 	if err := t.usable(); err != nil {
 		return nil, o.signInResult(ctx, nil, "", err)
 	}
-	res, subject, code, err := t.signInPassword(ctx, c, deviceToken)
-	o.code = code
+	res, subject, err := t.signInPassword(ctx, c, opts, o)
 	return res, o.signInResult(ctx, res, subject, err)
 }
 
-// signInPassword returns, besides the result, a more specific Code for
-// the Event than the error carries.
-func (t *Tenant) signInPassword(ctx context.Context, c Password, deviceToken string) (*Result, string, Code, error) {
+func (t *Tenant) signInPassword(ctx context.Context, c Password, opts PasswordSignInOptions, o *observation) (*Result, string, error) {
 	subject, code, err := t.passwordAttempt(ctx, c)
+	o.code = code
 	if err != nil {
-		return nil, "", code, err
+		return nil, "", err
 	}
 	if err := t.beforeSignIn(ctx, subject, authn.MethodPassword); err != nil {
-		return nil, "", "", err
+		return nil, "", err
 	}
-	mfa, err := t.secondFactorResultWithDevice(ctx, subject, mfaState{Method: authn.MethodPassword, PasswordSignIn: true}, deviceToken)
+	o.adaptiveMFA = t.assessAdaptiveMFA(ctx, subject, opts.BrowserRecognitionToken)
+	requireMFA := o.adaptiveMFA.Mode == AdaptiveMFAEnforce && o.adaptiveMFA.RequireMFA
+	mfa, err := t.secondFactorResultWithDevice(ctx, subject, mfaState{Method: authn.MethodPassword, PasswordSignIn: true}, opts.RememberedDeviceToken, requireMFA)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", err
 	}
 	if mfa != nil {
-		return mfa, subject, code, nil
+		return mfa, subject, nil
 	}
 	res, err := t.issue(ctx, subject, authn.MethodPassword)
-	return res, subject, code, err
+	return res, subject, err
 }
 
 // secondFactorResult returns StepSecondFactor if subject has a second
 // factor, after passing first, or nil.
 func (t *Tenant) secondFactorResult(ctx context.Context, subject string, state mfaState) (*Result, error) {
-	return t.secondFactorResultWithDevice(ctx, subject, state, "")
+	return t.secondFactorResultWithDevice(ctx, subject, state, "", false)
 }
 
-func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject string, state mfaState, deviceToken string) (*Result, error) {
+func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject string, state mfaState, deviceToken string, requireMFA bool) (*Result, error) {
 	if !t.methodAllowed(state.Method) || state.Via != "" && t.policy.orgs == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
@@ -440,13 +447,14 @@ func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject strin
 	if err != nil {
 		return nil, err
 	}
+	requireMFA = requireMFA || t.policy.requireMFA
 	if len(factors) == 0 {
-		if t.policy.requireMFA {
+		if requireMFA {
 			return t.requireEnrollment(ctx, subject, state.ReturnTo)
 		}
 		return nil, nil
 	}
-	if !t.policy.requireMFA {
+	if !requireMFA {
 		if trusted, err := t.deviceTrusted(ctx, subject, deviceToken); err != nil {
 			return nil, err
 		} else if trusted {

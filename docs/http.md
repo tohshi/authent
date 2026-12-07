@@ -192,6 +192,21 @@ Explicitly revoking the session that granted trust or revoking all the
 user's sessions ends it. Revoking other sessions also revokes other device
 grants.
 
+## Adaptive MFA
+
+With the browser cookie carrier and
+[`TenantSettings.AdaptiveMFA`](tenant-security.md#adaptive-mfa) enabled,
+`POST /continue` sets a separate Secure, HttpOnly, host-only browser
+recognition cookie after a password sign-in and its second factor.
+`POST /sign-in` uses it automatically. Handle `second_factor` and
+`enroll_factor` as for tenant-wide MFA.
+
+With a custom transport, use `Tenant.RecognizeBrowser` to issue the
+recognition token after successful MFA, store it in the browser, and
+pass it as `PasswordSignInOptions.BrowserRecognitionToken` to
+`Tenant.SignInPassword`. Use `RememberedDeviceToken` for any
+separate token issued by `Tenant.RememberDevice`.
+
 ## Rate limiting
 
 The default limiter uses `Auth.CounterStore()`, or the counters set in

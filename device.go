@@ -17,6 +17,8 @@ import (
 
 const rememberedDeviceTTL = 30 * 24 * time.Hour
 
+const rememberedDevicePurpose = "remember_device"
+
 // RememberDevice issues a device token after recent password and
 // second-factor authentication. It expires after the tenant lifetime and is
 // revoked with the originating session or by revoking all sessions.
@@ -24,6 +26,10 @@ func (t *Tenant) RememberDevice(ctx context.Context, sessionToken string) (token
 	if !t.settings.RememberDevice || len(t.a.deviceKey) == 0 || t.policy.requireMFA {
 		return "", time.Time{}, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
+	return t.browserToken(ctx, sessionToken, rememberedDevicePurpose)
+}
+
+func (t *Tenant) browserToken(ctx context.Context, sessionToken, purpose string) (string, time.Time, error) {
 	_, s, err := t.recentSessionState(ctx, sessionToken, ReauthenticateRememberDevice)
 	if err != nil {
 		return "", time.Time{}, err
@@ -36,7 +42,7 @@ func (t *Tenant) RememberDevice(ctx context.Context, sessionToken string) (token
 	if !hasPassword || !hasSecond {
 		return "", time.Time{}, reject(ErrForbidden, CodeReauthenticationRequired)
 	}
-	expiresAt, err = t.sessions.Remember(ctx, s, t.a.now().Add(t.policy.RememberedDeviceTTL).Truncate(time.Second))
+	expiresAt, err := t.sessions.Remember(ctx, s, t.a.now().Add(t.policy.RememberedDeviceTTL).Truncate(time.Second))
 	if errors.Is(err, session.ErrInvalidSession) {
 		return "", time.Time{}, reject(ErrUnauthenticated, CodeInvalidSession)
 	}
@@ -44,17 +50,24 @@ func (t *Tenant) RememberDevice(ctx context.Context, sessionToken string) (token
 		return "", time.Time{}, err
 	}
 	payload := s.ID() + "." + strconv.FormatInt(expiresAt.Unix(), 10)
-	return payload + "." + base64.RawURLEncoding.EncodeToString(t.deviceMAC(payload)), expiresAt, nil
+	return payload + "." + base64.RawURLEncoding.EncodeToString(t.browserMAC(purpose, payload)), expiresAt, nil
 }
 
-func (t *Tenant) deviceMAC(payload string) []byte {
+func (t *Tenant) browserMAC(purpose, payload string) []byte {
 	mac := hmac.New(sha256.New, t.a.deviceKey)
-	mac.Write(secretAAD("remember_device", t.id, payload))
+	mac.Write(secretAAD(purpose, t.id, payload))
 	return mac.Sum(nil)
 }
 
 func (t *Tenant) deviceTrusted(ctx context.Context, subject, token string) (bool, error) {
-	if !t.settings.RememberDevice || len(t.a.deviceKey) == 0 || len(token) > 128 {
+	if !t.settings.RememberDevice || len(t.a.deviceKey) == 0 {
+		return false, nil
+	}
+	return t.browserTokenValid(ctx, subject, token, rememberedDevicePurpose)
+}
+
+func (t *Tenant) browserTokenValid(ctx context.Context, subject, token, purpose string) (bool, error) {
+	if len(token) > 128 {
 		return false, nil
 	}
 	id, rest, ok := strings.Cut(token, ".")
@@ -72,7 +85,7 @@ func (t *Tenant) deviceTrusted(ctx context.Context, subject, token string) (bool
 		return false, nil
 	}
 	proof, err := base64.RawURLEncoding.DecodeString(sig)
-	if err != nil || !hmac.Equal(proof, t.deviceMAC(id+"."+exp)) {
+	if err != nil || !hmac.Equal(proof, t.browserMAC(purpose, id+"."+exp)) {
 		return false, nil
 	}
 	return t.sessions.DeviceTrusted(ctx, subject, id)

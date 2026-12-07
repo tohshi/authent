@@ -136,6 +136,36 @@ their original duration. Proof counters last until the proof expires.
 Existing remembered-device tokens keep their signed expiry and remain
 subject to session and device revocation.
 
+## Adaptive MFA
+
+Set `TenantSettings.AdaptiveMFA` to `authent.AdaptiveMFAReportOnly` to
+record which password sign-ins would require MFA, or to
+`authent.AdaptiveMFAEnforce` to require a second factor when the browser
+is unrecognized. Leave it empty to disable the feature. Configure a
+shared `Config.RememberDeviceKey` of at least 32 random bytes.
+Enforcement requires enabled passkeys or TOTP for the tenant.
+
+Browser recognition is scoped to the tenant and account. After a recent
+password and second-factor sign-in, `Tenant.RecognizeBrowser` can issue
+a token with the same lifetime and revocation rules as remembered
+devices. The recognition token preserves the tenant's normal MFA rules.
+In enforcement mode, an unrecognized browser must pass a second factor
+even if it presents a valid remembered-device token. Tenant-wide MFA
+applies on every browser. See the [HTTP integration](http.md#adaptive-mfa)
+for cookie handling.
+
+When an enforced sign-in lacks an enrolled factor, authent sends the
+existing single-use enrollment proof to the account's verified email
+if a mailer is configured. Users can enroll, then sign in again with
+the new factor. Without a verified address and mailer, sign-in returns
+`mfa_required`. Trusted application code can use
+`Users.CreateMFAEnrollmentToken` for a user with a verified address.
+Password reset also requires the user to complete MFA or enroll before
+it can lead to a new session under enforcement.
+
+Use report-only mode to verify enrollment readiness and see the proposed
+actions in [sign-in observations](observability.md#flow-observations).
+
 ## OAuth token and code lifetimes
 
 | Tenant policy | Built-in default | Maximum by default |

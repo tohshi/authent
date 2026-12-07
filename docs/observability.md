@@ -19,6 +19,7 @@ a, err := authent.New(authent.Config{
 | `Op` | The flow, such as `sign_in`, `change_password`, or `oauth_revoke`. See `authent.Op` and its constants. |
 | `Outcome` | `success`, `pending` (a second factor is needed), `rejected` (an `*authent.Error`), or `error` (a failure such as a store or mail error) |
 | `Code` | The reason for a rejected flow, when available |
+| `AdaptiveMFA` | After an accepted password, the tenant's adaptive MFA mode, browser recognition reason, and whether the policy would require MFA |
 | `Subject` | The user, on success or when pending |
 | `Duration` | How long the flow took |
 | `IP`, `UserAgent` | The request's client IP and User-Agent, when supplied |
@@ -34,6 +35,12 @@ Events carry no passwords, tokens, hashes or email address fields.
 The code can be more specific than the error a client sees. For example,
 sign-in for an unknown address reports `unknown_user` to the observer
 and returns `invalid_credentials` to the client.
+
+`SlogObserver` emits `adaptive_mfa_mode`, `adaptive_mfa_reason`, and
+`adaptive_mfa_require_mfa` when it assessed a password sign-in. The
+requirement describes the policy's proposed action in report-only mode.
+If the browser recognition store cannot be read, the reason is
+`recognition_unavailable` and enforcement requires a second factor.
 
 `Observe` runs synchronously and must be quick and safe for concurrent
 use. Authent recovers panics in it. When the caller supplies a transaction,

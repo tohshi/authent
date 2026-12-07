@@ -37,7 +37,7 @@ func (h *Handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.tenant(r).Continue(r.Context(), in.Pending, c)
 	done(err)
-	h.resultWithDevice(w, r, res, err, in.RememberDevice)
+	h.resultWithBrowserProofs(w, r, res, err, browserProofs{remember: in.RememberDevice, recognize: true})
 }
 func (h *Handler) beginTOTP(w http.ResponseWriter, r *http.Request) {
 	token, err := h.carrier.Token(r)
