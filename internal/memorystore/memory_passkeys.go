@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ func clonePasskey(c webauthn.Credential) webauthn.Credential {
 	c.Transports = append([]string(nil), c.Transports...)
 	return c
 }
-func (m *MemoryStore) ListPasskeys(_ context.Context, tenant, id string) ([]webauthn.Credential, error) {
+func (m *Store) ListPasskeys(_ context.Context, tenant, id string) ([]webauthn.Credential, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []webauthn.Credential
@@ -27,7 +27,7 @@ func (m *MemoryStore) ListPasskeys(_ context.Context, tenant, id string) ([]weba
 	}
 	return out, nil
 }
-func (m *MemoryStore) Passkey(_ context.Context, tenant string, id []byte) (webauthn.Credential, error) {
+func (m *Store) Passkey(_ context.Context, tenant string, id []byte) (webauthn.Credential, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c, ok := m.passkeys[tenantKey{tenant, hex.EncodeToString(id)}]
@@ -36,7 +36,7 @@ func (m *MemoryStore) Passkey(_ context.Context, tenant string, id []byte) (weba
 	}
 	return clonePasskey(c), nil
 }
-func (m *MemoryStore) SavePasskey(_ context.Context, tenant string, c webauthn.Credential) error {
+func (m *Store) SavePasskey(_ context.Context, tenant string, c webauthn.Credential) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.identities[tenantKey{tenant, c.Subject}]; !ok {
@@ -54,7 +54,7 @@ func (m *MemoryStore) SavePasskey(_ context.Context, tenant string, c webauthn.C
 	m.passkeys[k] = clonePasskey(c)
 	return nil
 }
-func (m *MemoryStore) UpdatePasskey(_ context.Context, tenant string, c webauthn.Credential) error {
+func (m *Store) UpdatePasskey(_ context.Context, tenant string, c webauthn.Credential) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, hex.EncodeToString(c.ID)}

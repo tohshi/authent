@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"cmp"
@@ -9,7 +9,7 @@ import (
 	"github.com/tohshi/authent/internal/core"
 )
 
-func (m *MemoryStore) CreateAPIKey(_ context.Context, tenant string, k core.APIKey) error {
+func (m *Store) CreateAPIKey(_ context.Context, tenant string, k core.APIKey) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch k.OwnerType {
@@ -32,7 +32,7 @@ func (m *MemoryStore) CreateAPIKey(_ context.Context, tenant string, k core.APIK
 	return nil
 }
 
-func (m *MemoryStore) APIKey(_ context.Context, tenant, id string) (core.APIKey, error) {
+func (m *Store) APIKey(_ context.Context, tenant, id string) (core.APIKey, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k, ok := m.apiKeys[tenantKey{tenant, id}]
@@ -43,7 +43,7 @@ func (m *MemoryStore) APIKey(_ context.Context, tenant, id string) (core.APIKey,
 	return k, nil
 }
 
-func (m *MemoryStore) APIKeys(_ context.Context, tenant, ownerType, ownerID string) ([]core.APIKey, error) {
+func (m *Store) APIKeys(_ context.Context, tenant, ownerType, ownerID string) ([]core.APIKey, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []core.APIKey
@@ -57,7 +57,7 @@ func (m *MemoryStore) APIKeys(_ context.Context, tenant, ownerType, ownerID stri
 	return out, nil
 }
 
-func (m *MemoryStore) RevokeAPIKey(_ context.Context, tenant, id string, at time.Time) error {
+func (m *Store) RevokeAPIKey(_ context.Context, tenant, id string, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k, ok := m.apiKeys[tenantKey{tenant, id}]
@@ -72,7 +72,7 @@ func (m *MemoryStore) RevokeAPIKey(_ context.Context, tenant, id string, at time
 }
 
 // deleteAPIKeysLocked deletes the keys of an owner with m.mu held.
-func (m *MemoryStore) deleteAPIKeysLocked(tenant, ownerType, ownerID string) {
+func (m *Store) deleteAPIKeysLocked(tenant, ownerType, ownerID string) {
 	for k, key := range m.apiKeys {
 		if k.tenant == tenant && key.OwnerType == ownerType && key.OwnerID == ownerID {
 			delete(m.apiKeys, k)

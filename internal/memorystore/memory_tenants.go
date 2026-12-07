@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"github.com/tohshi/authent/internal/core"
 )
 
-func (m *MemoryStore) CreateTenant(_ context.Context, t core.Tenant) error {
+func (m *Store) CreateTenant(_ context.Context, t core.Tenant) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.tenants[t.ID]; ok {
@@ -20,7 +20,7 @@ func (m *MemoryStore) CreateTenant(_ context.Context, t core.Tenant) error {
 	return nil
 }
 
-func (m *MemoryStore) Tenant(_ context.Context, id string) (core.Tenant, error) {
+func (m *Store) Tenant(_ context.Context, id string) (core.Tenant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.tenants[id]
@@ -31,7 +31,7 @@ func (m *MemoryStore) Tenant(_ context.Context, id string) (core.Tenant, error) 
 	return t, nil
 }
 
-func (m *MemoryStore) TenantByDomain(ctx context.Context, domain string) (core.Tenant, error) {
+func (m *Store) TenantByDomain(ctx context.Context, domain string) (core.Tenant, error) {
 	m.mu.Lock()
 	id, ok := m.domains[domain]
 	m.mu.Unlock()
@@ -41,7 +41,7 @@ func (m *MemoryStore) TenantByDomain(ctx context.Context, domain string) (core.T
 	return m.Tenant(ctx, id)
 }
 
-func (m *MemoryStore) UpdateTenant(_ context.Context, t core.Tenant) error {
+func (m *Store) UpdateTenant(_ context.Context, t core.Tenant) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	old, ok := m.tenants[t.ID]
@@ -56,7 +56,7 @@ func (m *MemoryStore) UpdateTenant(_ context.Context, t core.Tenant) error {
 	return nil
 }
 
-func (m *MemoryStore) putTenant(t core.Tenant) {
+func (m *Store) putTenant(t core.Tenant) {
 	t.Settings = slices.Clone(t.Settings)
 	m.tenants[t.ID] = t
 	if t.Domain != "" {

@@ -254,6 +254,12 @@ func TestAdminAuditAttempts(t *testing.T) {
 		if err := s.RecordAdminAuditAttempt(ctx, authent.AdminRemoveUserFactors, target, authent.AdminAuditSucceeded); err == nil {
 			t.Fatal("recorded success through the attempt API")
 		}
+		if err := s.RecordAdminAuditAttempt(ctx, "user.unknown", target, authent.AdminAuditDenied); err == nil {
+			t.Fatal("recorded an attempt for an unknown action")
+		}
+		if err := s.RecordAdminAuditRead(ctx, authent.AdminRemoveUserFactors, target); err == nil {
+			t.Fatal("recorded a mutation through the read API")
+		}
 		got := auditEvents(t, s, ctx, tn.ID())
 		if len(got) != 3 {
 			t.Fatalf("attempts = %+v", got)

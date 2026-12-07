@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"github.com/tohshi/authent/internal/core"
 )
 
-func (m *MemoryStore) Password(_ context.Context, tenant, id string) (string, error) {
+func (m *Store) Password(_ context.Context, tenant, id string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	hash, ok := m.passwords[tenantKey{tenant, id}]
@@ -20,7 +20,7 @@ func (m *MemoryStore) Password(_ context.Context, tenant, id string) (string, er
 	return hash, nil
 }
 
-func (m *MemoryStore) RemovePassword(ctx context.Context, tenant, id string) error {
+func (m *Store) RemovePassword(ctx context.Context, tenant, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
@@ -34,7 +34,7 @@ func (m *MemoryStore) RemovePassword(ctx context.Context, tenant, id string) err
 	return nil
 }
 
-func (m *MemoryStore) RemovePasswordIf(ctx context.Context, tenant, id, old string) (bool, error) {
+func (m *Store) RemovePasswordIf(ctx context.Context, tenant, id, old string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := tenantKey{tenant, id}
@@ -48,7 +48,7 @@ func (m *MemoryStore) RemovePasswordIf(ctx context.Context, tenant, id, old stri
 	return true, nil
 }
 
-func (m *MemoryStore) ChangeEmail(_ context.Context, tenant, id, old, email string) error {
+func (m *Store) ChangeEmail(_ context.Context, tenant, id, old, email string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
@@ -71,7 +71,7 @@ func (m *MemoryStore) ChangeEmail(_ context.Context, tenant, id, old, email stri
 	return nil
 }
 
-func (m *MemoryStore) ListIdentities(_ context.Context, tenant, prefix, after string, limit int) ([]core.Identity, error) {
+func (m *Store) ListIdentities(_ context.Context, tenant, prefix, after string, limit int) ([]core.Identity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []core.Identity
@@ -87,13 +87,13 @@ func (m *MemoryStore) ListIdentities(_ context.Context, tenant, prefix, after st
 	return out, nil
 }
 
-func (m *MemoryStore) RecoveryCodes(_ context.Context, tenant, id string) (int, error) {
+func (m *Store) RecoveryCodes(_ context.Context, tenant, id string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.recovery[tenantKey{tenant, id}]), nil
 }
 
-func (m *MemoryStore) RemoveTOTP(_ context.Context, tenant, id string) error {
+func (m *Store) RemoveTOTP(_ context.Context, tenant, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
@@ -105,7 +105,7 @@ func (m *MemoryStore) RemoveTOTP(_ context.Context, tenant, id string) error {
 	return nil
 }
 
-func (m *MemoryStore) RemoveFactors(_ context.Context, tenant, id string) error {
+func (m *Store) RemoveFactors(_ context.Context, tenant, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
@@ -122,7 +122,7 @@ func (m *MemoryStore) RemoveFactors(_ context.Context, tenant, id string) error 
 	return nil
 }
 
-func (m *MemoryStore) RenamePasskey(_ context.Context, tenant, id string, credentialID []byte, name string) error {
+func (m *Store) RenamePasskey(_ context.Context, tenant, id string, credentialID []byte, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, hex.EncodeToString(credentialID)}
@@ -135,7 +135,7 @@ func (m *MemoryStore) RenamePasskey(_ context.Context, tenant, id string, creden
 	return nil
 }
 
-func (m *MemoryStore) RemovePasskey(_ context.Context, tenant, id string, credentialID []byte) error {
+func (m *Store) RemovePasskey(_ context.Context, tenant, id string, credentialID []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, hex.EncodeToString(credentialID)}
@@ -152,7 +152,7 @@ func (m *MemoryStore) RemovePasskey(_ context.Context, tenant, id string, creden
 
 // signInLeft reports whether identity id has a password, a link or a
 // passkey other than the one under except. m.mu must be held.
-func (m *MemoryStore) signInLeft(tenant, id string, except tenantKey) bool {
+func (m *Store) signInLeft(tenant, id string, except tenantKey) bool {
 	if _, ok := m.passwords[tenantKey{tenant, id}]; ok {
 		return true
 	}
@@ -169,7 +169,7 @@ func (m *MemoryStore) signInLeft(tenant, id string, except tenantKey) bool {
 	return false
 }
 
-func (m *MemoryStore) OAuthBySubject(_ context.Context, tenant, kind, subject string) ([]core.OAuthRecord, error) {
+func (m *Store) OAuthBySubject(_ context.Context, tenant, kind, subject string) ([]core.OAuthRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []core.OAuthRecord

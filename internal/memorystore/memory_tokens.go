@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"context"
@@ -16,7 +16,7 @@ type flowToken struct {
 	expires      time.Time
 }
 
-func (m *MemoryStore) IdentityByEmail(_ context.Context, tenant, email string) (core.Identity, error) {
+func (m *Store) IdentityByEmail(_ context.Context, tenant, email string) (core.Identity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	id := m.emails[tenantKey{tenant, email}]
@@ -25,7 +25,7 @@ func (m *MemoryStore) IdentityByEmail(_ context.Context, tenant, email string) (
 	}
 	return m.identities[tenantKey{tenant, id}], nil
 }
-func (m *MemoryStore) IssueToken(_ context.Context, tenant, id, kind, hash string, expires time.Time) error {
+func (m *Store) IssueToken(_ context.Context, tenant, id, kind, hash string, expires time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.identities[tenantKey{tenant, id}]; !ok {
@@ -34,7 +34,7 @@ func (m *MemoryStore) IssueToken(_ context.Context, tenant, id, kind, hash strin
 	m.flowTokens[tenantKey{tenant, hash}] = flowToken{id: id, kind: kind, expires: expires}
 	return nil
 }
-func (m *MemoryStore) IssueSignUpToken(_ context.Context, tenant, id, hash, passwordHash string, expires time.Time) error {
+func (m *Store) IssueSignUpToken(_ context.Context, tenant, id, hash, passwordHash string, expires time.Time) error {
 	if passwordHash == "" {
 		return errors.New("authent: sign-up token without a password hash")
 	}
@@ -46,7 +46,7 @@ func (m *MemoryStore) IssueSignUpToken(_ context.Context, tenant, id, hash, pass
 	m.flowTokens[tenantKey{tenant, hash}] = flowToken{id: id, kind: "verify", passwordHash: passwordHash, expires: expires}
 	return nil
 }
-func (m *MemoryStore) FlowToken(_ context.Context, tenant, hash, kind string, now time.Time) (string, error) {
+func (m *Store) FlowToken(_ context.Context, tenant, hash, kind string, now time.Time) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tok, ok := m.flowTokens[tenantKey{tenant, hash}]
@@ -55,7 +55,7 @@ func (m *MemoryStore) FlowToken(_ context.Context, tenant, hash, kind string, no
 	}
 	return tok.id, nil
 }
-func (m *MemoryStore) ResetWithToken(ctx context.Context, tenant, hash, newHash string, now time.Time) (string, error) {
+func (m *Store) ResetWithToken(ctx context.Context, tenant, hash, newHash string, now time.Time) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tok, ok := m.flowTokens[tenantKey{tenant, hash}]
@@ -88,7 +88,7 @@ func (m *MemoryStore) ResetWithToken(ctx context.Context, tenant, hash, newHash 
 	}
 	return tok.id, nil
 }
-func (m *MemoryStore) VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error {
+func (m *Store) VerifyWithToken(ctx context.Context, tenant, hash string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tok, ok := m.flowTokens[tenantKey{tenant, hash}]
@@ -123,7 +123,7 @@ func (m *MemoryStore) VerifyWithToken(ctx context.Context, tenant, hash string, 
 	return nil
 }
 
-func (m *MemoryStore) ConsumeToken(_ context.Context, tenant, hash, kind string, now time.Time) (core.Identity, error) {
+func (m *Store) ConsumeToken(_ context.Context, tenant, hash, kind string, now time.Time) (core.Identity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := tenantKey{tenant, hash}

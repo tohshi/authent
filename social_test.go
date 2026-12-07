@@ -312,15 +312,12 @@ func TestSocialPreHijack(t *testing.T) {
 	}
 }
 
-// TestSocialDeletedUser checks that the link of a deleted user does not
-// keep its account from signing up again.
 func TestSocialDeletedUser(t *testing.T) {
 	sf := newSocialFixture(t, true, nil)
 	old, _ := sf.signIn(t, "idp", account("idp-alice", "alice@example.com", true))
-	sf.store.mu.Lock()
-	delete(sf.store.identities, tenantKey{DefaultTenantID, old})
-	delete(sf.store.emails, tenantKey{DefaultTenantID, "alice@example.com"})
-	sf.store.mu.Unlock()
+	if err := sf.store.DeleteIdentity(ctx, DefaultTenantID, old); err != nil {
+		t.Fatal(err)
+	}
 	if sub, _ := sf.signIn(t, "idp", account("idp-alice", "alice@example.com", true)); sub == old {
 		t.Error("signed in as the deleted user")
 	}

@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"cmp"
@@ -10,7 +10,7 @@ import (
 
 type scimKey struct{ tenant, conn, typ, id string }
 
-func (m *MemoryStore) CreateSCIMConnection(_ context.Context, tenant string, c core.SCIMConnection) error {
+func (m *Store) CreateSCIMConnection(_ context.Context, tenant string, c core.SCIMConnection) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.orgs[tenantKey{tenant, c.Organization}]; !ok {
@@ -26,7 +26,7 @@ func (m *MemoryStore) CreateSCIMConnection(_ context.Context, tenant string, c c
 	return nil
 }
 
-func (m *MemoryStore) SCIMConnection(_ context.Context, tenant, id string) (core.SCIMConnection, error) {
+func (m *Store) SCIMConnection(_ context.Context, tenant, id string) (core.SCIMConnection, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c, ok := m.scimConns[tenantKey{tenant, id}]
@@ -37,7 +37,7 @@ func (m *MemoryStore) SCIMConnection(_ context.Context, tenant, id string) (core
 	return c, nil
 }
 
-func (m *MemoryStore) SCIMConnectionByToken(_ context.Context, tenant, hash string) (core.SCIMConnection, error) {
+func (m *Store) SCIMConnectionByToken(_ context.Context, tenant, hash string) (core.SCIMConnection, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, c := range m.scimConns {
@@ -49,7 +49,7 @@ func (m *MemoryStore) SCIMConnectionByToken(_ context.Context, tenant, hash stri
 	return core.SCIMConnection{}, core.ErrNotFound
 }
 
-func (m *MemoryStore) SCIMConnections(_ context.Context, tenant, org string) ([]core.SCIMConnection, error) {
+func (m *Store) SCIMConnections(_ context.Context, tenant, org string) ([]core.SCIMConnection, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []core.SCIMConnection
@@ -65,7 +65,7 @@ func (m *MemoryStore) SCIMConnections(_ context.Context, tenant, org string) ([]
 	return out, nil
 }
 
-func (m *MemoryStore) UpdateSCIMConnection(_ context.Context, tenant string, c core.SCIMConnection) error {
+func (m *Store) UpdateSCIMConnection(_ context.Context, tenant string, c core.SCIMConnection) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, c.ID}
@@ -83,7 +83,7 @@ func (m *MemoryStore) UpdateSCIMConnection(_ context.Context, tenant string, c c
 	return nil
 }
 
-func (m *MemoryStore) DeleteSCIMConnection(_ context.Context, tenant, id string) error {
+func (m *Store) DeleteSCIMConnection(_ context.Context, tenant, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
@@ -94,7 +94,7 @@ func (m *MemoryStore) DeleteSCIMConnection(_ context.Context, tenant, id string)
 	return nil
 }
 
-func (m *MemoryStore) deleteSCIMConnectionLocked(tenant, id string) {
+func (m *Store) deleteSCIMConnectionLocked(tenant, id string) {
 	delete(m.scimConns, tenantKey{tenant, id})
 	for k := range m.scim {
 		if k.tenant == tenant && k.conn == id {
@@ -103,7 +103,7 @@ func (m *MemoryStore) deleteSCIMConnectionLocked(tenant, id string) {
 	}
 }
 
-func (m *MemoryStore) PutSCIMResource(_ context.Context, tenant string, r core.SCIMResource) (int64, error) {
+func (m *Store) PutSCIMResource(_ context.Context, tenant string, r core.SCIMResource) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.scimConns[tenantKey{tenant, r.Connection}]; !ok {
@@ -130,7 +130,7 @@ func (m *MemoryStore) PutSCIMResource(_ context.Context, tenant string, r core.S
 	return r.Version, nil
 }
 
-func (m *MemoryStore) SCIMResource(_ context.Context, tenant, conn, typ, id string) (core.SCIMResource, error) {
+func (m *Store) SCIMResource(_ context.Context, tenant, conn, typ, id string) (core.SCIMResource, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.scim[scimKey{tenant, conn, typ, id}]
@@ -141,7 +141,7 @@ func (m *MemoryStore) SCIMResource(_ context.Context, tenant, conn, typ, id stri
 	return r, nil
 }
 
-func (m *MemoryStore) SCIMResources(_ context.Context, tenant, conn, typ string, f core.SCIMFilter, offset, limit int) ([]core.SCIMResource, int, error) {
+func (m *Store) SCIMResources(_ context.Context, tenant, conn, typ string, f core.SCIMFilter, offset, limit int) ([]core.SCIMResource, int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var all []core.SCIMResource
@@ -158,7 +158,7 @@ func (m *MemoryStore) SCIMResources(_ context.Context, tenant, conn, typ string,
 	return all[:min(limit, len(all))], total, nil
 }
 
-func (m *MemoryStore) DeleteSCIMResource(_ context.Context, tenant, conn, typ, id string) error {
+func (m *Store) DeleteSCIMResource(_ context.Context, tenant, conn, typ, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := scimKey{tenant, conn, typ, id}

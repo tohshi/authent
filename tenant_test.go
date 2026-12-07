@@ -1,6 +1,7 @@
 package authent
 
 import (
+	"context"
 	"encoding/base32"
 	"errors"
 	"net/url"
@@ -341,8 +342,25 @@ func TestDisabledTenant(t *testing.T) {
 	}
 }
 
+type missingTenantStore struct {
+	Store
+	deleted string
+}
+
+func (s *missingTenantStore) UpdateTenant(ctx context.Context, tenant core.Tenant) error {
+	if tenant.ID == s.deleted {
+		return core.ErrNotFound
+	}
+	return s.Store.UpdateTenant(ctx, tenant)
+}
+
 func TestUpdateSettings(t *testing.T) {
-	f := newFixture(t, func(c *Config) { c.Tenant = &TenantSettings{Domain: "example.com"} })
+	s := &missingTenantStore{}
+	f := newFixture(t, func(c *Config) {
+		c.Tenant = &TenantSettings{Domain: "example.com"}
+		s.Store = c.Store
+		c.Store = s
+	})
 	_, err := f.t.UpdateSettings(ctx, TenantSettings{})
 	wantReject(t, err, ErrInvalidInput, CodeDefaultTenant)
 
@@ -373,7 +391,7 @@ func TestUpdateSettings(t *testing.T) {
 	}
 
 	// A tenant that is gone from the store cannot be updated.
-	delete(f.store.tenants, "tenant-b")
+	s.deleted = b.ID()
 	_, err = b.UpdateSettings(ctx, TenantSettings{})
 	wantReject(t, err, ErrNotFound, CodeTenantNotFound)
 }
@@ -381,9 +399,14 @@ func TestUpdateSettings(t *testing.T) {
 func TestStoredSettingsAreChecked(t *testing.T) {
 	f := newFixture(t, nil)
 	f.createTenant(t, "acme", TenantSettings{})
-	c := f.store.tenants["acme"]
+	c, err := f.store.Tenant(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
 	c.Settings = []byte(`{"origins":["ftp://x"]}`)
-	f.store.tenants["acme"] = c
+	if err := f.store.UpdateTenant(ctx, c); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.a.Tenant(ctx, "acme"); err == nil || CodeOf(err) != "" {
 		t.Errorf("Tenant with invalid stored settings: err = %v, want a server error", err)
 	}
@@ -475,11 +498,16 @@ func TestTOTPPerTenant(t *testing.T) {
 	// The stored key is sealed for its tenant and user: copied to the
 	// user of the same email in b, it fails to open instead of letting
 	// a's codes sign in there.
-	stored := f.store.totp[tenantKey{"tenant-a", aliceA}]
+	stored, err := f.store.TOTP(ctx, a.ID(), aliceA)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(string(stored.Secret), enrollA.Secret) {
 		t.Error("the TOTP key is stored in the clear")
 	}
-	f.store.totp[tenantKey{"tenant-b", aliceB}] = core.TOTP{Secret: stored.Secret}
+	if err := f.store.EnrollTOTP(ctx, b.ID(), aliceB, core.TOTP{Secret: stored.Secret}, nil); err != nil {
+		t.Fatal(err)
+	}
 	res, err := b.SignIn(ctx, Password{Email: "alice@example.com", Password: pw})
 	if err != nil || res.Next != StepSecondFactor {
 		t.Fatalf("SignIn(b) = %+v, %v", res, err)

@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"cmp"
@@ -17,7 +17,7 @@ type linkRecord struct {
 	link core.Link
 }
 
-func (m *MemoryStore) IdentityByLink(_ context.Context, tenant, issuer, subject string) (core.Identity, error) {
+func (m *Store) IdentityByLink(_ context.Context, tenant, issuer, subject string) (core.Identity, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.links[linkKey{tenant, issuer, subject}]
@@ -31,7 +31,7 @@ func (m *MemoryStore) IdentityByLink(_ context.Context, tenant, issuer, subject 
 	return id, nil
 }
 
-func (m *MemoryStore) AddLink(_ context.Context, tenant, id string, l core.Link) error {
+func (m *Store) AddLink(_ context.Context, tenant, id string, l core.Link) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.identities[tenantKey{tenant, id}]; !ok {
@@ -41,7 +41,7 @@ func (m *MemoryStore) AddLink(_ context.Context, tenant, id string, l core.Link)
 }
 
 // putLink stores a link; m.mu must be held.
-func (m *MemoryStore) putLink(tenant, id string, l core.Link) error {
+func (m *Store) putLink(tenant, id string, l core.Link) error {
 	k := linkKey{tenant, l.Issuer, l.Subject}
 	if r, ok := m.links[k]; ok {
 		if _, live := m.identities[tenantKey{tenant, r.id}]; live {
@@ -52,7 +52,7 @@ func (m *MemoryStore) putLink(tenant, id string, l core.Link) error {
 	return nil
 }
 
-func (m *MemoryStore) Links(_ context.Context, tenant, id string) ([]core.Link, error) {
+func (m *Store) Links(_ context.Context, tenant, id string) ([]core.Link, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []core.Link
@@ -67,7 +67,7 @@ func (m *MemoryStore) Links(_ context.Context, tenant, id string) ([]core.Link, 
 	return out, nil
 }
 
-func (m *MemoryStore) RemoveLink(_ context.Context, tenant, id, issuer, subject string) error {
+func (m *Store) RemoveLink(_ context.Context, tenant, id, issuer, subject string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := linkKey{tenant, issuer, subject}
@@ -86,7 +86,7 @@ func (m *MemoryStore) RemoveLink(_ context.Context, tenant, id, issuer, subject 
 }
 
 // removeLinks deletes every link of an identity; m.mu must be held.
-func (m *MemoryStore) removeLinks(tenant, id string) {
+func (m *Store) removeLinks(tenant, id string) {
 	for k, row := range m.oauth {
 		if k.tenant == tenant && k.kind == core.ProviderTokenKind && row.Subject == id {
 			delete(m.oauth, k)

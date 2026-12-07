@@ -1,8 +1,8 @@
 // Package core defines the store that holds the durable data of authent:
 // tenants, identities and their credentials. Unlike the ephemeral store,
 // it is internal, so that its operations can grow with authent without
-// breaking outside implementations. sqlstore and the memory store of package
-// authent implement it, and coretest checks them.
+// breaking outside implementations. sqlstore and memorystore implement it,
+// and coretest checks them.
 //
 // Every operation is scoped to a tenant. Emails are passed in normal form
 // (see authent.NormalizeEmail); stores compare them byte by byte.

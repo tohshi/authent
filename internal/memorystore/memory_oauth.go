@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 
 type oauthRowKey struct{ tenant, kind, key string }
 
-func (m *MemoryStore) OAuth(_ context.Context, tenant, kind, key string) (core.OAuthRecord, error) {
+func (m *Store) OAuth(_ context.Context, tenant, kind, key string) (core.OAuthRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.oauth[oauthRowKey{tenant, kind, key}]
@@ -22,7 +22,7 @@ func (m *MemoryStore) OAuth(_ context.Context, tenant, kind, key string) (core.O
 	return r, nil
 }
 
-func (m *MemoryStore) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecord) error {
+func (m *Store) WriteOAuth(ctx context.Context, tenant string, r core.OAuthRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := oauthRowKey{tenant, r.Kind, r.Key}
