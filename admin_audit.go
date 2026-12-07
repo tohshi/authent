@@ -76,6 +76,8 @@ func AdminActorFrom(ctx context.Context) (AdminActor, string) {
 // AdminAuditAction identifies a covered management operation.
 type AdminAuditAction string
 
+//go:generate go run ./internal/cmd/genadminaudit
+
 const (
 	AdminUpdateTenantSettings       AdminAuditAction = "tenant.settings.update"
 	AdminRemoveUserFactors          AdminAuditAction = "user.factors.remove"

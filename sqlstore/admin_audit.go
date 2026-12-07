@@ -112,31 +112,6 @@ func (s *Store) recordAdminBoundary(ctx context.Context, action authent.AdminAud
 	})
 }
 
-func validAdminAction(action authent.AdminAuditAction) bool {
-	switch action {
-	case authent.AdminUpdateTenantSettings, authent.AdminRemoveUserFactors,
-		authent.AdminCreateOrganization, authent.AdminRenameOrganization, authent.AdminUpdateOrganizationSettings,
-		authent.AdminDeleteOrganization, authent.AdminAddDomain, authent.AdminVerifyDomain,
-		authent.AdminRemoveDomain, authent.AdminCreateInvitation, authent.AdminRenewInvitation,
-		authent.AdminRevokeInvitation, authent.AdminAcceptInvitation, authent.AdminChangeMembership,
-		authent.AdminCreateSCIMConnection, authent.AdminUpdateSCIMConnection, authent.AdminRotateSCIMToken,
-		authent.AdminDeleteSCIMConnection, authent.AdminCreateSCIMUser, authent.AdminUpdateSCIMUser,
-		authent.AdminDeactivateSCIMUser, authent.AdminDeleteSCIMUser, authent.AdminCreateSCIMGroup,
-		authent.AdminUpdateSCIMGroup, authent.AdminDeleteSCIMGroup, authent.AdminCreateOAuthClient,
-		authent.AdminReplaceOAuthClient, authent.AdminUpdateOAuthClient, authent.AdminDeleteOAuthClient, authent.AdminIssueRegistrationToken, authent.AdminConsumeRegistrationToken,
-		authent.AdminStageSigningKey, authent.AdminActivateSigningKey, authent.AdminRetireSigningKey,
-		authent.AdminRemoveSigningKey, authent.AdminIssueAPIKey, authent.AdminRevokeAPIKey,
-		authent.AdminProvisionUser, authent.AdminSuspendUser, authent.AdminEnableUser,
-		authent.AdminDeleteUser, authent.AdminRequirePasswordReset, authent.AdminIssueMFAEnrollmentProof,
-		authent.AdminRevokeUserSession, authent.AdminRevokeUserSessions, authent.AdminQueueLogout,
-		authent.AdminNotifyLogout, authent.AdminUpdateUserEmail, authent.AdminReadUser,
-		authent.AdminReadUserSessions, authent.AdminReadOrganization, authent.AdminReadOAuthClient,
-		authent.AdminReadAPIKey, authent.AdminReadSCIMConnection:
-		return true
-	}
-	return false
-}
-
 func (s *Store) auditChange(ctx context.Context, tx Connection, action authent.AdminAuditAction, tenant, org, id string, details authent.AdminAuditDetails) error {
 	op := core.AdminOperationFrom(ctx)
 	details.OperationID, details.Origin = op.ID, op.Origin

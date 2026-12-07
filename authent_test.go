@@ -338,17 +338,32 @@ func TestSessionsAreBoundToTheirTenant(t *testing.T) {
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
 }
 
+type missingIdentityStore struct {
+	Store
+	deleted string
+}
+
+func (s *missingIdentityStore) Identity(ctx context.Context, tenant, id string) (core.Identity, error) {
+	if tenant == DefaultTenantID && id == s.deleted {
+		return core.Identity{}, core.ErrNotFound
+	}
+	return s.Store.Identity(ctx, tenant, id)
+}
+
 func TestSessionOfDeletedUser(t *testing.T) {
-	f := newFixture(t, nil)
+	s := &missingIdentityStore{}
+	f := newFixture(t, func(c *Config) {
+		s.Store = c.Store
+		c.Store = s
+	})
 	sub, issued := f.createPasswordSession(t, "alice@example.com")
-	f.store.mu.Lock()
-	delete(f.store.identities, tenantKey{DefaultTenantID, sub})
-	f.store.mu.Unlock()
+	s.deleted = sub
 	_, err := f.t.Session(ctx, issued.Token)
 	wantReject(t, err, ErrUnauthenticated, CodeInvalidSession)
 	// The session itself is gone, not just rejected.
-	if n := f.store.sessions[DefaultTenantID].Len(); n != 0 {
-		t.Errorf("%d sessions left after the user was deleted", n)
+	sessions, err := f.store.Ephemeral().ListSessions(ctx, DefaultTenantID, sub)
+	if err != nil || len(sessions) != 0 {
+		t.Errorf("listing sessions after user deletion returned %d sessions, %v", len(sessions), err)
 	}
 }
 

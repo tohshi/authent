@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"cmp"
@@ -11,7 +11,7 @@ import (
 
 type domainKey struct{ tenant, org, domain string }
 
-func (m *MemoryStore) AddDomain(_ context.Context, tenant string, d core.Domain) error {
+func (m *Store) AddDomain(_ context.Context, tenant string, d core.Domain) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.orgs[tenantKey{tenant, d.Organization}]; !ok {
@@ -26,7 +26,7 @@ func (m *MemoryStore) AddDomain(_ context.Context, tenant string, d core.Domain)
 	return nil
 }
 
-func (m *MemoryStore) Domains(_ context.Context, tenant, org string) ([]core.Domain, error) {
+func (m *Store) Domains(_ context.Context, tenant, org string) ([]core.Domain, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []core.Domain
@@ -39,7 +39,7 @@ func (m *MemoryStore) Domains(_ context.Context, tenant, org string) ([]core.Dom
 	return out, nil
 }
 
-func (m *MemoryStore) VerifyDomain(_ context.Context, tenant, org, domain string, at time.Time) error {
+func (m *Store) VerifyDomain(_ context.Context, tenant, org, domain string, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := domainKey{tenant, org, domain}
@@ -60,7 +60,7 @@ func (m *MemoryStore) VerifyDomain(_ context.Context, tenant, org, domain string
 	return nil
 }
 
-func (m *MemoryStore) RemoveDomain(_ context.Context, tenant, org, domain string) error {
+func (m *Store) RemoveDomain(_ context.Context, tenant, org, domain string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := domainKey{tenant, org, domain}
@@ -71,7 +71,7 @@ func (m *MemoryStore) RemoveDomain(_ context.Context, tenant, org, domain string
 	return nil
 }
 
-func (m *MemoryStore) OrganizationByDomain(_ context.Context, tenant, domain string) (core.Organization, error) {
+func (m *Store) OrganizationByDomain(_ context.Context, tenant, domain string) (core.Organization, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, d := range m.domainClaims {

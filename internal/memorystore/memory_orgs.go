@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"cmp"
@@ -10,7 +10,7 @@ import (
 	"github.com/tohshi/authent/internal/rebac"
 )
 
-func (m *MemoryStore) CreateOrganization(_ context.Context, tenant string, o core.Organization) error {
+func (m *Store) CreateOrganization(_ context.Context, tenant string, o core.Organization) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, o.ID}
@@ -22,7 +22,7 @@ func (m *MemoryStore) CreateOrganization(_ context.Context, tenant string, o cor
 	return nil
 }
 
-func (m *MemoryStore) Organization(_ context.Context, tenant, id string) (core.Organization, error) {
+func (m *Store) Organization(_ context.Context, tenant, id string) (core.Organization, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	o, ok := m.orgs[tenantKey{tenant, id}]
@@ -33,7 +33,7 @@ func (m *MemoryStore) Organization(_ context.Context, tenant, id string) (core.O
 	return o, nil
 }
 
-func (m *MemoryStore) ListOrganizations(_ context.Context, tenant, after string, limit int) ([]core.Organization, error) {
+func (m *Store) ListOrganizations(_ context.Context, tenant, after string, limit int) ([]core.Organization, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []core.Organization
@@ -50,7 +50,7 @@ func (m *MemoryStore) ListOrganizations(_ context.Context, tenant, after string,
 	return out, nil
 }
 
-func (m *MemoryStore) UpdateOrganization(_ context.Context, tenant string, o core.Organization) error {
+func (m *Store) UpdateOrganization(_ context.Context, tenant string, o core.Organization) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, o.ID}
@@ -63,7 +63,7 @@ func (m *MemoryStore) UpdateOrganization(_ context.Context, tenant string, o cor
 	return nil
 }
 
-func (m *MemoryStore) DeleteOrganization(ctx context.Context, tenant, id string) error {
+func (m *Store) DeleteOrganization(ctx context.Context, tenant, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -96,7 +96,7 @@ func (m *MemoryStore) DeleteOrganization(ctx context.Context, tenant, id string)
 	return nil
 }
 
-func (m *MemoryStore) WriteMembership(ctx context.Context, tenant, org string, writes, deletes []rebac.Tuple) (rebac.Revision, error) {
+func (m *Store) WriteMembership(ctx context.Context, tenant, org string, writes, deletes []rebac.Tuple) (rebac.Revision, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -109,7 +109,7 @@ func (m *MemoryStore) WriteMembership(ctx context.Context, tenant, org string, w
 }
 
 // writeTuplesLocked writes tuples of tenant with m.mu held.
-func (m *MemoryStore) writeTuplesLocked(ctx context.Context, tenant string, writes, deletes []rebac.Tuple) (rebac.Revision, error) {
+func (m *Store) writeTuplesLocked(ctx context.Context, tenant string, writes, deletes []rebac.Tuple) (rebac.Revision, error) {
 	for _, id := range core.RelationshipUsers(writes) {
 		if _, ok := m.identities[tenantKey{tenant, id}]; !ok {
 			return 0, core.ErrNotFound
@@ -123,7 +123,7 @@ func (m *MemoryStore) writeTuplesLocked(ctx context.Context, tenant string, writ
 	return s.Write(ctx, writes, deletes)
 }
 
-func (m *MemoryStore) CreateInvitation(_ context.Context, tenant string, inv core.Invitation, now time.Time) error {
+func (m *Store) CreateInvitation(_ context.Context, tenant string, inv core.Invitation, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.orgs[tenantKey{tenant, inv.Organization}]; !ok {
@@ -145,7 +145,7 @@ func (m *MemoryStore) CreateInvitation(_ context.Context, tenant string, inv cor
 	return nil
 }
 
-func (m *MemoryStore) Invitation(_ context.Context, tenant, id string) (core.Invitation, error) {
+func (m *Store) Invitation(_ context.Context, tenant, id string) (core.Invitation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	inv, ok := m.invitations[tenantKey{tenant, id}]
@@ -155,7 +155,7 @@ func (m *MemoryStore) Invitation(_ context.Context, tenant, id string) (core.Inv
 	return inv, nil
 }
 
-func (m *MemoryStore) Invitations(_ context.Context, tenant, org string) ([]core.Invitation, error) {
+func (m *Store) Invitations(_ context.Context, tenant, org string) ([]core.Invitation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []core.Invitation
@@ -170,7 +170,7 @@ func (m *MemoryStore) Invitations(_ context.Context, tenant, org string) ([]core
 	return out, nil
 }
 
-func (m *MemoryStore) RenewInvitation(_ context.Context, tenant, id, hash string, expires time.Time) error {
+func (m *Store) RenewInvitation(_ context.Context, tenant, id, hash string, expires time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
@@ -183,7 +183,7 @@ func (m *MemoryStore) RenewInvitation(_ context.Context, tenant, id, hash string
 	return nil
 }
 
-func (m *MemoryStore) DeleteInvitation(_ context.Context, tenant, id string) error {
+func (m *Store) DeleteInvitation(_ context.Context, tenant, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, id}
@@ -194,7 +194,7 @@ func (m *MemoryStore) DeleteInvitation(_ context.Context, tenant, id string) err
 	return nil
 }
 
-func (m *MemoryStore) InvitationByToken(_ context.Context, tenant, hash string, now time.Time) (core.Invitation, error) {
+func (m *Store) InvitationByToken(_ context.Context, tenant, hash string, now time.Time) (core.Invitation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, inv := range m.invitations {
@@ -205,7 +205,7 @@ func (m *MemoryStore) InvitationByToken(_ context.Context, tenant, hash string, 
 	return core.Invitation{}, core.ErrNotFound
 }
 
-func (m *MemoryStore) AcceptInvitation(ctx context.Context, tenant string, inv core.Invitation, user string, now time.Time, roles []string) (string, rebac.Revision, error) {
+func (m *Store) AcceptInvitation(ctx context.Context, tenant string, inv core.Invitation, user string, now time.Time, roles []string) (string, rebac.Revision, error) {
 	if err := ctx.Err(); err != nil {
 		return "", 0, err
 	}
@@ -239,7 +239,7 @@ func (m *MemoryStore) AcceptInvitation(ctx context.Context, tenant string, inv c
 	return role, rev, nil
 }
 
-func (m *MemoryStore) JoinOrganization(ctx context.Context, tenant, org, user, role string, roles []string) (string, rebac.Revision, error) {
+func (m *Store) JoinOrganization(ctx context.Context, tenant, org, user, role string, roles []string) (string, rebac.Revision, error) {
 	if err := ctx.Err(); err != nil {
 		return "", 0, err
 	}
@@ -250,7 +250,7 @@ func (m *MemoryStore) JoinOrganization(ctx context.Context, tenant, org, user, r
 
 // memberTuples returns the live tuples that relate user directly to org,
 // with m.mu held.
-func (m *MemoryStore) memberTuplesLocked(ctx context.Context, tenant, org, user string) ([]rebac.Tuple, error) {
+func (m *Store) memberTuplesLocked(ctx context.Context, tenant, org, user string) ([]rebac.Tuple, error) {
 	s := m.tuples[tenant]
 	if s == nil {
 		return nil, nil
@@ -270,7 +270,7 @@ func (m *MemoryStore) memberTuplesLocked(ctx context.Context, tenant, org, user 
 	return out, nil
 }
 
-func (m *MemoryStore) joinLocked(ctx context.Context, tenant, org, user, role string, roles []string) (string, rebac.Revision, error) {
+func (m *Store) joinLocked(ctx context.Context, tenant, org, user, role string, roles []string) (string, rebac.Revision, error) {
 	if _, ok := m.orgs[tenantKey{tenant, org}]; !ok {
 		return "", 0, core.ErrNotFound
 	}
@@ -290,7 +290,7 @@ func (m *MemoryStore) joinLocked(ctx context.Context, tenant, org, user, role st
 	return role, rev, err
 }
 
-func (m *MemoryStore) RemoveMembership(ctx context.Context, tenant, org, user string) (int, rebac.Revision, error) {
+func (m *Store) RemoveMembership(ctx context.Context, tenant, org, user string) (int, rebac.Revision, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, 0, err
 	}

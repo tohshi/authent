@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"context"
@@ -9,11 +9,11 @@ import (
 
 type memoryRelationships struct {
 	*rebac.MemoryStore
-	m      *MemoryStore
+	m      *Store
 	tenant string
 }
 
-func (m *MemoryStore) Relationships(tenant string) core.RelationshipStore {
+func (m *Store) Relationships(tenant string) core.RelationshipStore {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.tuples[tenant]
@@ -38,7 +38,7 @@ func (s memoryRelationships) Write(ctx context.Context, writes, deletes []rebac.
 	return s.MemoryStore.Write(ctx, writes, deletes)
 }
 
-func (m *MemoryStore) DeleteIdentity(ctx context.Context, tenant, id string) error {
+func (m *Store) DeleteIdentity(ctx context.Context, tenant, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

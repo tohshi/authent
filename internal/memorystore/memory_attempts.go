@@ -1,4 +1,4 @@
-package authent
+package memorystore
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"github.com/tohshi/authent/internal/core"
 )
 
-func (m *MemoryStore) ReadAttempt(_ context.Context, tenant, key string, now time.Time) (core.AttemptWindow, error) {
+func (m *Store) ReadAttempt(_ context.Context, tenant, key string, now time.Time) (core.AttemptWindow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w := m.attempts[tenantKey{tenant, key}]
@@ -18,7 +18,7 @@ func (m *MemoryStore) ReadAttempt(_ context.Context, tenant, key string, now tim
 	return w, nil
 }
 
-func (m *MemoryStore) IncrementAttempt(_ context.Context, tenant, key string, now time.Time, fresh core.AttemptWindow) (core.AttemptWindow, error) {
+func (m *Store) IncrementAttempt(_ context.Context, tenant, key string, now time.Time, fresh core.AttemptWindow) (core.AttemptWindow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !now.Before(m.attemptSweep) {
@@ -35,7 +35,7 @@ func (m *MemoryStore) IncrementAttempt(_ context.Context, tenant, key string, no
 	return w, nil
 }
 
-func (m *MemoryStore) ClearAttempt(_ context.Context, tenant, key, id string, now time.Time) (bool, error) {
+func (m *Store) ClearAttempt(_ context.Context, tenant, key, id string, now time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, key}
@@ -46,7 +46,7 @@ func (m *MemoryStore) ClearAttempt(_ context.Context, tenant, key, id string, no
 	return true, nil
 }
 
-func (m *MemoryStore) ReleaseAttempt(_ context.Context, tenant, key, id string, now time.Time) error {
+func (m *Store) ReleaseAttempt(_ context.Context, tenant, key, id string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := tenantKey{tenant, key}
