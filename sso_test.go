@@ -135,7 +135,7 @@ func TestOrganizationDomains(t *testing.T) {
 		t.Errorf("VerifyDomain with a DNS failure = %v, want an error without a code", err)
 	}
 
-	// Another organization can claim the domain, but not verify it.
+	// Each organization must verify its own claim.
 	globex, err := orgs.Create(ctx, "Globex")
 	if err != nil {
 		t.Fatal(err)
@@ -144,9 +144,12 @@ func TestOrganizationDomains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.dns[claim.RecordName] = append(f.dns[claim.RecordName], claim.RecordValue)
 	_, err = orgs.VerifyDomain(ctx, globex.ID, "example.com")
-	wantReject(t, err, ErrConflict, CodeDomainInUse)
+	wantReject(t, err, ErrForbidden, CodeDomainVerificationFailed)
+	f.dns[claim.RecordName] = append(f.dns[claim.RecordName], claim.RecordValue)
+	if shared, err := orgs.VerifyDomain(ctx, globex.ID, "example.com"); err != nil || !shared.Verified() {
+		t.Fatalf("VerifyDomain(shared) = %+v, %v", shared, err)
+	}
 
 	list, err := orgs.Domains(ctx, f.org.ID)
 	if err != nil || len(list) != 3 || list[0].Name != "broken.example" || !list[1].Verified() || list[1].Name != "example.com" {
@@ -238,7 +241,7 @@ func TestSSO(t *testing.T) {
 		t.Errorf("second SSO session = %+v, %v", again, err)
 	}
 	// The provider of an organization does not vouch for other domains.
-	res, err = f.sso(t, SSOStart{Organization: f.org.ID}, account("idp-bob", "bob@elsewhere.example", true))
+	res, err = f.sso(t, SSOStart{Email: "bob@example.com"}, account("idp-bob", "bob@elsewhere.example", true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +280,7 @@ func TestSSOLinksVerifiedAccounts(t *testing.T) {
 		t.Errorf("Memberships = %+v, %v", ms, err)
 	}
 	// With a Mailer, an address outside the verified domains needs a link.
-	_, err := f.sso(t, SSOStart{Organization: f.org.ID}, account("idp-bob", "bob@elsewhere.example", true))
+	_, err := f.sso(t, SSOStart{Email: "bob@example.com"}, account("idp-bob", "bob@elsewhere.example", true))
 	wantReject(t, err, ErrForbidden, CodeLinkRequired)
 }
 
@@ -407,18 +410,18 @@ func TestSSOWithSecondFactor(t *testing.T) {
 		func(c *Config) { c.TOTP = &TOTPPolicy{} })
 	alice := account("idp-alice", "alice@example.com", true)
 	first := f.ssoSession(t, alice)
-	res, err := f.sso(t, SSOStart{Organization: f.org.ID}, alice)
+	res, err := f.sso(t, SSOStart{Email: "alice@example.com"}, alice)
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := enrollTOTP(t, f.fixture, res.Session.Token)
-	// Members join once the second factor passes.
+	// Legacy domain routing provisions members after the second factor.
 	if err := f.orgs.UpdateSettings(ctx, f.org.ID, OrganizationSettings{Provider: mustSettings(t, f).Provider, JoinRole: "member",
 		RequireProvider: true, RequireMFA: true}); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.advance(time.Minute)
-	res, err = f.sso(t, SSOStart{Organization: f.org.ID}, alice)
+	res, err = f.sso(t, SSOStart{Email: "alice@example.com"}, alice)
 	if err != nil || res.Next != StepSecondFactor {
 		t.Fatalf("CompleteSSO with TOTP = %+v, %v", res, err)
 	}

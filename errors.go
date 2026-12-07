@@ -151,6 +151,10 @@ const (
 	// vouch for. The user signs in another way and links the account.
 	CodeLinkRequired Code = "link_required"
 
+	// CodeSSOOrganizationRequired means the email domain has multiple SSO routing candidates.
+	CodeSSOOrganizationRequired Code = "sso_organization_required"
+	// CodeOrganizationMembershipRequired means the user needs membership or an invitation.
+	CodeOrganizationMembershipRequired Code = "organization_membership_required"
 	// CodeOrganizationNotFound is a request for an organization that does
 	// not exist.
 	CodeOrganizationNotFound Code = "organization_not_found"

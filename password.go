@@ -392,8 +392,13 @@ func (t *Tenant) SignIn(ctx context.Context, c Credential) (*Result, error) {
 	return res, o.signInResult(ctx, res, subject, err)
 }
 
-// PasswordSignInOptions carries optional browser proofs for password sign-in.
+// PasswordSignInOptions carries the optional organization and browser proofs.
 type PasswordSignInOptions struct {
+	// Organization selects the organization whose membership and policy apply.
+	Organization string
+	// InvitationToken selects the invited organization and account. If
+	// Organization is also set, it must match the invitation.
+	InvitationToken string
 	// RememberedDeviceToken is the token issued by RememberDevice.
 	RememberedDeviceToken string
 	// BrowserRecognitionToken is the token issued by RecognizeBrowser.
@@ -418,22 +423,31 @@ func (t *Tenant) signInPassword(ctx context.Context, c Password, opts PasswordSi
 		return nil, "", err
 	}
 	subject := verified.id.ID
+	scope, err := t.resolveOrganizationSignIn(ctx, opts.Organization, opts.InvitationToken)
+	if err != nil {
+		return nil, "", err
+	}
+	if scope.ID != "" {
+		if _, _, err := t.organizationSignInPolicy(ctx, scope, verified.id, ""); err != nil {
+			return nil, "", err
+		}
+	}
 	if err := t.beforeSignIn(ctx, subject, authn.MethodPassword); err != nil {
 		return nil, "", err
 	}
 	o.adaptiveMFA = t.assessAdaptiveMFA(ctx, subject, opts.BrowserRecognitionToken)
 	requireMFA := o.adaptiveMFA.enforced()
 	if t.a.signInChallenge != nil {
-		res, err := t.beginSignInChallenge(ctx, verified, opts, requireMFA)
+		res, err := t.beginSignInChallenge(ctx, verified, opts, scope, requireMFA)
 		if res != nil || err != nil {
 			return res, subject, err
 		}
 	}
-	return t.finishVerifiedSignIn(ctx, subject, opts.RememberedDeviceToken, requireMFA, nil)
+	return t.finishVerifiedSignIn(ctx, subject, opts.RememberedDeviceToken, requireMFA, nil, scope)
 }
 
-func (t *Tenant) finishVerifiedSignIn(ctx context.Context, subject, device string, requireMFA bool, binding *credentialBinding) (*Result, string, error) {
-	state := mfaState{Method: authn.MethodPassword, PasswordSignIn: true, CredentialBinding: binding}
+func (t *Tenant) finishVerifiedSignIn(ctx context.Context, subject, device string, requireMFA bool, binding *credentialBinding, scope organizationSignIn) (*Result, string, error) {
+	state := mfaState{Method: authn.MethodPassword, PasswordSignIn: true, CredentialBinding: binding, Scope: scope}
 	mfa, err := t.secondFactorResultWithDevice(ctx, subject, state, device, requireMFA)
 	if err != nil {
 		return nil, "", err
@@ -441,7 +455,7 @@ func (t *Tenant) finishVerifiedSignIn(ctx context.Context, subject, device strin
 	if mfa != nil {
 		return mfa, subject, nil
 	}
-	res, err := t.issue(ctx, subject, authn.MethodPassword)
+	res, err := t.completeSignIn(ctx, state, authn.Principal{Subject: subject, Method: state.Method, AuthTime: t.a.now()})
 	return res, subject, err
 }
 
@@ -455,6 +469,17 @@ func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject strin
 	if !t.methodAllowed(state.Method) || state.Via != "" && t.policy.orgs == nil {
 		return nil, reject(ErrInvalidInput, CodeMethodDisabled)
 	}
+	if state.Scope.ID != "" {
+		id, err := t.signInIdentity(ctx, subject)
+		if err != nil {
+			return nil, err
+		}
+		settings, _, err := t.organizationSignInPolicy(ctx, state.Scope, id, state.Via)
+		if err != nil {
+			return nil, err
+		}
+		requireMFA = requireMFA || settings.RequireMFA
+	}
 	factors, err := t.enrolledFactors(ctx, subject)
 	if err != nil {
 		return nil, err
@@ -462,7 +487,7 @@ func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject strin
 	requireMFA = requireMFA || t.policy.requireMFA
 	if len(factors) == 0 {
 		if requireMFA {
-			return t.requireEnrollment(ctx, subject, state.ReturnTo)
+			return t.requireEnrollment(ctx, subject, state)
 		}
 		return nil, nil
 	}
@@ -471,20 +496,16 @@ func (t *Tenant) secondFactorResultWithDevice(ctx context.Context, subject strin
 			return nil, err
 		} else if trusted {
 			now := t.a.now()
-			token, s, err := t.startSession(ctx,
+			return t.completeSignIn(ctx, state,
 				authn.Principal{Subject: subject, Method: state.Method, AuthTime: now, Via: state.Via},
 				authn.Principal{Subject: subject, Method: authn.MethodRememberedDevice, AuthTime: now})
-			if err != nil {
-				return nil, err
-			}
-			return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}}, nil
 		}
 	}
 	pending, err := t.newMFAPending(ctx, subject, state)
 	if err != nil {
 		return nil, err
 	}
-	return &Result{Next: StepSecondFactor, Pending: pending, Factors: factors}, nil
+	return &Result{Next: StepSecondFactor, Pending: pending, Factors: factors, ReturnTo: state.ReturnTo, Organization: state.Scope.ID}, nil
 }
 
 func (t *Tenant) enrolledFactors(ctx context.Context, subject string) ([]FactorKind, error) {

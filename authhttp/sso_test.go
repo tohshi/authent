@@ -3,6 +3,7 @@ package authhttp_test
 import (
 	"context"
 	"crypto/x509"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -109,6 +110,37 @@ func TestSSOBrowserFlow(t *testing.T) {
 	if sso, _ := res.body["sso"].([]any); len(sso) != 1 || sso[0] != org.ID {
 		t.Errorf("session = %v", res.body)
 	}
+	// The explicit organization is returned after a browser redirect.
+	res = confirmSSO(t, c, url.Values{"organization": {org.ID}, "return_to": {"/home"}})
+	state, code = idp.Authorize(res.location(t).String(), alice())
+	res = c.do("GET", "/sso/callback?"+url.Values{"state": {state}, "code": {code}}.Encode(), "")
+	if got := res.location(t).String(); got != "/home" {
+		t.Errorf("scoped SSO redirect = %q, want /home", got)
+	}
+	res = c.do("GET", "/session", "")
+	res.want(t, http.StatusOK, "")
+	if res.body["organization"] != org.ID {
+		t.Fatalf("scoped SSO session = %v", res.body)
+	}
+
+	// The JSON endpoint scopes password sign-in through the same organization.
+	const password = "correct horse battery staple for HTTP tests"
+	user, err := a.Default().Users().CreatePassword(ctx, authent.SignUp{Email: "password@example.com", Password: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"email":"password@example.com","password":%q,"organization":%q}`, password, org.ID)
+	c.do("POST", "/sign-in", body).want(t, http.StatusForbidden, authent.CodeOrganizationMembershipRequired)
+	if _, err := orgs.SetMember(ctx, org.ID, user, "member"); err != nil {
+		t.Fatal(err)
+	}
+	res = c.do("POST", "/sign-in", body)
+	res.want(t, http.StatusOK, "")
+	if res.body["organization"] != org.ID {
+		t.Fatalf("scoped password result = %v", res.body)
+	}
+	c.do("GET", "/sso/start?invitation_token=secret", "").want(t, http.StatusBadRequest, authent.CodeInvalidRequest)
+
 	// The callback of a social login cannot complete it.
 	res = confirmSSO(t, c, url.Values{"organization": {org.ID}})
 	state, code = idp.Authorize(res.location(t).String(), alice())

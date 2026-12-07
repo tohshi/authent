@@ -128,14 +128,13 @@ type OrganizationStore interface {
 	Domains(ctx context.Context, tenant, org string) ([]Domain, error)
 	// VerifyDomain marks the claim of org to domain verified at at,
 	// unless it is verified already. It returns ErrNotFound if org does
-	// not claim the domain, and ErrExists if another organization of the
-	// tenant has verified it.
+	// not claim the domain.
 	VerifyDomain(ctx context.Context, tenant, org, domain string, at time.Time) error
 	// RemoveDomain deletes the claim of org to domain, or returns
 	// ErrNotFound.
 	RemoveDomain(ctx context.Context, tenant, org, domain string) error
 	// OrganizationByDomain returns the organization that has verified
-	// domain, or ErrNotFound.
+	// domain, ErrNotFound if none, or ErrDomainAmbiguous if several.
 	OrganizationByDomain(ctx context.Context, tenant, domain string) (Organization, error)
 }
 

@@ -76,7 +76,9 @@ type socialState struct {
 	Secrets  flowSecrets `json:"secrets"`
 	ReturnTo string      `json:"return_to,omitempty"`
 	// Organization is the organization of a single sign-on.
-	Organization string `json:"org,omitempty"`
+	Organization string             `json:"org,omitempty"`
+	Scope        organizationSignIn `json:"scope,omitzero"`
+	RoutingEmail string             `json:"routing_email,omitempty"`
 	// SAMLRequest is the ID of the request of a SAML single sign-on.
 	SAMLRequest string `json:"saml_request,omitempty"`
 }
@@ -101,7 +103,7 @@ func (t *Tenant) StartSocial(ctx context.Context, provider string, in SocialStar
 	if !ok {
 		return nil, reject(ErrNotFound, CodeProviderNotFound)
 	}
-	return t.startFlow(ctx, pendingSocial, p, "", in)
+	return t.startFlow(ctx, pendingSocial, p, socialState{}, in)
 }
 
 // The kinds of pending flows that a provider's callback completes.
@@ -110,9 +112,8 @@ const (
 	pendingSSO    = "sso"
 )
 
-// startFlow starts a flow of kind with provider p, of organization org
-// for single sign-on.
-func (t *Tenant) startFlow(ctx context.Context, kind string, p Provider, org string, in SocialStart) (*Redirect, error) {
+// startFlow starts a flow of kind with provider p.
+func (t *Tenant) startFlow(ctx context.Context, kind string, p Provider, st socialState, in SocialStart) (*Redirect, error) {
 	returnTo, err := t.flowReturnTo(ctx, in)
 	if err != nil {
 		return nil, err
@@ -133,7 +134,8 @@ func (t *Tenant) startFlow(ctx context.Context, kind string, p Provider, org str
 	if err != nil {
 		return nil, fmt.Errorf("authent: provider %q: %w", p.ID, err)
 	}
-	data, err := json.Marshal(socialState{Provider: p.ID, Secrets: secrets, ReturnTo: returnTo, Organization: org})
+	st.Provider, st.Secrets, st.ReturnTo = p.ID, secrets, returnTo
+	data, err := json.Marshal(st)
 	if err != nil {
 		return nil, err
 	}
@@ -256,6 +258,15 @@ func (t *Tenant) completeFlow(ctx context.Context, kind string, cb SocialCallbac
 	var org *core.Organization
 	var samlProv *SAMLProvider
 	if kind == pendingSSO {
+		if st.RoutingEmail != "" {
+			o, ok, err := t.organizationByEmail(ctx, st.RoutingEmail)
+			if err != nil {
+				return nil, "", "", err
+			}
+			if !ok || o.ID != st.Organization {
+				return nil, "", "", reject(ErrUnauthenticated, CodeInvalidPending)
+			}
+		}
 		o, s, err := t.ssoProvider(ctx, st.Organization)
 		if err != nil {
 			return nil, "", "", err
@@ -315,20 +326,25 @@ func (t *Tenant) completeFlow(ctx context.Context, kind string, cb SocialCallbac
 		via = org.ID
 		vouched := false
 		if email, err := NormalizeEmail(acct.Email); err == nil {
-			o, ok, err := t.organizationByEmail(ctx, email)
-			if err != nil {
-				return nil, "", "", err
+			if st.Scope.ID != "" {
+				var err error
+				vouched, err = t.organizationVerifiedEmail(ctx, org.ID, email)
+				if err != nil {
+					return nil, "", "", err
+				}
+			} else {
+				o, ok, err := t.organizationByEmail(ctx, email)
+				if err != nil && CodeOf(err) != CodeSSOOrganizationRequired {
+					return nil, "", "", err
+				}
+				vouched = ok && o.ID == org.ID
 			}
-			vouched = ok && o.ID == org.ID
 		}
 		prov.TrustEmail, acct.EmailVerified = vouched, vouched
 	}
-	res, subject, code, err := t.signInSocial(ctx, prov, acct, link, st.ReturnTo, via)
-	if err != nil {
-		return nil, "", code, err
-	}
-	res.ReturnTo = st.ReturnTo
-	return res, subject, "", nil
+	return t.signInSocial(ctx, prov, acct, link, mfaState{
+		Method: authn.MethodSocial, ReturnTo: st.ReturnTo, Via: via, Scope: st.Scope,
+	})
 }
 
 // finishOAuth redeems the code of the callback cb of the flow st with
@@ -362,12 +378,12 @@ func (t *Tenant) finishOAuth(ctx context.Context, prov Provider, st socialState,
 
 // signInSocial signs in the user of an account, linking or creating them
 // if needed.
-func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalAccount, link core.Link, returnTo, via string) (*Result, string, Code, error) {
+func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalAccount, link core.Link, state mfaState) (*Result, string, Code, error) {
 	a := t.a
 	id, err := a.core.IdentityByLink(ctx, t.id, link.Issuer, link.Subject)
 	switch {
 	case err == nil:
-		return t.socialSessionWithLink(ctx, id, returnTo, nil, via, prov, acct)
+		return t.socialSessionWithLink(ctx, id, nil, state, prov, acct)
 	case !errors.Is(err, core.ErrNotFound):
 		return nil, "", "", fmt.Errorf("authent: looking up link: %w", err)
 	}
@@ -377,7 +393,17 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 		return nil, "", "", reject(ErrInvalidInput, CodeInvalidEmail)
 	}
 	verified := prov.TrustEmail && acct.EmailVerified
-	if !verified && (a.mailer != nil || t.policy.verifiedEmail) {
+	invited := state.Scope.InvitationHash != ""
+	if invited {
+		inv, err := t.signInInvitation(ctx, state.Scope)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if inv.Email != email {
+			return nil, "", "", reject(ErrForbidden, CodeInvitationMismatch)
+		}
+	}
+	if !verified && !invited && (a.mailer != nil || t.policy.verifiedEmail) {
 		// With a Mailer, addresses are proven before they count. Neither
 		// a verification mail nor a reset may attach the address to an
 		// account that whoever controls this provider account linked,
@@ -387,17 +413,26 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 	existing, err := a.core.IdentityByEmail(ctx, t.id, email)
 	switch {
 	case err == nil:
+		if invited && !verified {
+			return nil, "", "", reject(ErrForbidden, CodeLinkRequired)
+		}
 		if !verified || !existing.EmailVerified {
 			return nil, "", "", reject(ErrConflict, CodeAccountExists)
 		}
 		// The link is added once the user passes their second factor,
 		// if they have one, so that an account that vouches for the
 		// address cannot bypass it later.
-		return t.socialSessionWithLink(ctx, existing, returnTo, &link, via, prov, acct)
+		return t.socialSessionWithLink(ctx, existing, &link, state, prov, acct)
 	case !errors.Is(err, core.ErrNotFound):
 		return nil, "", "", fmt.Errorf("authent: looking up email: %w", err)
 	}
 
+	if state.Scope.ID != "" {
+		if _, _, err := t.organizationSignInPolicy(ctx, state.Scope, core.Identity{Email: email}, state.Via); err != nil {
+			return nil, "", "", err
+		}
+	}
+	verified = verified || invited
 	if !t.policy.socialSignUp || !t.allowSignUp(ctx, email, verified) {
 		return nil, "", "", reject(ErrForbidden, CodeForbidden)
 	}
@@ -413,14 +448,14 @@ func (t *Tenant) signInSocial(ctx context.Context, prov Provider, acct externalA
 	if err := a.ephemeral.DeleteSessions(ctx, t.id, created.ID); err != nil {
 		return nil, "", "", fmt.Errorf("authent: clearing sessions of new user: %w", err)
 	}
-	return t.socialSessionWithLink(ctx, created, returnTo, nil, via, prov, acct)
+	return t.socialSessionWithLink(ctx, created, nil, state, prov, acct)
 }
 
 // socialSessionWithLink signs in id and, after any second factor, links
 // the account of link to them and stores the tokens of acct if prov
 // keeps them. via is the organization whose provider signed them in, if
 // any.
-func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, returnTo string, link *core.Link, via string, prov Provider, acct externalAccount) (*Result, string, Code, error) {
+func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, link *core.Link, state mfaState, prov Provider, acct externalAccount) (*Result, string, Code, error) {
 	if id.Disabled {
 		return nil, "", CodeAccountDisabled, reject(ErrUnauthenticated, CodeInvalidCredentials)
 	}
@@ -430,7 +465,6 @@ func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, re
 	if err := t.beforeSignIn(ctx, id.ID, authn.MethodSocial); err != nil {
 		return nil, "", "", err
 	}
-	state := mfaState{Method: authn.MethodSocial, ReturnTo: returnTo, Via: via}
 	if link != nil {
 		state.Link = &mfaLink{Issuer: link.Issuer, Subject: link.Subject, Created: link.CreatedAt.UnixNano()}
 	}
@@ -443,18 +477,9 @@ func (t *Tenant) socialSessionWithLink(ctx context.Context, id core.Identity, re
 		return nil, "", "", err
 	}
 	if mfa != nil {
-		mfa.ReturnTo = returnTo
 		return mfa, id.ID, "", nil
 	}
-	if link != nil {
-		if err := t.addSocialLink(ctx, id.ID, *link); err != nil {
-			return nil, "", "", err
-		}
-	}
-	if err := t.saveProviderTokens(ctx, id.ID, state.Tokens); err != nil {
-		return nil, "", "", err
-	}
-	res, err := t.issueVia(ctx, id.ID, authn.MethodSocial, via)
+	res, err := t.completeSignIn(ctx, state, authn.Principal{Subject: id.ID, Method: state.Method, AuthTime: t.a.now(), Via: state.Via})
 	if err != nil {
 		return nil, "", "", err
 	}

@@ -21,6 +21,8 @@ type Session struct {
 	ID      string
 	Tenant  string
 	Subject string
+	// Organization is the explicit organization selected at sign-in, if any.
+	Organization string `json:"organization,omitempty"`
 	// AuthTime is when the user last authenticated in this session.
 	AuthTime time.Time
 	// AMR lists the authentication methods the user passed in this
@@ -125,15 +127,16 @@ func (t *Tenant) sessionState(ctx context.Context, token string, o *observation)
 func (t *Tenant) describeSession(s *session.Session) Session {
 	client := s.Client()
 	out := Session{
-		ID:         s.ID(),
-		Tenant:     t.id,
-		Subject:    s.Subject(),
-		AuthTime:   s.Principal().AuthTime,
-		CreatedAt:  s.CreatedAt(),
-		ExpiresAt:  s.CreatedAt().Add(t.absolute),
-		LastUsedAt: s.LastSeenAt(),
-		IP:         client.IP,
-		UserAgent:  client.UserAgent,
+		ID:           s.ID(),
+		Tenant:       t.id,
+		Subject:      s.Subject(),
+		Organization: s.Organization(),
+		AuthTime:     s.Principal().AuthTime,
+		CreatedAt:    s.CreatedAt(),
+		ExpiresAt:    s.CreatedAt().Add(t.absolute),
+		LastUsedAt:   s.LastSeenAt(),
+		IP:           client.IP,
+		UserAgent:    client.UserAgent,
 	}
 	var methods int
 	var a assurance

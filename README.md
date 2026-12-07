@@ -74,6 +74,10 @@ Set `TenantSettings.AdaptiveMFA` to observe or challenge password sign-ins
 from unrecognized browsers. [Adaptive MFA](docs/tenant-security.md#adaptive-mfa)
 Set `Config.SignInChallenge` to add a resumable application verification
 step after a valid password. [Custom sign-in challenges](docs/passwords.md#custom-sign-in-challenges)
+Use organization-scoped password sign-in or SSO to apply an organization's
+authentication policy, including when several organizations share an email
+domain. [Organizations guide](docs/organizations.md#organization-scoped-sign-in)
+
 With SQL storage, management operations have a durable audit history that
 covers tenant, organization, SCIM, OAuth, API key and user support changes.
 Applications can record the tenant that authenticated a human operator,

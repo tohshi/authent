@@ -56,8 +56,8 @@ func normalizeEmailDomain(name string) (string, error) {
 }
 
 // AddDomain claims an email domain for organization org. The claim
-// counts once VerifyDomain finds its TXT record. Several organizations
-// may claim a domain, but only one can verify it.
+// counts once VerifyDomain finds its TXT record. Each organization
+// verifies its own claim.
 //
 // It fails with CodeInvalidDomain for a name that is not a domain with
 // at least two labels, and with CodeDomainExists if the organization
@@ -117,9 +117,8 @@ func (o *Organizations) Domains(ctx context.Context, org string) ([]Domain, erro
 // the record can be removed afterwards.
 //
 // It fails with CodeDomainNotFound if org does not claim the domain,
-// CodeDomainVerificationFailed if no record has the value, and
-// CodeDomainInUse if another organization of the tenant has verified the
-// domain. A failure of the DNS lookup other than a missing record is
+// CodeDomainVerificationFailed if no record has the value. A failure of
+// the DNS lookup other than a missing record is
 // returned as is.
 func (o *Organizations) VerifyDomain(ctx context.Context, org, name string) (*Domain, error) {
 	ctx = adminOperation(ctx, "admin")
@@ -171,8 +170,6 @@ func (o *Organizations) verifyDomain(ctx context.Context, org, name string) (*Do
 	switch err := o.t.a.core.VerifyDomain(ctx, o.t.id, org, name, now); {
 	case errors.Is(err, core.ErrNotFound):
 		return nil, reject(ErrNotFound, CodeDomainNotFound)
-	case errors.Is(err, core.ErrExists):
-		return nil, reject(ErrConflict, CodeDomainInUse)
 	case err != nil:
 		return nil, fmt.Errorf("authent: verifying domain: %w", err)
 	}
@@ -206,7 +203,7 @@ func (o *Organizations) removeDomain(ctx context.Context, org, name string) erro
 	return nil
 }
 
-// organizationByEmail returns the organization that has verified the
+// organizationByEmail returns the sole organization that has verified the
 // domain of a normalized email address, if any.
 func (t *Tenant) organizationByEmail(ctx context.Context, email string) (core.Organization, bool, error) {
 	_, domain, ok := strings.CutLast(email, "@")
@@ -217,8 +214,28 @@ func (t *Tenant) organizationByEmail(ctx context.Context, email string) (core.Or
 	switch {
 	case errors.Is(err, core.ErrNotFound):
 		return core.Organization{}, false, nil
+	case errors.Is(err, core.ErrDomainAmbiguous):
+		return core.Organization{}, false, reject(ErrInvalidInput, CodeSSOOrganizationRequired)
 	case err != nil:
 		return core.Organization{}, false, fmt.Errorf("authent: looking up email domain: %w", err)
 	}
 	return o, true, nil
+}
+
+// organizationVerifiedEmail checks the selected organization's own claim.
+func (t *Tenant) organizationVerifiedEmail(ctx context.Context, org, email string) (bool, error) {
+	_, name, ok := strings.CutLast(email, "@")
+	if !ok {
+		return false, nil
+	}
+	claims, err := t.a.core.Domains(ctx, t.id, org)
+	if err != nil {
+		return false, fmt.Errorf("authent: listing domains: %w", err)
+	}
+	for _, d := range claims {
+		if d.Domain == name && !d.VerifiedAt.IsZero() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
