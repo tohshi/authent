@@ -8,7 +8,7 @@ require (
 	github.com/crewjam/saml v0.6.3
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/tohshi/authent v0.0.6
+	github.com/tohshi/authent v0.0.7
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.63.0
 	modernc.org/sqlite v1.63.0

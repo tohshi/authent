@@ -1,3 +1,0 @@
-kind: Added
-body: Act as a tenant-scoped SAML identity provider for registered service providers, with signed assertions, attribute mappings, metadata and staged certificate rotation.
-time: 2026-12-07T20:47:31.054979+09:00
