@@ -60,7 +60,7 @@ func TestSignInDecisionRunsAfterPasswordCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, password := range []string{"wrong", pw} {
-		res, err := f.t.SignInPassword(ctx, Password{Email: "alice@example.com", Password: password}, "")
+		res, err := f.t.SignInPassword(ctx, Password{Email: "alice@example.com", Password: password}, PasswordSignInOptions{})
 		wantReject(t, err, ErrUnauthenticated, CodeInvalidCredentials)
 		if res != nil {
 			t.Fatalf("denied sign-in issued a result: %+v", res)

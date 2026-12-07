@@ -38,6 +38,8 @@ type Event struct {
 	Code Code
 	// Advisory is a credential-free password assessment finding.
 	Advisory Code
+	// AdaptiveMFA is set when a password sign-in was assessed for adaptive MFA.
+	AdaptiveMFA AdaptiveMFAAssessment
 	// Subject is the user the flow was for. It is set only on success
 	// and when the flow is pending.
 	Subject string
@@ -200,6 +202,8 @@ func SlogObserver(l *slog.Logger) Observer {
 			{"outcome", string(e.Outcome)},
 			{"code", string(e.Code)},
 			{"advisory", string(e.Advisory)},
+			{"adaptive_mfa_mode", string(e.AdaptiveMFA.Mode)},
+			{"adaptive_mfa_reason", e.AdaptiveMFA.Reason},
 			{"subject", e.Subject},
 			{"ip", e.IP},
 			{"user_agent", e.UserAgent},
@@ -207,6 +211,9 @@ func SlogObserver(l *slog.Logger) Observer {
 			if a.value != "" {
 				attrs = append(attrs, slog.String(a.key, a.value))
 			}
+		}
+		if e.AdaptiveMFA.Mode != "" {
+			attrs = append(attrs, slog.Bool("adaptive_mfa_require_mfa", e.AdaptiveMFA.RequireMFA))
 		}
 		attrs = append(attrs, slog.Duration("duration", e.Duration))
 		l.LogAttrs(ctx, level, "authent", attrs...)
@@ -219,8 +226,9 @@ type observation struct {
 	op    Op
 	start time.Time
 	// code, if set, replaces the error's Code in the Event.
-	code     Code
-	advisory Code
+	code        Code
+	advisory    Code
+	adaptiveMFA AdaptiveMFAAssessment
 	// pending reports success as OutcomePending.
 	pending bool
 }
@@ -240,7 +248,10 @@ func (o *observation) done(ctx context.Context, subject string, err error) error
 		return err
 	}
 	c := session.ClientFrom(ctx)
-	e := Event{Advisory: o.advisory, Tenant: o.t.id, Op: o.op, Duration: time.Since(o.start), IP: c.IP, UserAgent: c.UserAgent}
+	e := Event{
+		Advisory: o.advisory, AdaptiveMFA: o.adaptiveMFA, Tenant: o.t.id, Op: o.op,
+		Duration: time.Since(o.start), IP: c.IP, UserAgent: c.UserAgent,
+	}
 	var ae *Error
 	switch {
 	case err == nil && o.pending:

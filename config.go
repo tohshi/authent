@@ -35,8 +35,8 @@ type Config struct {
 	// Mailer sends single-use password reset and verification tokens.
 	// It is required for self-service sign-up.
 	Mailer Mailer
-	// RememberDeviceKey signs remembered-device tokens. Use at least 32
-	// random bytes, shared by every instance. Rotation ends existing trust.
+	// RememberDeviceKey signs remembered-device and browser recognition tokens.
+	// Use at least 32 random bytes, shared by every instance. Rotation ends trust.
 	RememberDeviceKey []byte
 	// Passkey enables passkeys, in tenants that have origins.
 	Passkey *PasskeyPolicy

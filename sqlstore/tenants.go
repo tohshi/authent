@@ -142,7 +142,7 @@ func (s *Store) UpdateTenant(ctx context.Context, t core.Tenant) error {
 		details := authent.AdminAuditDetails{
 			ChangedPolicyFields: changedTenantPolicyFields(old.Settings, t.Settings),
 			ChangedSettingsFields: changedAuditFields(auditSettings(old.Settings), auditSettings(t.Settings),
-				"absolute_timeout", "client_metadata_documents", "client_registration", "consent_url", "device_url", "idle_timeout",
+				"absolute_timeout", "adaptive_mfa", "client_metadata_documents", "client_registration", "consent_url", "device_url", "idle_timeout",
 				"issuer", "login_url", "name", "oauth_resources", "origins", "passwordless", "providers", "remember_device", "require_challenge", "rp_id"),
 		}
 		if old.Disabled != t.Disabled {

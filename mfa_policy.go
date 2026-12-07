@@ -80,6 +80,10 @@ func (t *Tenant) applySessionPolicy(s *Session) bool {
 
 const mfaEnrollmentKind = "mfa_enrollment"
 
+func (t *Tenant) allowsMFAEnrollmentProof() bool {
+	return t.policy.requireMFA || t.settings.AdaptiveMFA == AdaptiveMFAEnforce
+}
+
 func (t *Tenant) enrollmentFactors() []FactorKind {
 	var factors []FactorKind
 	if t.rp != nil {
@@ -129,7 +133,7 @@ func (t *Tenant) takeEnrollmentProof(ctx context.Context, token string) (core.Id
 	if err := t.usable(); err != nil {
 		return core.Identity{}, err
 	}
-	if !t.policy.requireMFA || len(token) != 43 {
+	if !t.allowsMFAEnrollmentProof() || len(token) != 43 {
 		return core.Identity{}, reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
 	p, err := t.takePending(ctx, token, mfaEnrollmentKind)
@@ -155,7 +159,7 @@ func (t *Tenant) takeEnrollmentProof(ctx context.Context, token string) (core.Id
 // enrollmentStillAllowed checks the proof's identity and that the account
 // still needs a first enabled second factor.
 func (t *Tenant) enrollmentStillAllowed(ctx context.Context, subject, email string) error {
-	if !t.policy.requireMFA || email == "" {
+	if !t.allowsMFAEnrollmentProof() || email == "" {
 		return reject(ErrUnauthenticated, CodeInvalidPending)
 	}
 	id, err := t.a.core.Identity(ctx, t.id, subject)

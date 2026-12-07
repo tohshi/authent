@@ -69,6 +69,8 @@ delete users and revoke their sessions. [Getting started](docs/getting-started.m
 Use `TenantSettings.Policy` for tenant-specific authentication and token
 security, with deployment defaults and bounds in `Config.SecurityPolicy`.
 [Tenant security policies](docs/tenant-security.md)
+Set `TenantSettings.AdaptiveMFA` to observe or challenge password sign-ins
+from unrecognized browsers. [Adaptive MFA](docs/tenant-security.md#adaptive-mfa)
 With SQL storage, management operations have a durable audit history that
 covers tenant, organization, SCIM, OAuth, API key and user support changes.
 Applications can record the tenant that authenticated a human operator,

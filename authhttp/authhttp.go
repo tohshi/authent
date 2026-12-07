@@ -524,7 +524,10 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	res, err := h.tenant(r).SignInPassword(r.Context(), authent.Password{Email: in.Email, Password: in.Password}, h.deviceToken(r))
+	res, err := h.tenant(r).SignInPassword(r.Context(), authent.Password{Email: in.Email, Password: in.Password}, authent.PasswordSignInOptions{
+		RememberedDeviceToken:   h.browserProof(r, DeviceCookieName),
+		BrowserRecognitionToken: h.browserProof(r, BrowserRecognitionCookieName),
+	})
 	done(err)
 	h.result(w, r, res, err)
 }
@@ -586,10 +589,15 @@ type issuedBody struct {
 // the request carried is ended once a new one is issued, so that a
 // browser never holds two.
 func (h *Handler) result(w http.ResponseWriter, r *http.Request, res *authent.Result, err error) {
-	h.resultWithDevice(w, r, res, err, false)
+	h.resultWithBrowserProofs(w, r, res, err, browserProofs{})
 }
 
-func (h *Handler) resultWithDevice(w http.ResponseWriter, r *http.Request, res *authent.Result, err error, remember bool) {
+type browserProofs struct {
+	remember  bool
+	recognize bool
+}
+
+func (h *Handler) resultWithBrowserProofs(w http.ResponseWriter, r *http.Request, res *authent.Result, err error, proofs browserProofs) {
 	if err == nil {
 		if v := r.URL.Query()["interaction"]; len(v) > 0 {
 			if len(v) != 1 {
@@ -606,8 +614,11 @@ func (h *Handler) resultWithDevice(w http.ResponseWriter, r *http.Request, res *
 		h.fail(w, r, err)
 		return
 	}
-	if remember {
+	if proofs.remember {
 		h.rememberDevice(w, r, res.Session)
+	}
+	if proofs.recognize {
+		h.recognizeBrowser(w, r, res.Session)
 	}
 	h.writeResult(w, r, res, res.Session != nil && h.issue(w, r, res.Session))
 }

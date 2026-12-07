@@ -30,6 +30,7 @@ func TestAdminAuditMutations(t *testing.T) {
 		request, err := authent.WithAdminActor(ctx, actor, "request-42")
 		mustAudit(t, err)
 		settings := auditTenantSettings()
+		settings.AdaptiveMFA = authent.AdaptiveMFAReportOnly
 		settings.Providers = []authent.Provider{
 			authent.Google("provider-id-marker", "provider-secret-marker", "https://app.example.com/callback"),
 		}
@@ -50,8 +51,8 @@ func TestAdminAuditMutations(t *testing.T) {
 		}
 		reloaded, err := a.Tenant(ctx, tn.ID())
 		mustAudit(t, err)
-		if reloaded.Settings().Policy != nil {
-			t.Fatal("tenant policy survived rollback")
+		if got := reloaded.Settings(); got.Policy != nil || got.AdaptiveMFA != "" {
+			t.Fatal("tenant settings survived rollback")
 		}
 		_, err = s.TOTP(ctx, tn.ID(), user.ID)
 		mustAudit(t, err)
@@ -64,6 +65,11 @@ func TestAdminAuditMutations(t *testing.T) {
 		mustAudit(t, err)
 		mustAudit(t, tn.Users().RemoveFactors(txCtx, user.ID))
 		mustAudit(t, tx.Commit())
+		reloaded, err = a.Tenant(ctx, tn.ID())
+		mustAudit(t, err)
+		if got := reloaded.Settings().AdaptiveMFA; got != authent.AdaptiveMFAReportOnly {
+			t.Fatalf("persisted adaptive MFA mode = %q", got)
+		}
 
 		events := auditEvents(t, s, ctx, tn.ID())
 		if len(events) != 2 || events[0].ID == events[1].ID {
@@ -79,7 +85,8 @@ func TestAdminAuditMutations(t *testing.T) {
 			switch event.Action {
 			case authent.AdminUpdateTenantSettings:
 				if event.Target.ResourceID != tn.ID() || event.Details == nil ||
-					!slices.Equal(event.Details.ChangedPolicyFields, []string{"social_sign_up"}) {
+					!slices.Equal(event.Details.ChangedPolicyFields, []string{"social_sign_up"}) ||
+					!slices.Contains(event.Details.ChangedSettingsFields, "adaptive_mfa") {
 					t.Errorf("tenant audit record = %+v, details = %+v", event, event.Details)
 				}
 			case authent.AdminRemoveUserFactors:
@@ -315,7 +322,8 @@ func newAdminAuditTenant(t *testing.T, e *env) (*sqlstore.Store, *authent.Auth, 
 	mustAudit(t, err)
 	a, err := authent.New(authent.Config{
 		Store: s, Secrets: secrets,
-		Password: &authent.PasswordPolicy{Blocklist: []string{"operator-blocklist-marker"}},
+		Password:          &authent.PasswordPolicy{Blocklist: []string{"operator-blocklist-marker"}},
+		RememberDeviceKey: bytes.Repeat([]byte{8}, 32),
 	})
 	mustAudit(t, err)
 	tn, err := a.CreateTenant(ctx, "tenant-audit", authent.TenantSettings{})

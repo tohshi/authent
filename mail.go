@@ -211,8 +211,8 @@ func (t *Tenant) requestEmailVerification(ctx context.Context, email string) (st
 // sessions, and signs the user in. The other reset tokens of the user stop
 // working, and the email counts as verified, since the token was mailed
 // to it. A user with a second factor gets StepSecondFactor, and a
-// tenant that requires MFA can return StepEnrollFactor. A disabled
-// user's tokens fail with CodeInvalidFlowToken and change nothing.
+// tenant that requires MFA or enforces adaptive MFA can return StepEnrollFactor.
+// A disabled user's tokens fail with CodeInvalidFlowToken and change nothing.
 func (t *Tenant) ResetPassword(ctx context.Context, token, newPassword string) (*Result, error) {
 	o := t.observe(OpResetPassword)
 	res, subject, err := t.resetPassword(ctx, token, newPassword)
@@ -272,7 +272,7 @@ func (t *Tenant) resetPassword(ctx context.Context, token, newPassword string) (
 		// The user was disabled after the check above.
 		return nil, "", reject(ErrUnauthenticated, CodeInvalidFlowToken)
 	}
-	mfa, err := t.secondFactorResult(ctx, id, mfaState{Method: authn.MethodPassword})
+	mfa, err := t.secondFactorResultWithDevice(ctx, id, mfaState{Method: authn.MethodPassword}, "", t.settings.AdaptiveMFA == AdaptiveMFAEnforce)
 	if err != nil {
 		return nil, "", err
 	}

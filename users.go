@@ -74,7 +74,7 @@ func (u *Users) CreateMFAEnrollmentToken(ctx context.Context, id string) (string
 	if err := t.usable(); err != nil {
 		return "", time.Time{}, o.done(ctx, "", err)
 	}
-	if !t.policy.requireMFA {
+	if !t.allowsMFAEnrollmentProof() {
 		return "", time.Time{}, o.done(ctx, "", reject(ErrInvalidInput, CodeMethodDisabled))
 	}
 	user, err := t.a.core.Identity(ctx, t.id, id)
