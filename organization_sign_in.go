@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/tohshi/authent/internal/authn"
 	"github.com/tohshi/authent/internal/core"
@@ -130,8 +131,10 @@ func (t *Tenant) completeSignIn(ctx context.Context, state mfaState, principals 
 		}
 		inv = invitation
 	}
-	if err := t.finishMFA(ctx, subject, state); err != nil {
-		return nil, err
+	if state.CredentialBinding != nil {
+		if err := t.checkCredentialBinding(ctx, subject, *state.CredentialBinding); err != nil {
+			return nil, err
+		}
 	}
 	if inv.ID != "" {
 		if _, _, err := t.a.core.AcceptInvitation(adminOperation(ctx, "invitation"), t.id, inv, subject, t.a.now(), t.policy.orgs.Roles); err != nil {
@@ -140,6 +143,15 @@ func (t *Tenant) completeSignIn(ctx context.Context, state mfaState, principals 
 			}
 			return nil, fmt.Errorf("authent: accepting sign-in invitation: %w", err)
 		}
+	}
+	if state.Link != nil {
+		link := core.Link{Issuer: state.Link.Issuer, Subject: state.Link.Subject, CreatedAt: time.Unix(0, state.Link.Created)}
+		if err := t.addSocialLink(ctx, subject, link); err != nil {
+			return nil, err
+		}
+	}
+	if err := t.saveProviderTokens(ctx, subject, state.Tokens); err != nil {
+		return nil, err
 	}
 	var token string
 	var s *session.Session

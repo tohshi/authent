@@ -426,18 +426,3 @@ func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) 
 	res, err := t.completeSignIn(ctx, state, authn.Principal{Subject: subject, Method: state.Method, AuthTime: now, Via: state.Via}, principal)
 	return res, subject, err
 }
-
-// finishMFA checks the original password binding or saves the linked
-// account and tokens that an external provider brought.
-func (t *Tenant) finishMFA(ctx context.Context, subject string, state mfaState) error {
-	if state.CredentialBinding != nil {
-		return t.checkCredentialBinding(ctx, subject, *state.CredentialBinding)
-	}
-	if state.Link != nil {
-		l := core.Link{Issuer: state.Link.Issuer, Subject: state.Link.Subject, CreatedAt: time.Unix(0, state.Link.Created)}
-		if err := t.addSocialLink(ctx, subject, l); err != nil {
-			return err
-		}
-	}
-	return t.saveProviderTokens(ctx, subject, state.Tokens)
-}
