@@ -25,6 +25,10 @@ type AdaptiveMFAAssessment struct {
 	RequireMFA bool
 }
 
+func (a AdaptiveMFAAssessment) enforced() bool {
+	return a.Mode == AdaptiveMFAEnforce && a.RequireMFA
+}
+
 const browserRecognitionPurpose = "recognize_browser"
 
 func (a *Auth) validateAdaptiveMFA(mode AdaptiveMFAMode, policy tenantPolicy) error {

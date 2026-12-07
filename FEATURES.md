@@ -13,6 +13,7 @@ client lifetimes, Argon2id costs and password-plus-WebAuthn requirements.
 |---|---|
 | Self-service sign-up | `Tenant.SignUp` requires a `Mailer`. New and existing addresses receive the same `verify_email` response. An optional `Hooks.BeforeSignUp` can deny registration while preserving that response. |
 | Sign-in decisions | `Hooks.BeforeSignIn` can refuse sign-in after the first credential is verified, before issuing a session or prompting for a second factor. |
+| Custom sign-in challenges | `Config.SignInChallenge` can require an application verification step after password sign-in. `Continue` consumes the tenant-scoped challenge and applies the usual MFA policy. |
 | Password migration | Import existing hashes with `Users.ImportPasswordHash` or verify legacy credentials on sign-in with `Hooks.MigratePassword`. [Migration guide](docs/migration.md) |
 | Password sign-in | `Tenant.SignIn` verifies a dummy hash for unknown users. Disabled users get the same error as an incorrect password. |
 | Passwordless email | Verified accounts without passkeys can sign in with an eight-digit code or a magic link. The same proofs can verify a new account before creation. Proofs expire after five minutes, allow five attempts and can be used once. HTTP magic links are bound to the initiating browser. |

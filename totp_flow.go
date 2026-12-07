@@ -57,6 +57,8 @@ type mfaState struct {
 	Method         authn.Method `json:"method"`
 	ReturnTo       string       `json:"return_to,omitempty"`
 	PasswordSignIn bool         `json:"password_sign_in,omitempty"`
+	// PasswordBinding identifies the password accepted before a custom challenge.
+	PasswordBinding string `json:"password_binding,omitempty"`
 	// Link is an account that a social login links to the subject
 	// once the second factor succeeds.
 	Link *mfaLink `json:"link,omitempty"`
@@ -106,7 +108,7 @@ func (t *Tenant) decodeMFA(p store.Pending) (string, mfaState, error) {
 	if err := json.Unmarshal(p.Data, &state); err != nil {
 		return "", mfaState{}, fmt.Errorf("authent: decoding MFA state: %w", err)
 	}
-	valid := state.Method == authn.MethodSocial && !state.PasswordSignIn &&
+	valid := state.Method == authn.MethodSocial && !state.PasswordSignIn && state.PasswordBinding == "" &&
 		(state.Link == nil || state.Link.Issuer != "" && state.Link.Subject != "") ||
 		state.Method == authn.MethodPassword && state.PasswordSignIn &&
 			state.Link == nil && state.Tokens == nil && state.Via == ""
@@ -343,10 +345,21 @@ func (a totpAdapter) ConsumeRecoveryCode(ctx context.Context, subject string, h 
 	return a.t.a.core.ConsumeRecovery(ctx, a.t.id, subject, h)
 }
 
-// Continue completes a sign-in or password reset with a second factor.
+// Continue resumes a pending sign-in or password reset with a second
+// factor or the response to an application sign-in challenge.
 func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*Result, error) {
 	o := t.observe(OpContinue)
-	res, subject, err := t.continueMFA(ctx, pending, c)
+	if err := t.usable(); err != nil {
+		return nil, o.signInResult(ctx, nil, "", err)
+	}
+	var res *Result
+	var subject string
+	var err error
+	if response, ok := c.(SignInChallengeResponse); ok {
+		res, subject, err = t.continueSignInChallenge(ctx, pending, response, o)
+	} else {
+		res, subject, err = t.continueMFA(ctx, pending, c)
+	}
 	if err != nil {
 		subject = ""
 	}
@@ -354,9 +367,6 @@ func (t *Tenant) Continue(ctx context.Context, pending string, c Credential) (*R
 }
 
 func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) (*Result, string, error) {
-	if err := t.usable(); err != nil {
-		return nil, "", err
-	}
 	if assertion, ok := c.(PasskeyAssertion); ok {
 		if pending == "" {
 			return nil, "", reject(ErrUnauthenticated, CodeInvalidPending)
@@ -422,9 +432,12 @@ func (t *Tenant) continueMFA(ctx context.Context, pending string, c Credential) 
 	return &Result{Next: StepDone, Session: &IssuedSession{Token: token, ExpiresAt: s.CreatedAt().Add(t.absolute)}, ReturnTo: state.ReturnTo}, subject, nil
 }
 
-// finishMFA links the account that a social login brought, once its
-// second factor has succeeded.
+// finishMFA checks the original password binding or saves the linked
+// account and tokens that an external provider brought.
 func (t *Tenant) finishMFA(ctx context.Context, subject string, state mfaState) error {
+	if state.PasswordBinding != "" {
+		return t.checkPasswordBinding(ctx, subject, state.PasswordBinding)
+	}
 	if state.Link != nil {
 		l := core.Link{Issuer: state.Link.Issuer, Subject: state.Link.Subject, CreatedAt: time.Unix(0, state.Link.Created)}
 		if err := t.addSocialLink(ctx, subject, l); err != nil {

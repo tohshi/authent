@@ -72,6 +72,8 @@ security, with deployment defaults and bounds in `Config.SecurityPolicy`.
 [Tenant security policies](docs/tenant-security.md)
 Set `TenantSettings.AdaptiveMFA` to observe or challenge password sign-ins
 from unrecognized browsers. [Adaptive MFA](docs/tenant-security.md#adaptive-mfa)
+Set `Config.SignInChallenge` to add a resumable application verification
+step after a valid password. [Custom sign-in challenges](docs/passwords.md#custom-sign-in-challenges)
 With SQL storage, management operations have a durable audit history that
 covers tenant, organization, SCIM, OAuth, API key and user support changes.
 Applications can record the tenant that authenticated a human operator,

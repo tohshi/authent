@@ -1,0 +1,3 @@
+kind: Added
+body: Add resumable application challenges to password sign-in with single-use continuation and existing MFA enforcement.
+time: 2026-12-08T00:26:12+09:00

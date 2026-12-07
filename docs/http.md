@@ -44,7 +44,7 @@ failure.
 |---|---|---|
 | `POST /sign-up` | `{"email", "password"}` | 200 `{"next": "verify_email"}` for new and existing addresses, or 400 `method_disabled` without a Mailer |
 | `POST /password/assess` | `{"password"}` | 200 `{"accepted", "reason"?}`; bounded and rate limited, with no account lookup or credential in the response |
-| `POST /sign-in` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}` or `second_factor` with the pending ID and factors |
+| `POST /sign-in` | `{"email", "password"}` | 200 `{"next": "done", "session": {"expires_at"}}`, or a pending step with `next` set to `sign_in_challenge`, `second_factor`, or `enroll_factor` |
 | `POST /email/start` | `{"email", "purpose", "delivery"}` | 200 `{"pending", "expires_at"}`, see [passwordless sign-in and sign-up](passwordless.md) |
 | `POST /email/sign-in` | `{"pending", "proof"}` | 200, new session or `second_factor` |
 | `POST /email/sign-up` | `{"pending", "proof"}` | 200, new verified account and session |
@@ -53,7 +53,7 @@ failure.
 | `POST /account-unlock/request` | `{"email"}` | 204 for every valid address |
 | `POST /account-unlock/complete` | `{"token"}` | 204, clears the lock window |
 | `POST /step-up` | `{"password"}` with current session | 200, rotated session; old token expires |
-| `POST /continue` | `{"pending", "totp"}`, `{"pending", "recovery_code"}`, or `{"pending", "passkey_pending", "passkey_response"}` | 200, new session after second factor, with `return_to` when the social flow had a return URL |
+| `POST /continue` | `{"pending", "totp"}`, `{"pending", "recovery_code"}`, `{"pending", "passkey_pending", "passkey_response"}`, or `{"pending", "challenge_response"}` | 200, a new session or the next required MFA step. A completed social flow may include `return_to`. |
 | `POST /mfa/enrollment/begin` | `{"token", "factor"}` from the MFA enrollment mail, with `totp` or `passkey` | 200, enrollment options without a session |
 | `POST /totp/begin` | Recently authenticated session | 200, pending enrollment ID, otpauth URI, secret; 403 `reauthentication_required` otherwise |
 | `POST /totp/confirm` | `{"pending", "code"}` | 200, ten recovery codes shown once; existing sessions revoked |
@@ -83,6 +83,22 @@ answer in the OAuth shape, `{"error": "..."}`, instead.
 Signing in while the request carries a session ends that session. For magic
 links with the cookie carrier, submit only `proof`. The handler uses the
 browser's pending cookie.
+
+## Custom sign-in challenge
+
+When an application [registers a custom sign-in challenge](passwords.md#custom-sign-in-challenges),
+`POST /sign-in` can return `next: "sign_in_challenge"`, a `pending` token,
+and a `challenge` object with `name`, `expires_at`, and optional `payload`.
+Use the payload to prompt the user and then send the token and the
+application-defined, non-null JSON response to `POST /continue`. Send
+one credential per request. Submit the continuation to the same tenant
+and keep any `interaction` query parameter from an OpenID Provider login.
+
+A verified response returns `done`, `second_factor`, or `enroll_factor`.
+Use the new pending token if the response requests a second factor.
+A denied response returns 401 `invalid_sign_in_challenge`. An expired or
+already used token returns 401 `invalid_pending`. Start a new sign-in
+after either rejection. The default HTTP limiter applies to both steps.
 
 ## Account endpoints
 
