@@ -412,17 +412,29 @@ func (t *Tenant) SignInPassword(ctx context.Context, c Password, opts PasswordSi
 }
 
 func (t *Tenant) signInPassword(ctx context.Context, c Password, opts PasswordSignInOptions, o *observation) (*Result, string, error) {
-	subject, code, err := t.passwordAttempt(ctx, c)
+	verified, code, err := t.passwordAttempt(ctx, c)
 	o.code = code
 	if err != nil {
 		return nil, "", err
 	}
+	subject := verified.id.ID
 	if err := t.beforeSignIn(ctx, subject, authn.MethodPassword); err != nil {
 		return nil, "", err
 	}
 	o.adaptiveMFA = t.assessAdaptiveMFA(ctx, subject, opts.BrowserRecognitionToken)
-	requireMFA := o.adaptiveMFA.Mode == AdaptiveMFAEnforce && o.adaptiveMFA.RequireMFA
-	mfa, err := t.secondFactorResultWithDevice(ctx, subject, mfaState{Method: authn.MethodPassword, PasswordSignIn: true}, opts.RememberedDeviceToken, requireMFA)
+	requireMFA := o.adaptiveMFA.enforced()
+	if t.a.signInChallenge != nil {
+		res, err := t.beginSignInChallenge(ctx, verified, opts, requireMFA)
+		if res != nil || err != nil {
+			return res, subject, err
+		}
+	}
+	return t.finishVerifiedSignIn(ctx, subject, opts.RememberedDeviceToken, requireMFA, nil)
+}
+
+func (t *Tenant) finishVerifiedSignIn(ctx context.Context, subject, device string, requireMFA bool, binding *credentialBinding) (*Result, string, error) {
+	state := mfaState{Method: authn.MethodPassword, PasswordSignIn: true, CredentialBinding: binding}
+	mfa, err := t.secondFactorResultWithDevice(ctx, subject, state, device, requireMFA)
 	if err != nil {
 		return nil, "", err
 	}
@@ -538,23 +550,24 @@ func (t *Tenant) checkPasswordCompromise(ctx context.Context, subject, hash, can
 	return reject(ErrUnauthenticated, CodeInvalidCredentials)
 }
 
-func (t *Tenant) authenticatePassword(ctx context.Context, c Password) (string, Code, error) {
-	return t.checkPassword(ctx, c, false)
+type verifiedPassword struct {
+	id   core.Identity
+	hash string
 }
 
-func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (string, Code, error) {
+func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (verifiedPassword, Code, error) {
 	a := t.a
 	if !t.policy.passwordEnabled {
-		return "", "", reject(ErrInvalidInput, CodeMethodDisabled)
+		return verifiedPassword{}, "", reject(ErrInvalidInput, CodeMethodDisabled)
 	}
 	invalid := reject(ErrUnauthenticated, CodeInvalidCredentials)
 	if len(c.Password) > a.verificationBytes {
 		// Bound verification independently of the tenant's new-password policy.
-		return "", "", invalid
+		return verifiedPassword{}, "", invalid
 	}
-	unknown := func() (string, Code, error) {
+	unknown := func() (verifiedPassword, Code, error) {
 		_ = t.policy.hasher.Verify(ctx, c.Password, t.policy.dummyHash)
-		return "", CodeUnknownUser, invalid
+		return verifiedPassword{}, CodeUnknownUser, invalid
 	}
 	email, err := NormalizeEmail(c.Email)
 	if err != nil {
@@ -567,9 +580,9 @@ func (t *Tenant) checkPassword(ctx context.Context, c Password, migrate bool) (s
 		if migrate && a.hooks.MigratePassword != nil {
 			return t.migratePassword(ctx, Password{Email: email, Password: c.Password}, code, rejected)
 		}
-		return "", code, rejected
+		return verifiedPassword{}, code, rejected
 	case err != nil:
-		return "", "", fmt.Errorf("authent: looking up password: %w", err)
+		return verifiedPassword{}, "", fmt.Errorf("authent: looking up password: %w", err)
 	}
 	return t.verifyStoredPassword(ctx, id, hash, c.Password, migrate)
 }
@@ -596,10 +609,11 @@ func (t *Tenant) authenticateSubjectPassword(ctx context.Context, subject, candi
 	case err != nil:
 		return "", "", fmt.Errorf("authent: loading password: %w", err)
 	}
-	return t.verifyStoredPassword(ctx, id, hash, candidate, false)
+	verified, code, err := t.verifyStoredPassword(ctx, id, hash, candidate, false)
+	return verified.id.ID, code, err
 }
 
-func (t *Tenant) verifyStoredPassword(ctx context.Context, id core.Identity, hash, candidate string, migrate bool) (string, Code, error) {
+func (t *Tenant) verifyStoredPassword(ctx context.Context, id core.Identity, hash, candidate string, migrate bool) (verifiedPassword, Code, error) {
 	a := t.a
 	invalid := reject(ErrUnauthenticated, CodeInvalidCredentials)
 	rehash, err := t.policy.hasher.Upgrade(ctx, candidate, hash)
@@ -610,25 +624,29 @@ func (t *Tenant) verifyStoredPassword(ctx context.Context, id core.Identity, has
 			// miss. Its answer cannot override a local password.
 			t.verifyLegacyPassword(ctx, Password{Email: id.Email, Password: candidate})
 		}
-		return "", "", invalid
+		return verifiedPassword{}, "", invalid
 	case ctx.Err() != nil:
-		return "", "", fmt.Errorf("authent: verifying password: %w", err)
+		return verifiedPassword{}, "", fmt.Errorf("authent: verifying password: %w", err)
 	case err != nil:
-		return "", "", fmt.Errorf("authent: stored password hash of user %q: %w", id.ID, err)
+		return verifiedPassword{}, "", fmt.Errorf("authent: stored password hash of user %q: %w", id.ID, err)
 	}
 	if id.Disabled {
-		return "", CodeAccountDisabled, invalid
+		return verifiedPassword{}, CodeAccountDisabled, invalid
 	}
 	if t.policy.verifiedEmail && !id.EmailVerified {
-		return "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
+		return verifiedPassword{}, "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
 	if err := t.checkPasswordCompromise(ctx, id.ID, hash, candidate); err != nil {
-		return "", "", err
+		return verifiedPassword{}, "", err
 	}
 	if rehash != "" {
-		if _, err := a.core.ReplacePassword(core.WithPasswordRehash(ctx), t.id, id.ID, hash, rehash); err != nil {
-			return "", "", fmt.Errorf("authent: upgrading password hash: %w", err)
+		replaced, err := a.core.ReplacePassword(core.WithPasswordRehash(ctx), t.id, id.ID, hash, rehash)
+		if err != nil {
+			return verifiedPassword{}, "", fmt.Errorf("authent: upgrading password hash: %w", err)
+		}
+		if replaced {
+			hash = rehash
 		}
 	}
-	return id.ID, "", nil
+	return verifiedPassword{id: id, hash: hash}, "", nil
 }

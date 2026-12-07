@@ -49,14 +49,15 @@ import (
 
 // Auth is a configured authent. It is safe for concurrent use.
 type Auth struct {
-	core         core.Store
-	ephemeral    store.Store
-	sessionStore store.Store
-	audit        core.AccountEventStore
-	observer     Observer
-	hooks        Hooks
-	now          func() time.Time
-	schema       *rebac.Schema
+	core            core.Store
+	ephemeral       store.Store
+	sessionStore    store.Store
+	audit           core.AccountEventStore
+	observer        Observer
+	hooks           Hooks
+	signInChallenge *SignInChallengePolicy
+	now             func() time.Time
+	schema          *rebac.Schema
 
 	// hasher and policy are nil when passwords are disabled.
 	hasher                *password.Hasher
@@ -164,6 +165,16 @@ func New(c Config) (*Auth, error) {
 	a.pending, _ = a.ephemeral.(store.PendingStore)
 	if (c.TOTP != nil || c.Passkey != nil) && a.pending == nil {
 		return nil, errors.New("authent: MFA requires a PendingStore")
+	}
+	if challenge := c.SignInChallenge; challenge != nil {
+		if c.Password == nil || a.pending == nil {
+			return nil, errors.New("authent: sign-in challenge requires Config.Password and a PendingStore")
+		}
+		if !validTenantID(challenge.Name) || challenge.Begin == nil || challenge.Verify == nil {
+			return nil, errors.New("authent: sign-in challenge requires a valid name, Begin and Verify")
+		}
+		configured := *challenge
+		a.signInChallenge = &configured
 	}
 	if len(c.SAMLIdentityProviders) != 0 {
 		if a.pending == nil {
@@ -312,6 +323,8 @@ const (
 	// StepDone means the flow is complete and Result.Session is set.
 	StepDone         Step = "done"
 	StepSecondFactor Step = "second_factor"
+	// StepSignInChallenge means an application challenge must be completed.
+	StepSignInChallenge Step = "sign_in_challenge"
 	// StepEnrollFactor means an MFA enrollment link was sent to the verified email.
 	StepEnrollFactor Step = "enroll_factor"
 	StepVerifyEmail  Step = "verify_email"
@@ -328,6 +341,8 @@ type Result struct {
 	Session *IssuedSession
 	Pending string
 	Factors []FactorKind
+	// Challenge describes the next step when Next is StepSignInChallenge.
+	Challenge *SignInChallenge
 	// ReturnTo is where to send the user when the flow ends, as the
 	// application asked when it started the flow, such as with
 	// SocialStart.ReturnTo. It is empty if it did not ask.

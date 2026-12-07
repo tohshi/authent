@@ -19,6 +19,8 @@ const rememberedDeviceTTL = 30 * 24 * time.Hour
 
 const rememberedDevicePurpose = "remember_device"
 
+const maxBrowserProofBytes = 128
+
 // RememberDevice issues a device token after recent password and
 // second-factor authentication. It expires after the tenant lifetime and is
 // revoked with the originating session or by revoking all sessions.
@@ -67,7 +69,7 @@ func (t *Tenant) deviceTrusted(ctx context.Context, subject, token string) (bool
 }
 
 func (t *Tenant) browserTokenValid(ctx context.Context, subject, token, purpose string) (bool, error) {
-	if len(token) > 128 {
+	if len(token) > maxBrowserProofBytes {
 		return false, nil
 	}
 	id, rest, ok := strings.Cut(token, ".")

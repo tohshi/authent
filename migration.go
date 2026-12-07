@@ -29,33 +29,33 @@ func (t *Tenant) verifyLegacyPassword(ctx context.Context, in Password) LegacyAc
 	return account
 }
 
-func (t *Tenant) migratePassword(ctx context.Context, in Password, code Code, rejected error) (string, Code, error) {
+func (t *Tenant) migratePassword(ctx context.Context, in Password, code Code, rejected error) (verifiedPassword, Code, error) {
 	account := t.verifyLegacyPassword(ctx, in)
 	if !account.Valid || !t.allowSignUp(ctx, in.Email, account.EmailVerified) {
-		return "", code, rejected
+		return verifiedPassword{}, code, rejected
 	}
 	if err := t.checkPasswordCompromise(ctx, "", "", in.Password); err != nil {
-		return "", code, err
+		return verifiedPassword{}, code, err
 	}
 	a := t.a
 	hash, err := t.policy.hasher.Hash(ctx, in.Password)
 	if err != nil {
-		return "", "", fmt.Errorf("authent: hashing migrated password: %w", err)
+		return verifiedPassword{}, "", fmt.Errorf("authent: hashing migrated password: %w", err)
 	}
 	id, err := a.core.CreateIdentity(ctx, t.id, core.NewIdentity{Email: in.Email, EmailVerified: account.EmailVerified}, hash, a.coreHooks())
 	switch {
 	case errors.Is(err, core.ErrExists):
 		// A racing migration may have created the user. An existing
 		// account can only be signed in with its local credentials.
-		return t.authenticatePassword(ctx, in)
+		return t.checkPassword(ctx, in, false)
 	case err != nil:
-		return "", "", fmt.Errorf("authent: creating migrated user: %w", err)
+		return verifiedPassword{}, "", fmt.Errorf("authent: creating migrated user: %w", err)
 	}
 	if err := a.ephemeral.DeleteSessions(ctx, t.id, id.ID); err != nil {
-		return "", "", fmt.Errorf("authent: clearing sessions of migrated user: %w", err)
+		return verifiedPassword{}, "", fmt.Errorf("authent: clearing sessions of migrated user: %w", err)
 	}
 	if t.policy.verifiedEmail && !id.EmailVerified {
-		return "", "", reject(ErrUnauthenticated, CodeEmailNotVerified)
+		return verifiedPassword{}, "", reject(ErrUnauthenticated, CodeEmailNotVerified)
 	}
-	return id.ID, "", nil
+	return verifiedPassword{id: id, hash: hash}, "", nil
 }

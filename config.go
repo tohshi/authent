@@ -57,6 +57,9 @@ type Config struct {
 	ClientMetadataHTTPClient *http.Client
 	// Hooks let the application take part in flows.
 	Hooks Hooks
+	// SignInChallenge adds an application verification step to password
+	// sign-in. It requires Password and a PendingStore.
+	SignInChallenge *SignInChallengePolicy
 	// Observer, if set, receives an Event for every flow.
 	Observer Observer
 	// ReBAC enables relationship-based authorization. The schema applies

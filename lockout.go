@@ -21,10 +21,10 @@ func (t *Tenant) lockKey(email string) string {
 
 // passwordAttempt reserves a slot before verifying a password. Successful
 // attempts and non-credential failures release their reservation.
-func (t *Tenant) passwordAttempt(ctx context.Context, c Password) (string, Code, error) {
+func (t *Tenant) passwordAttempt(ctx context.Context, c Password) (verifiedPassword, Code, error) {
 	email, err := NormalizeEmail(c.Email)
 	if err != nil || !t.policy.passwordEnabled {
-		return t.authenticatePassword(ctx, c)
+		return t.checkPassword(ctx, c, false)
 	}
 	if !boolOverride(t.policy.PasswordLockout, true) {
 		return t.checkPassword(ctx, c, true)
@@ -32,28 +32,28 @@ func (t *Tenant) passwordAttempt(ctx context.Context, c Password) (string, Code,
 	key := t.lockKey(email)
 	window, err := t.a.core.ReadAttempt(ctx, t.id, key, t.a.now())
 	if err != nil {
-		return "", "", err
+		return verifiedPassword{}, "", err
 	}
 	if window.Count >= int64(t.policy.PasswordFailures) {
-		return "", "", reject(ErrRateLimited, CodeAccountLocked)
+		return verifiedPassword{}, "", reject(ErrRateLimited, CodeAccountLocked)
 	}
 	window, err = t.a.incrementAttempt(ctx, t.id, key, t.policy.PasswordFailureWindow)
 	if err != nil {
-		return "", "", err
+		return verifiedPassword{}, "", err
 	}
 	if window.Count > int64(t.policy.PasswordFailures) {
 		if err := t.a.core.ReleaseAttempt(ctx, t.id, key, window.ID, t.a.now()); err != nil {
-			return "", "", err
+			return verifiedPassword{}, "", err
 		}
-		return "", "", reject(ErrRateLimited, CodeAccountLocked)
+		return verifiedPassword{}, "", reject(ErrRateLimited, CodeAccountLocked)
 	}
-	subject, code, err := t.checkPassword(ctx, c, true)
+	verified, code, err := t.checkPassword(ctx, c, true)
 	if CodeOf(err) != CodeInvalidCredentials {
 		if releaseErr := t.a.core.ReleaseAttempt(ctx, t.id, key, window.ID, t.a.now()); releaseErr != nil {
-			return "", "", releaseErr
+			return verifiedPassword{}, "", releaseErr
 		}
 	}
-	return subject, code, err
+	return verified, code, err
 }
 
 type unlockState struct {

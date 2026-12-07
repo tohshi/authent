@@ -171,7 +171,7 @@ type Outcome string
 const (
 	OutcomeSuccess Outcome = "success"
 	// OutcomePending means the first step succeeded and the flow needs a
-	// second factor, which Continue checks in an Event of its own.
+	// continuation or factor enrollment.
 	OutcomePending Outcome = "pending"
 	// OutcomeRejected means the request was refused; the error is an
 	// *Error.
@@ -276,6 +276,6 @@ func (o *observation) done(ctx context.Context, subject string, err error) error
 
 // result emits the Event of a flow that returned res and returns err.
 func (o *observation) result(ctx context.Context, res *Result, subject string, err error) error {
-	o.pending = err == nil && res != nil && (res.Next == StepSecondFactor || res.Next == StepEnrollFactor)
+	o.pending = err == nil && res != nil && (res.Next == StepSecondFactor || res.Next == StepEnrollFactor || res.Next == StepSignInChallenge)
 	return o.done(ctx, subject, err)
 }

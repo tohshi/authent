@@ -109,3 +109,44 @@ arbitrarily slow, and a hash in another format fails with
 to verify the password and are replaced on the next sign-in; authent never
 creates them. Until then, a sign-in for such a user takes the time of its
 algorithm, not of Argon2id.
+
+## Custom sign-in challenges
+
+Register one `SignInChallengePolicy` in `Config.SignInChallenge`. Its
+`Begin` callback runs after the password is accepted and `Hooks.BeforeSignIn`
+allows the attempt. Return `nil, nil` to skip the challenge for that attempt,
+or return `SignInChallengeData` with any public JSON payload the client
+needs and opaque state for the verifier. Use the attempt's tenant, subject,
+and unique ID to bind external verification to this attempt. Keep
+credentials out of the payload and state.
+
+Both `SignIn` and `SignInPassword` can return `StepSignInChallenge` and a
+pending token. `Challenge` contains the configured name, expiry, and
+public payload. Decode the application's reply as a non-null JSON value
+and pass it to `Continue`.
+
+```go
+result, err := tenant.Continue(ctx, pending, authent.SignInChallengeResponse{
+    Response: response, // A jsontext.Value containing the application reply.
+})
+```
+
+If you passed browser proofs to `SignInPassword`, include the same values
+in `SignInChallengeResponse.Browser`. The continuation checks them again
+before using them. The HTTP handler obtains these proofs from its usual
+cookies on both requests.
+
+`Verify` receives the original attempt information, private state, and
+the untrusted response. Return true only after the application verifies
+the response for that attempt. Use false for a rejection and an error if
+verification could not be performed. The token expires after five minutes
+and is consumed before verification, including on failure. Start a new
+sign-in to retry. Share a `PendingStore` and compatible callbacks across
+instances. Update the challenge name when changing the state format or
+verification semantics. No database migration is required.
+
+Continue following `Result.Next` after verification. Enrolled factors,
+tenant MFA requirements, and adaptive MFA still apply. The custom
+challenge contributes no authentication methods or assurance to the
+session. The step applies only to password sign-in.
+[HTTP request format](http.md#custom-sign-in-challenge)

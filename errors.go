@@ -58,11 +58,12 @@ const (
 	CodeInvalidCredentials Code = "invalid_credentials"
 	// CodeInvalidSession is a session token that is malformed, unknown,
 	// expired, or whose user no longer exists or is disabled.
-	CodeInvalidSession      Code = "invalid_session"
-	CodeInvalidPending      Code = "invalid_pending"
-	CodeInvalidSecondFactor Code = "invalid_second_factor"
-	CodeInvalidFlowToken    Code = "invalid_flow_token"
-	CodeEmailNotVerified    Code = "email_not_verified"
+	CodeInvalidSession         Code = "invalid_session"
+	CodeInvalidPending         Code = "invalid_pending"
+	CodeInvalidSecondFactor    Code = "invalid_second_factor"
+	CodeInvalidSignInChallenge Code = "invalid_sign_in_challenge"
+	CodeInvalidFlowToken       Code = "invalid_flow_token"
+	CodeEmailNotVerified       Code = "email_not_verified"
 	// CodeFactorAlreadyEnrolled is an enrollment of a TOTP key while one
 	// is enrolled, or of a passkey that is already registered or that
 	// conflicts with one registered meanwhile.

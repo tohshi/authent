@@ -527,10 +527,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	res, err := h.tenant(r).SignInPassword(r.Context(), authent.Password{Email: in.Email, Password: in.Password}, authent.PasswordSignInOptions{
-		RememberedDeviceToken:   h.browserProof(r, DeviceCookieName),
-		BrowserRecognitionToken: h.browserProof(r, BrowserRecognitionCookieName),
-	})
+	res, err := h.tenant(r).SignInPassword(r.Context(), authent.Password{Email: in.Email, Password: in.Password}, h.browserSignInOptions(r))
 	done(err)
 	h.result(w, r, res, err)
 }
@@ -576,11 +573,12 @@ func (h *Handler) stepUp(w http.ResponseWriter, r *http.Request) {
 }
 
 type resultBody struct {
-	Next     authent.Step         `json:"next"`
-	Session  *issuedBody          `json:"session,omitempty"`
-	Pending  string               `json:"pending,omitempty"`
-	Factors  []authent.FactorKind `json:"factors,omitempty"`
-	ReturnTo string               `json:"return_to,omitempty"`
+	Next      authent.Step             `json:"next"`
+	Session   *issuedBody              `json:"session,omitempty"`
+	Pending   string                   `json:"pending,omitempty"`
+	Factors   []authent.FactorKind     `json:"factors,omitempty"`
+	ReturnTo  string                   `json:"return_to,omitempty"`
+	Challenge *authent.SignInChallenge `json:"challenge,omitempty"`
 }
 
 type issuedBody struct {
@@ -638,7 +636,7 @@ func (h *Handler) issue(w http.ResponseWriter, r *http.Request, s *authent.Issue
 
 // writeResult writes res, with the session token if withToken.
 func (h *Handler) writeResult(w http.ResponseWriter, r *http.Request, res *authent.Result, withToken bool) {
-	body := resultBody{Next: res.Next, Pending: res.Pending, Factors: res.Factors, ReturnTo: res.ReturnTo}
+	body := resultBody{Next: res.Next, Pending: res.Pending, Factors: res.Factors, ReturnTo: res.ReturnTo, Challenge: res.Challenge}
 	if res.Session != nil {
 		body.Session = &issuedBody{ExpiresAt: res.Session.ExpiresAt}
 		if withToken {

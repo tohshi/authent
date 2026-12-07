@@ -2,6 +2,7 @@ package authhttp
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"net/http"
 
 	"github.com/tohshi/authent"
@@ -9,24 +10,31 @@ import (
 
 func (h *Handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Pending         string          `json:"pending"`
-		TOTP            string          `json:"totp"`
-		RecoveryCode    string          `json:"recovery_code"`
-		RememberDevice  bool            `json:"remember_device"`
-		PasskeyPending  string          `json:"passkey_pending"`
-		PasskeyResponse json.RawMessage `json:"passkey_response"`
+		Pending           string          `json:"pending"`
+		TOTP              string          `json:"totp"`
+		RecoveryCode      string          `json:"recovery_code"`
+		RememberDevice    bool            `json:"remember_device"`
+		PasskeyPending    string          `json:"passkey_pending"`
+		PasskeyResponse   json.RawMessage `json:"passkey_response"`
+		ChallengeResponse jsontext.Value  `json:"challenge_response"`
 	}
 	if !h.decode(w, r, &in) {
 		return
 	}
 	var c authent.Credential
+	totp := in.TOTP != ""
+	recovery := in.RecoveryCode != ""
+	passkey := in.PasskeyPending != "" || len(in.PasskeyResponse) != 0
+	challenge := len(in.ChallengeResponse) != 0
 	switch {
-	case in.TOTP != "" && in.RecoveryCode == "":
+	case totp && !recovery && !passkey && !challenge:
 		c = authent.TOTPCode(in.TOTP)
-	case in.RecoveryCode != "" && in.TOTP == "":
+	case recovery && !totp && !passkey && !challenge:
 		c = authent.RecoveryCode(in.RecoveryCode)
-	case in.PasskeyPending != "" && len(in.PasskeyResponse) > 0 && in.TOTP == "" && in.RecoveryCode == "":
+	case passkey && !totp && !recovery && !challenge && in.PasskeyPending != "" && len(in.PasskeyResponse) != 0:
 		c = authent.PasskeyAssertion{Pending: in.PasskeyPending, Response: in.PasskeyResponse}
+	case challenge && !totp && !recovery && !passkey && in.ChallengeResponse.Kind() != 'n':
+		c = authent.SignInChallengeResponse{Response: in.ChallengeResponse, Browser: h.browserSignInOptions(r)}
 	default:
 		h.fail(w, r, &authent.Error{Code: authent.CodeInvalidRequest, Kind: authent.ErrInvalidInput})
 		return
@@ -37,7 +45,7 @@ func (h *Handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.tenant(r).Continue(r.Context(), in.Pending, c)
 	done(err)
-	h.resultWithBrowserProofs(w, r, res, err, browserProofs{remember: in.RememberDevice, recognize: true})
+	h.resultWithBrowserProofs(w, r, res, err, browserProofs{remember: in.RememberDevice && !challenge, recognize: !challenge})
 }
 func (h *Handler) beginTOTP(w http.ResponseWriter, r *http.Request) {
 	token, err := h.carrier.Token(r)
