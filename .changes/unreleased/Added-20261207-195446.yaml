@@ -1,0 +1,3 @@
+kind: Added
+body: Filter SQL admin audit history by the request ID supplied with WithAdminActor.
+time: 2026-12-07T19:54:46+09:00

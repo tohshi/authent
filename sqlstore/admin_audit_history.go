@@ -41,6 +41,9 @@ type AdminAuditQuery struct {
 	ActorTenant string
 	Action      authent.AdminAuditAction
 	ResourceID  string
+	// RequestID matches the exact request ID supplied with authent.WithAdminActor.
+	// An empty filter includes all events.
+	RequestID string
 }
 
 // AdminAuditPage contains one page in increasing event ID order.
@@ -128,6 +131,10 @@ func (s *Store) QueryAdminAuditEvents(ctx context.Context, tenant string, query 
 	if query.ResourceID != "" {
 		q += " AND e.resource_id = ?"
 		args = append(args, []byte(query.ResourceID))
+	}
+	if query.RequestID != "" {
+		q += " AND e.request_id = ?"
+		args = append(args, query.RequestID)
 	}
 	q += " ORDER BY " + eventID + " LIMIT ?"
 	rows, err := s.db.QueryContext(ctx, s.rebind(q), append(args, limit+1)...)

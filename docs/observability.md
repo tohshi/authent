@@ -158,8 +158,10 @@ history, retention, and export access separately. Authorize an export's
 destination and any users who can read the exported data.
 
 `sqlstore.AdminAuditQuery` combines an occurrence-time interval with exact
-organization, actor kind, actor ID, actor tenant, action, and target resource
-ID filters. `ActorTenant` matches human actors. For events without an explicit
+organization, actor kind, actor ID, actor tenant, action, target resource ID,
+and request ID filters. Set `RequestID` to find events for a request ID supplied
+through `authent.WithAdminActor`. An empty `RequestID` includes all events.
+`ActorTenant` matches human actors. For events without an explicit
 actor tenant, it matches the event's target tenant. An empty `ActorTenant`
 filter includes all actors. `From` is inclusive and `Before` is exclusive.
 A nil organization filter includes all organizations. A pointer to an
