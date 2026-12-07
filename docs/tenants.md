@@ -294,6 +294,10 @@ The [SQL audit event](observability.md#durable-admin-audit-events) records
 `ops` in `actor.tenant` and `acme` in `target.tenant`. For an operator in
 the target tenant, leave `AdminActor.Tenant` empty.
 
+The [runnable SQLite example](../integration/sqlstore/example_test.go)
+sets up both tenants, updates a saved OAuth client, and queries the
+customer's audit history for the operator's change.
+
 ## Secrets
 
 `Config.Secrets` encrypts the secrets authent stores, such as TOTP keys
