@@ -11,7 +11,7 @@ require (
 	github.com/tohshi/authent v0.0.7
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.63.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
